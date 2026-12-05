@@ -1,6 +1,6 @@
 # Route Crafter — high-level architecture
 
-The k3s services are optional. Without them the server falls back to public providers, as the README’s configuration table describes.
+The k3s services are optional. Without them the server falls back to public providers, as the [configuration table](CONFIGURATION.md#all-settings) describes.
 
 A component view of the whole system: the iPhone and Watch apps, the web app they host, the self-hosted server, and the outside data providers it fetches from.
 
