@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Route Crafter: a hiking planner on your own server</title>
+<meta name="description" content="Route Crafter is a self-hosted, open-source hiking planner. Draw routes on mapped trails, record hikes and keep your library on your own server.">
+<meta property="og:title" content="Route Crafter">
+<meta property="og:description" content="A self-hosted hiking planner. Your routes and hikes stay on your own server.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://hoagsmedia.github.io/route-crafter/">
+<meta property="og:image" content="https://hoagsmedia.github.io/route-crafter/site/planner.jpg">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23173e36'/%3E%3Cpath d='M6 23l7-11 4 6 3-4 6 9z' fill='%238cb8a8'/%3E%3Ccircle cx='23' cy='9' r='2.5' fill='%23c06942'/%3E%3C/svg%3E">
+<style>
+:root{
+  --paper:#f4f1ea;--card:#fbf9f4;--raised:#ffffff;--ink:#173e36;--muted:#4b655e;--sage:#3f7d68;--sage-soft:rgba(63,125,104,.12);
+  --terra:#c06942;--terra-soft:rgba(192,105,66,.13);--border:rgba(23,62,54,.14);--strong:rgba(23,62,54,.28);
+  --btn:#173e36;--btn-ink:#f4f1ea;--shadow:0 30px 60px -30px rgba(23,62,54,.35),0 2px 6px rgba(23,62,54,.06);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Helvetica,Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --gutter:16px;--max:1120px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --paper:#111514;--card:#181e1c;--raised:#1f2725;--ink:#e8edea;--muted:#9aa9a3;--sage:#8cb8a8;--sage-soft:rgba(140,184,168,.13);
+    --terra:#d47b53;--terra-soft:rgba(212,123,83,.17);--border:rgba(232,237,234,.12);--strong:rgba(232,237,234,.26);
+    --btn:#8cb8a8;--btn-ink:#111514;--shadow:0 30px 60px -30px rgba(0,0,0,.7),0 2px 6px rgba(0,0,0,.3);
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+img{max-width:100%;height:auto;display:block}
+a{color:inherit}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 var(--gutter)}
+section{padding:clamp(64px,10vw,128px) 0}
+h1,h2,h3{margin:0;letter-spacing:-.03em;line-height:1.05;text-wrap:balance}
+h2{font-size:clamp(2rem,5.4vw,3.6rem);font-weight:700}
+h3{font-size:1.2rem;letter-spacing:-.015em;line-height:1.25}
+p{margin:0}
+.eyebrow{font-size:.8rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--terra)}
+.lede{font-size:clamp(1.1rem,2.2vw,1.4rem);color:var(--muted);max-width:40ch;text-wrap:pretty}
+.head{display:grid;gap:18px;margin-bottom:clamp(32px,5vw,56px)}
+:focus-visible{outline:2px solid var(--terra);outline-offset:3px;border-radius:6px}
+
+/* Hero */
+.hero{padding:clamp(72px,13vw,168px) 0 0;text-align:center;position:relative}
+.hero .contours{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;color:var(--sage);opacity:.2}
+.hero .wrap{position:relative;display:grid;justify-items:center;gap:22px}
+.hero h1{font-size:clamp(3.2rem,11.5vw,7.5rem);font-weight:700;letter-spacing:-.045em;line-height:.95}
+.hero .lede{max-width:27ch;font-size:clamp(1.25rem,3vw,1.75rem);line-height:1.3;color:var(--muted)}
+.cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:8px}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 24px;border-radius:999px;font-weight:600;font-size:1rem;text-decoration:none;border:1px solid transparent;transition:transform .25s ease,background-color .25s ease,border-color .25s ease}
+.btn.primary{background:var(--btn);color:var(--btn-ink)}
+.btn.ghost{border-color:var(--strong);color:var(--ink)}
+.btn:hover{transform:translateY(-1px)}
+.btn svg{width:18px;height:18px;flex:none}
+.frame{border-radius:clamp(12px,2vw,22px);overflow:hidden;border:1px solid var(--border);box-shadow:var(--shadow);background:var(--card)}
+.hero .frame{margin:clamp(40px,7vw,80px) auto 0;max-width:1040px}
+
+/* Screens */
+.shots{display:grid;gap:clamp(14px,2vw,24px);grid-template-columns:1fr}
+.shot{margin:0;background:var(--card);border:1px solid var(--border);border-radius:22px;padding:clamp(14px,2vw,22px);display:grid;gap:14px;align-content:start}
+.shot img{border-radius:12px;border:1px solid var(--border);width:100%}
+.shot.tall img{max-width:270px;margin:0 auto}
+.shot.small img{max-width:230px;margin:0 auto}
+.shot figcaption{font-size:.95rem;color:var(--muted)}
+.shot figcaption b{color:var(--ink);font-weight:600;display:block}
+@media (min-width:860px){.shots{grid-template-columns:1.9fr 1fr 1fr}.shot.wide{grid-template-rows:minmax(0,1fr) auto;align-content:stretch}.shot.wide img{height:100%;object-fit:cover}}
+
+/* Highlights */
+.grid{display:grid;gap:1px;background:var(--border);border:1px solid var(--border);border-radius:22px;overflow:hidden;grid-template-columns:1fr}
+.cell{background:var(--card);padding:clamp(22px,3vw,34px);display:grid;gap:10px;align-content:start}
+.cell svg{width:26px;height:26px;color:var(--sage);margin-bottom:6px}
+.cell p{color:var(--muted);font-size:1rem}
+@media (min-width:640px){.grid{grid-template-columns:1fr 1fr}}
+@media (min-width:960px){.grid{grid-template-columns:repeat(3,1fr)}.cell.span{grid-column:span 3}}
+.note{margin-top:18px;color:var(--muted);font-size:.95rem}
+
+/* Sequence diagram */
+.flows{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.pill{font:inherit;font-size:.95rem;font-weight:600;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--strong);background:transparent;color:var(--ink);cursor:pointer;transition:background-color .25s ease,color .25s ease,border-color .25s ease}
+.pill:hover{border-color:var(--ink)}
+.pill[aria-pressed="true"]{background:var(--btn);color:var(--btn-ink);border-color:var(--btn)}
+.stage{background:var(--card);border:1px solid var(--border);border-radius:22px;box-shadow:var(--shadow)}
+.stage-top{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;justify-content:space-between;padding:18px clamp(16px,2.4vw,26px) 0}
+.stage-top p{color:var(--muted);font-size:.98rem;max-width:62ch}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:.78rem;color:var(--muted);list-style:none;margin:0;padding:0}
+.legend li{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.legend svg{width:30px;height:12px;color:var(--ink);flex:none}
+.legend i{width:14px;height:10px;border-radius:3px;border:1.4px solid var(--strong);display:inline-block}
+.legend i.yours{background:var(--sage-soft);border-color:var(--sage)}
+.legend i.opt{border-style:dashed}
+.heads{position:sticky;top:0;z-index:1;overflow:hidden;background:var(--card);padding:12px clamp(8px,1.4vw,18px) 0;border-bottom:1px solid transparent}
+.heads svg{display:block;margin:0 auto;font-family:var(--sans)}
+.scroller{overflow-x:auto;overflow-y:hidden;padding:0 clamp(8px,1.4vw,18px) 6px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+.scroller svg{display:block;margin:0 auto;font-family:var(--sans)}
+.dock{position:sticky;bottom:12px;z-index:2;margin:6px clamp(8px,1.4vw,14px) 12px;padding:12px 14px;border-radius:16px;background:var(--raised);border:1px solid var(--border);box-shadow:0 10px 30px -14px rgba(0,0,0,.35);display:grid;gap:10px;grid-template-columns:1fr}
+.controls{display:flex;align-items:center;gap:6px}
+.ctl{width:44px;height:44px;border-radius:50%;border:1px solid var(--border);background:transparent;color:var(--ink);display:grid;place-items:center;cursor:pointer;transition:background-color .2s ease}
+.ctl:hover{background:var(--sage-soft)}
+.ctl.main{background:var(--btn);color:var(--btn-ink);border-color:var(--btn)}
+.ctl svg{width:18px;height:18px}
+.count{font-family:var(--mono);font-size:.82rem;color:var(--muted);margin-left:8px;white-space:nowrap}
+.caption{min-height:4.4em}
+.caption p{font-size:1rem;line-height:1.42;text-wrap:pretty}
+.caption .src{display:block;margin-top:5px;font-family:var(--mono);font-size:.74rem;color:var(--muted);overflow-wrap:anywhere}
+@media (min-width:760px){.dock{grid-template-columns:auto 1fr;align-items:center;gap:20px;padding:14px 20px}.caption{min-height:3.6em}}
+.proof{margin-top:16px;color:var(--muted);font-size:.95rem}
+.proof a{color:var(--ink)}
+
+.ll{stroke:var(--strong);stroke-width:1.2;stroke-dasharray:3 5}
+.hd{fill:var(--paper);stroke:var(--strong);stroke-width:1.2}
+.hd.yours{fill:var(--sage-soft);stroke:var(--sage)}
+.hd.opt{stroke-dasharray:5 4}
+.hn{font-size:12.5px;font-weight:650;fill:var(--ink);text-anchor:middle}
+.hs{font-size:10.5px;fill:var(--muted);text-anchor:middle}
+.bar{fill:var(--sage);transform-box:fill-box;transform-origin:50% 0;transform:scaleY(0);transition:transform .5s ease}
+.m{fill:none;stroke:var(--ink);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ah{fill:var(--ink);stroke:var(--ink);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;opacity:0}
+.ah.open{fill:none}
+.lbg{fill:var(--card);opacity:.92}
+.lb{font-family:var(--mono);font-size:11.5px;fill:var(--ink)}
+.lb .g{fill:var(--terra);font-style:italic;font-family:var(--sans);font-size:11px}
+.bd{fill:var(--ink)}
+.bn{font-size:10px;font-weight:700;fill:var(--card);text-anchor:middle;font-family:var(--sans)}
+.step{opacity:0;transition:opacity .25s ease}
+.step.on{opacity:.58}
+.step.cur{opacity:1}
+.step .m{stroke-dashoffset:var(--off)}
+.step.on .m{stroke-dashoffset:0;transition:stroke-dashoffset .65s cubic-bezier(.45,0,.2,1)}
+.step.on .ah{opacity:1;transition:opacity .2s ease .5s}
+.step .lg{opacity:0;transform:translateY(5px)}
+.step.on .lg{opacity:1;transform:none;transition:opacity .35s ease .1s,transform .35s ease .1s}
+.step.cur .m{stroke:var(--terra);stroke-width:2}
+.step.cur .ah{fill:var(--terra);stroke:var(--terra)}
+.step.cur .ah.open{fill:none}
+.step.cur .bd{fill:var(--terra)}
+.dot{opacity:0;pointer-events:none;filter:drop-shadow(0 0 6px var(--terra))}
+.dot .halo{fill:var(--terra);opacity:.28}
+.dot .core{fill:var(--terra)}
+
+/* Quick start */
+.split{display:grid;gap:clamp(24px,4vw,56px);grid-template-columns:minmax(0,1fr);align-items:center}
+.split>*{min-width:0}
+@media (min-width:900px){.split{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}}
+.term{background:#111514;color:#e8edea;border-radius:18px;border:1px solid rgba(232,237,234,.14);box-shadow:var(--shadow);overflow:hidden}
+.term-bar{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 10px 16px;border-bottom:1px solid rgba(232,237,234,.1);font-size:.78rem;color:#9aa9a3;font-family:var(--mono)}
+.copy{font:inherit;font-family:var(--sans);font-weight:600;font-size:.8rem;color:#e8edea;background:rgba(232,237,234,.1);border:0;border-radius:999px;min-height:32px;padding:0 14px;cursor:pointer}
+.copy:hover{background:rgba(232,237,234,.18)}
+.term pre{margin:0;padding:18px 16px 20px;overflow-x:auto;font-family:var(--mono);font-size:clamp(.74rem,1.5vw,.92rem);line-height:1.9}
+.term .p{color:#8cb8a8;user-select:none}
+.after{margin-top:18px;color:var(--muted)}
+.after code,.cell code,li code{font-family:var(--mono);font-size:.9em;background:var(--sage-soft);padding:.1em .4em;border-radius:6px;color:var(--ink)}
+
+/* Privacy */
+.privacy{background:var(--card);border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+.bullets{list-style:none;margin:0;padding:0;display:grid;gap:clamp(20px,3vw,36px);grid-template-columns:1fr}
+.bullets li{display:grid;gap:8px;align-content:start;padding-top:20px;border-top:2px solid var(--ink)}
+.bullets b{font-size:1.2rem;letter-spacing:-.015em;line-height:1.25}
+.bullets span{color:var(--muted)}
+@media (min-width:820px){.bullets{grid-template-columns:repeat(3,1fr)}}
+.more{display:inline-block;margin-top:clamp(28px,4vw,44px);font-weight:600;text-underline-offset:4px}
+
+footer{padding:44px 0 56px;color:var(--muted);font-size:.92rem}
+footer .wrap{display:flex;flex-wrap:wrap;gap:10px 24px;justify-content:space-between}
+footer a{text-underline-offset:3px}
+footer nav{display:flex;flex-wrap:wrap;gap:8px 18px}
+
+/* Calm reveal on scroll (only with JS, only without reduced motion) */
+.js .reveal{opacity:0;transform:translateY(18px);transition:opacity .9s ease,transform .9s cubic-bezier(.2,.7,.2,1)}
+.js .reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{transition:none!important;animation:none!important}
+  .js .reveal{opacity:1;transform:none}
+  .dot{display:none}
+}
+</style>
+</head>
+<body>
+<script>document.documentElement.classList.add('js')</script>
+
+<header class="hero">
+  <svg class="contours" viewBox="0 0 1200 600" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+    <path d="M-40 420C140 330 250 470 420 400S700 250 860 330s260 60 400-40"/>
+    <path d="M-40 350C150 260 260 400 430 330S700 180 870 260s250 60 390-40"/>
+    <path d="M-40 280C160 190 270 330 440 260S700 110 880 190s240 60 380-40"/>
+    <path d="M-40 210C170 120 280 260 450 190S700 40 890 120s230 60 370-40"/>
+    <path d="M-40 500C130 410 240 550 410 480S700 330 850 410s270 60 410-40"/>
+    <path d="M-40 580C120 490 230 630 400 560S700 410 840 490s280 60 420-40"/>
+  </svg>
+  <div class="wrap">
+    <p class="eyebrow">Open source · Self-hosted</p>
+    <h1>Route Crafter</h1>
+    <p class="lede">A hiking planner that lives on your own server.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/hoagsmedia/route-crafter">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.46-1.16-1.11-1.47-1.11-1.47-.9-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg>
+        View on GitHub
+      </a>
+      <a class="btn ghost" href="#quick-start">Quick start</a>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="frame reveal">
+      <img src="site/planner.jpg" width="1300" height="850" alt="Route planner: a route snapped to mapped trails, with distance, time and elevation">
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="screens" aria-labelledby="screens-h">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow">A closer look</p>
+      <h2 id="screens-h">Plan at your desk. Walk it with your phone.</h2>
+    </div>
+    <div class="shots">
+      <figure class="shot wide reveal">
+        <img src="site/terrain-3d.jpg" width="1400" height="860" loading="lazy" alt="Mt. Whitney in 3D satellite terrain with 1 m lidar elevation">
+        <figcaption><b>Terrain in 3D</b>Mt. Whitney, satellite imagery over 1 m lidar terrain.</figcaption>
+      </figure>
+      <figure class="shot tall reveal">
+        <img src="site/permit-card.jpg" width="390" height="844" loading="lazy" alt="Permit card with live spots left for the entry date">
+        <figcaption><b>Permits</b>Live spots left for your entry date. Optional, off by default.</figcaption>
+      </figure>
+      <figure class="shot small reveal">
+        <img src="site/watch.jpg" width="416" height="496" loading="lazy" alt="Apple Watch map with the next waypoint, distance to go and climb">
+        <figcaption><b>On your wrist</b>An optional iPhone and Apple Watch app that you build yourself.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="highlights" aria-labelledby="hl-h" style="padding-top:0">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow">Highlights</p>
+      <h2 id="hl-h">Everything a route needs. Nothing it doesn't.</h2>
+    </div>
+    <div class="grid reveal">
+      <div class="cell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19c3-1 3-6 6-7s3-6 6-7"/><circle cx="4" cy="19" r="1.6"/><circle cx="16" cy="5" r="1.6"/></svg>
+        <h3>Snap to trail</h3>
+        <p>Routes follow mapped walking paths. Drag points to change them, or use Point Draw for an off-trail leg.</p>
+      </div>
+      <div class="cell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 19l7-12 4 7 2.5-4L22 19z"/></svg>
+        <h3>Terrain</h3>
+        <p>Elevation, slope, aspect and visibility, on the flat map and in 3D.</p>
+      </div>
+      <div class="cell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/></svg>
+        <h3>Places and conditions</h3>
+        <p>Named trails, trailheads, recreation sites, weather, air quality and fire perimeters.</p>
+      </div>
+      <div class="cell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/></svg>
+        <h3>Offline</h3>
+        <p>Save trip data, maps and a walking graph before you leave.</p>
+      </div>
+      <div class="cell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg>
+        <h3>Recording and replay</h3>
+        <p>Record GPS tracks in the browser or on iPhone, import Apple Health workouts, and replay a hike.</p>
+      </div>
+      <div class="cell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>
+        <h3>Your files</h3>
+        <p>GPX, KML and GeoJSON import and export, with waypoints, lines, areas and photos in folders.</p>
+      </div>
+      <div class="cell span">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/></svg>
+        <h3>Sharing</h3>
+        <p>Expiring, revocable links for single items or folders.</p>
+      </div>
+    </div>
+    <p class="note reveal">Navigation has no spoken turn-by-turn directions or automatic rerouting. <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/FEATURES.md">Features and limits</a></p>
+  </div>
+</section>
+
+<section id="how" aria-labelledby="how-h" style="padding-top:0">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow">Under the hood</p>
+      <h2 id="how-h">Pick what you do. Watch the calls.</h2>
+      <p class="lede" style="max-width:52ch">Each button plays the real requests between your browser or iPhone, your server, its SQLite library and the few outside providers it asks.</p>
+    </div>
+
+    <div class="flows" id="flows" role="group" aria-label="Choose an action"></div>
+
+    <div class="stage" id="stage" data-state="idle" data-shown="0" data-total="0">
+      <div class="stage-top">
+        <p id="flow-desc"></p>
+        <ul class="legend" aria-label="Legend">
+          <li><svg viewBox="0 0 30 12" aria-hidden="true"><path d="M1 6h24" stroke="currentColor" stroke-width="1.6"/><path d="M28 6l-7-3.500v7z" fill="currentColor"/></svg>request</li>
+          <li><svg viewBox="0 0 30 12" aria-hidden="true"><path d="M1 6h26" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 4"/><path d="M21 2.500L28 6l-7 3.500" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>response</li>
+          <li><i class="yours"></i>yours</li>
+          <li><i></i>outside provider</li>
+          <li><i class="opt"></i>optional service</li>
+        </ul>
+      </div>
+      <div class="heads" id="heads" aria-hidden="true"><svg id="seq-head"></svg></div>
+      <div class="scroller" id="scroller" tabindex="0" role="group" aria-label="Sequence diagram. Use the left and right arrow keys to step, space to play or pause.">
+        <svg id="seq" role="img" aria-labelledby="seq-title"><title id="seq-title">Sequence diagram</title></svg>
+      </div>
+      <div class="dock" id="dock">
+        <div class="controls">
+          <button class="ctl" id="b-prev" type="button" aria-label="Previous step"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h2v14H7zM20 5.500v13L10 12z"/></svg></button>
+          <button class="ctl main" id="b-play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="i-play" d="M8 5v14l11-7z"/></svg></button>
+          <button class="ctl" id="b-next" type="button" aria-label="Next step"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 5h2v14h-2zM4 5.500v13L14 12z"/></svg></button>
+          <span class="count" id="count" aria-hidden="true">0 / 0</span>
+        </div>
+        <div class="caption" id="caption" aria-live="polite" aria-atomic="true"><p>Choose an action to see its calls.</p></div>
+      </div>
+    </div>
+    <p class="proof">Every call above is in the code: see <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/API.md">docs/API.md</a> and <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a></p>
+  </div>
+</section>
+
+<section id="quick-start" aria-labelledby="qs-h" style="padding-top:0">
+  <div class="wrap split">
+    <div class="head reveal" style="margin:0">
+      <p class="eyebrow">Quick start</p>
+      <h2 id="qs-h">Four commands to your own planner.</h2>
+      <p class="lede">Runs in Docker. Your library is one SQLite file in a volume you control.</p>
+    </div>
+    <div class="reveal">
+      <div class="term">
+        <div class="term-bar"><span>sh</span><button class="copy" id="copy" type="button">Copy</button></div>
+<pre id="cmds"><span class="p">$ </span>git clone https://github.com/hoagsmedia/route-crafter.git
+<span class="p">$ </span>cd route-crafter
+<span class="p">$ </span>docker compose up -d
+<span class="p">$ </span>docker compose exec route-crafter cat /data/access-token</pre>
+      </div>
+      <p class="after">Open <code>http://localhost:3000</code> on that computer and paste the printed token into the sign-in form. <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/CONFIGURATION.md">Configuration and using it from other devices</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="privacy" id="privacy" aria-labelledby="pv-h">
+  <div class="wrap">
+    <div class="head reveal">
+      <p class="eyebrow">Privacy</p>
+      <h2 id="pv-h">Your hikes are yours.</h2>
+    </div>
+    <ul class="bullets reveal">
+      <li><b>It stays on your server.</b><span>Your routes and hikes stay on your server. There are no analytics and no hosted backend.</span></li>
+      <li><b>Providers see only where you look.</b><span>Map, elevation, walking network and weather providers receive requests only for the areas, places or times you look up. Mapbox, Recreation.gov and Apple Push are off until you configure them.</span></li>
+      <li><b>Sharing is scoped.</b><span>Share links are random, revocable and expire after 30 days. The server stores them hashed.</span></li>
+    </ul>
+    <a class="more reveal" href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/PRIVACY.md">Every provider and what it receives</a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Route Crafter · <a href="https://github.com/hoagsmedia/route-crafter/blob/main/LICENSE">MIT License</a>. Maps and data keep their own terms, including OpenStreetMap (ODbL), USGS, USDA NAIP and Esri.</span>
+    <nav aria-label="Project links">
+      <a href="https://github.com/hoagsmedia/route-crafter">GitHub</a>
+      <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+      <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/API.md">API</a>
+    </nav>
+  </div>
+</footer>
+
+<!--
+  The sequence diagram's data. Each flow is one JSON block: "parts" are the lifelines in order (an id, or [id, sub-label]),
+  "steps" are [from, to, kind, label, caption, source, guard?] with kind req (solid arrow), res (dashed) or self.
+  Every call was traced in the repository; the comment above each flow lists where.
+-->
+
+<!-- 1. Snap a route to trails
+  public/app.js:520 (snapLeg → POST snap, lenient), :211-224 (api(); offline fallback tools.snapOffline)
+  server.mjs:572-584 (/api/snap: routeWidening → networks.get → routeOnGraph; sidewalk/own-track fallbacks)
+  lib/network.mjs:26-30 (routeWidening margins), :65-74 (trailArea GET /area), :76-121 (area(): memo 1 h, SELECT networks,
+    30-day / 1-hour freshness, trail service first, api.openstreetmap.org/api/0.6/map or OVERPASS_URL, INSERT INTO networks,
+    newest 100 kept, stale cached copy on failure)
+  public/routing.js:55-91 (routeOnGraph: snap within maxSnap, lowest-cost path, "disconnected" error, returned fields)
+  public/route-edit.js:79-97 (calculate(): "No walkable path within" → dashed straight leg, reported; other errors throw)
+  public/offline-network.js:33-38 (snapSaved with the saved walking network) -->
+<script type="application/json" class="flow" id="flow-snap">
+{"label":"Snap a route to trails","desc":"You tap points on the map. Your server routes each leg along the walking network for that small area.",
+ "parts":["you","srv","net","trail","osm"],
+ "steps":[
+  ["you","srv","req","POST /api/snap {start, end}","You tap two points. The web app asks your server for the walking leg between them.","public/app.js:520 · server.mjs:572"],
+  ["srv","net","req","SELECT … networks WHERE key=?","The server rounds the two points to a small map box and looks for its walking network: memory first, then SQLite. Public downloads are kept for 30 days.","lib/network.mjs:76-90"],
+  ["net","srv","res","cached area, or a miss","A hit goes straight to routing. On a miss the server downloads that one bounded area.","lib/network.mjs:85-92"],
+  ["srv","trail","req","GET /area?s&w&n&e","With your own trail service configured, it is asked first.","lib/network.mjs:65-70, 100","miss · if TRAILS_URL"],
+  ["srv","osm","req","GET /api/0.6/map?bbox=…","Otherwise the bounding box goes to api.openstreetmap.org, or as a query to your own OVERPASS_URL. The request carries the box and nothing about your route.","lib/network.mjs:102-104","miss"],
+  ["osm","srv","res","ways + nodes","The answer is reduced to walkable ways. Bridges, tunnels and railways are kept apart for crossing detection.","lib/network.mjs:6-14, 110-111"],
+  ["srv","net","req","INSERT INTO networks","The area is cached in SQLite and the newest 100 areas are kept. If a later download fails, the cached copy is used and flagged as stale.","lib/network.mjs:118-120"],
+  ["srv","srv","self","routeOnGraph(network, start, end)","The graph engine in public/routing.js, shared with the offline browser, moves each tap onto the nearest walkable path and finds the lowest-cost way between them. If the paths look disconnected it looks again over wider areas.","public/routing.js:55 · lib/network.mjs:26 · server.mjs:574-583"],
+  ["srv","you","res","200 {points, distance, trails}","The snapped line comes back. Your anchors stay in the draft, so you can drag them later.","public/routing.js:91 · server.mjs:584"],
+  ["you","you","self","calculate() in route-edit.js","No mapped path near a tap: that leg becomes a dashed straight line and is reported, never hidden. Paths that do not connect: you see the error and your draft is unchanged. Server unreachable: the same engine routes on a walking network saved with an offline map.","public/route-edit.js:79-97 · public/app.js:224 · public/offline-network.js:33"]
+ ]}
+</script>
+
+<!-- 2. Save a route
+  public/app.js:936-941 (put(): PUT routes/:id with createId on a first save, baseUpdatedAt afterwards)
+  server.mjs:798-801 (route match), :821 (validateDocument), :826-830 (existing row; keepRouting, checkNewGaps), :846-853 (409 on a
+    changed version), :855-860 (BEGIN IMMEDIATE; INSERT INTO documents … ON CONFLICT DO UPDATE; routeEdits.add; COMMIT),
+    :862 (terrain.prefetch, wantSoon), :863 (200 doc)
+  lib/geo.mjs:30-33 (checkRouting: anchors and legs must join), :62-99 (validateDocument)
+  lib/permit-watch.mjs:19-24 (trigger changed_permit_watch: entryDate, permitEntry, trip, outAndBack, points)
+  lib/terrain.mjs:166-171 (prefetch: only with lidar pods; POST /prefetch {tiles}, not awaited) -->
+<script type="application/json" class="flow" id="flow-save">
+{"label":"Save a route","desc":"One document write. The snapped path and its editable points are stored together.",
+ "parts":["you","srv","db","lidar"],
+ "steps":[
+  ["you","srv","req","PUT /api/routes/:id","Saving sends the snapped path together with its editable anchors and legs. A first save carries a createId; later saves name the version you opened.","public/app.js:940 · server.mjs:798, 821"],
+  ["srv","srv","self","validateDocument()","Name, coordinates, anchors and legs are checked. Every leg must still join its anchors, so the line and its edit points cannot drift apart.","lib/geo.mjs:30-33, 62 · server.mjs:821"],
+  ["srv","db","req","SELECT … FROM documents WHERE id=?","The stored copy is read first.","server.mjs:826"],
+  ["db","srv","res","stored version","If the route changed since you opened it, the server answers 409 with the current version and writes nothing.","server.mjs:852-853"],
+  ["srv","db","req","INSERT … ON CONFLICT DO UPDATE","One transaction writes the route as JSON into routes.sqlite (name, path, anchors, legs, waypoints and a new updatedAt) and adds a line to its edit history.","server.mjs:855-860"],
+  ["db","db","self","TRIGGER changed_permit_watch","If the entry date, permit entrance, trip type or path changed, a SQL trigger drops that route's permit watch. No alert fires for a plan you no longer have.","lib/permit-watch.mjs:19-24"],
+  ["srv","lidar","req","POST /prefetch {tiles}","With the optional lidar tiler, the server asks it to warm 1 m terrain along the route. The save does not wait for it.","server.mjs:862 · lib/terrain.mjs:166-171","if LIDAR_URLS"],
+  ["srv","you","res","200 {id, updatedAt, …}","The saved route comes back with its new version stamp, which the next save must name.","server.mjs:855, 863"]
+ ]}
+</script>
+
+<!-- 3. Open the 3D map
+  public/terrain-tools.js:14 (TOPO / SATELLITE provider URLs), :148-165 (3D style: elevation through carve.js, raster base from the provider)
+  public/carve.js:492-493 (rcdem:// protocol → terrainTileUrl), public/dem.js:29 (/api/terrain-tile/z/x/y.png?v=2)
+  server.mjs:667-678 (terrain-tile route: patience 350 ms, stopgap headers, max-age 2 / 5 s or 30 days), :111, :127 (map-cache.sqlite, LIDAR_URLS)
+  lib/terrain.mjs:69-74 (fromLidar GET /terrain/z/x/y.png, x-lidar), :88-113 (tileInfo: RAM cache, stand-in), :133-150 (loadTile),
+    :153-160 (renderTile worker), :177-187 (model(): store.get, fetch s3.amazonaws.com/elevation-tiles-prod/terrarium, store.put)
+  lib/terrain-worker.mjs:6-12 (decode, enlarge, mend), lib/tilecache.mjs:21-26 (TileStore, monthly max age)
+  public/sw.js:18-20 (USGS / Esri tile requests recognised), :119-130 (saved tile first, else fetch, else cut from a saved parent)
+  Left out: the service worker in front of the elevation tile (sw.js:22 returns before the terrain match when the URL has a
+  query, and the map asks with ?v=2), NAIP imagery and the vector basemap. -->
+<script type="application/json" class="flow" id="flow-3d">
+{"label":"Open the 3D map","desc":"Elevation comes through your server and is cached there. The picture draped over it goes from your browser straight to the map provider.",
+ "parts":["you","sw","srv","mc","lidar","elev","tiles"],
+ "steps":[
+  ["you","srv","req","GET /api/terrain-tile/z/x/y.png","Turning on 3D makes the map ask your server for elevation tiles for the ground in view.","public/dem.js:29 · public/carve.js:492 · server.mjs:667"],
+  ["srv","lidar","req","GET /terrain/z/x/y.png","With the optional lidar tiler, close zooms are cut from 1 m lidar. If that takes longer than 350 ms the server answers with a stand-in and keeps cutting.","lib/terrain.mjs:69-73, 88-113, 133-139","if LIDAR_URLS · z ≥ 10"],
+  ["lidar","srv","res","PNG · x-lidar: full | partial | none","The tiler says whether lidar covers all, part or none of the tile.","lib/terrain.mjs:65, 150"],
+  ["srv","mc","req","terrain_tiles: get z/x/y","Without lidar the global elevation model is used. The server looks first in map-cache.sqlite, which is kept apart from your library.","lib/terrain.mjs:177-181 · server.mjs:111, 127","no lidar"],
+  ["srv","elev","req","GET …/terrarium/z/x/y.png","Only on a miss does the tile coordinate go to the public Terrarium elevation tiles on AWS.","lib/terrain.mjs:184","miss"],
+  ["elev","srv","res","256 px PNG","Heights arrive encoded as colour.","lib/terrain.mjs:184-185"],
+  ["srv","mc","req","store.put(z/x/y)","The tile is stored the moment it arrives and refreshed monthly, so the provider is not asked for it again.","lib/terrain.mjs:186 · lib/tilecache.mjs:21-26"],
+  ["srv","srv","self","renderTile() in a worker","A worker thread mends gaps and impossible spikes in the heights, off the HTTP loop.","lib/terrain.mjs:153-160 · lib/terrain-worker.mjs:6-12"],
+  ["srv","you","res","200 image/png","Your browser gets the tile with a long cache lifetime. A stand-in is marked X-Terrain-Stopgap and asked for again in 2 to 5 seconds.","server.mjs:669-678"],
+  ["you","sw","req","GET USGSTopo tile z/y/x","Base map tiles are different: your browser asks for them, not your server. The service worker sees the request first, and a tile saved in an offline map answers at once.","public/terrain-tools.js:14, 165 · public/sw.js:18-20, 121-123"],
+  ["sw","tiles","req","fetch(tile)","Otherwise it goes straight to the map provider (USGS, or Esri for satellite), which sees the tile coordinates.","public/sw.js:124-125"],
+  ["tiles","sw","res","tile image","The provider answers the browser directly.","public/sw.js:79-90"],
+  ["sw","you","res","tile","If the provider cannot be reached, the service worker cuts the tile from a saved parent tile instead.","public/sw.js:28-32, 126-130"]
+ ]}
+</script>
+
+<!-- 4. Check permits and live availability
+  public/app.js:1362-1369 (permit-check, debounced 900 ms), public/permits.js:54 (permitQuery fields)
+  server.mjs:707-711 (/api/permit-check → permitCheck with wilderness, recgov, permits.nearby), :117, :121 (RIDB export and wilderness
+    files on disk), lib/permits.mjs:62-115 (permitCheck → {items, entry, choices, …}), lib/ridb-live.mjs:161-174 (nearby reads the export)
+  public/permits.js:6-10 (supported permit ids; liveMonth, kept 5 minutes), server.mjs:30 (PERMIT_AVAILABILITY=on), :698-700
+  lib/permit-availability.mjs:9 (FRESH 15 min, BACKOFF 30 min), :41-45 (disabled → null; shared months cache), :57 (permitinyo …
+    availabilityv2), :28 (permitcontent, entrance names kept a day), :69-71 (value / backoff)
+  ios/RouteCrafter/RouteCrafterApp.swift:28-37 (register for pushes at launch), ios/RouteCrafter/Models.swift:607-639 (POST push-token),
+    server.mjs:702, lib/permit-watch.mjs:37-41 (setToken)
+  public/permits.js:39-46, :162 (syncFullWatch when remaining is 0), server.mjs:703-705, lib/permit-watch.mjs:43-55 (watch → INSERT INTO permit_watches)
+  server.mjs:110 (permitWatcher.start), lib/permit-watch.mjs:103 (every 15 min), :65-73 (check through availability.month, fresh only),
+    :78-89 (message; apns.send), :95 (INSERT OR IGNORE INTO permit_deliveries), :75 (cleared once full again)
+  lib/push.mjs:8 (api.push.apple.com / sandbox), :42 (POST /3/device/:token), :16-19 (off without APNs settings)
+  ios/RouteCrafter/Guide.swift:97 (a tap opens the permitBooking link) -->
+<script type="application/json" class="flow" id="flow-permits">
+{"label":"Check permits","desc":"Which permits a route needs is worked out on your server. Live spots and opening alerts are optional extras.",
+ "parts":["you","srv","db","rec","apns","phone"],
+ "steps":[
+  ["you","srv","req","POST /api/permit-check","When a route changes, the web app sends its points, day or overnight, and the entry date to your server.","public/app.js:1366 · server.mjs:707"],
+  ["srv","srv","self","permitCheck()","Your server matches the route against wilderness boundaries and the Recreation.gov export on its own disk. The route is not sent anywhere.","server.mjs:117-121, 710-711 · lib/permits.mjs:62"],
+  ["srv","you","res","200 {items, entry, choices}","The permit card shows what you need and which entrances are near your start.","lib/permits.mjs:115"],
+  ["you","srv","req","GET /api/permit-availability","For Inyo and Mt. Whitney permits the card asks for live spots in the entry month. The page keeps each answer for 5 minutes.","public/permits.js:6-10 · server.mjs:698"],
+  ["srv","srv","self","months cache · 15 min","Off unless PERMIT_AVAILABILITY=on, and the answer is then empty. When on, everyone on this server shares one cached answer per permit and month for 15 minutes.","server.mjs:30 · lib/permit-availability.mjs:9, 41-45"],
+  ["srv","rec","req","GET …/permitinyo/:id/availabilityv2","Only when that cache is stale does one read-only request go to www.recreation.gov, with the permit id and the month. It never books, and backs off for 30 minutes after an error.","lib/permit-availability.mjs:57, 69-71","stale"],
+  ["rec","srv","res","quota per entrance and day","Remaining and total spots for each entrance and date.","lib/permit-availability.mjs:62-68"],
+  ["srv","you","res","200 {checkedAt, entrances}","The card shows spots left, with the time they were checked.","server.mjs:698-700"],
+  ["phone","srv","req","POST /api/push-token {token, env}","Separately, the iPhone app sends its push address to your server each time it launches.","ios/RouteCrafter/RouteCrafterApp.swift:28-37 · ios/RouteCrafter/Models.swift:639 · server.mjs:702"],
+  ["you","srv","req","PUT /api/permit-watch","If a saved route's entry date shows as full, the card arms a watch for that route, entrance and date.","public/permits.js:39-46, 162 · server.mjs:703"],
+  ["srv","db","req","INSERT INTO permit_watches","The server checks that the date is still full, then stores the watch beside your library.","lib/permit-watch.mjs:43-55"],
+  ["srv","you","res","200 {ok, watching}","The card shows a bell when an opening would reach a phone.","server.mjs:705 · lib/permit-watch.mjs:57-60 · public/permits.js:162"],
+  ["srv","srv","self","PermitWatcher.check()","A background checker wakes on your server every 15 minutes.","server.mjs:110 · lib/permit-watch.mjs:65, 103","every 15 min"],
+  ["srv","rec","req","GET …/availabilityv2","It reads each watched month through the same shared 15-minute cache, and acts only on a fresh answer.","lib/permit-watch.mjs:70-74"],
+  ["rec","srv","res","remaining > 0","A spot has opened: a cancellation or a release.","lib/permit-watch.mjs:74, 78"],
+  ["srv","apns","req","POST /3/device/:token","The server sends one alert through Apple Push with the entrance, the spots left and a booking link. Without your APNs key nothing is sent.","lib/permit-watch.mjs:78-89 · lib/push.mjs:8, 42"],
+  ["srv","db","req","INSERT INTO permit_deliveries","Once Apple accepts it, the delivery is recorded. Each phone hears once per opening, and again only after the date has filled up once more.","lib/permit-watch.mjs:77, 95"],
+  ["apns","phone","req","alert: Permit open …","Apple delivers it to your iPhone. Tapping it opens the Recreation.gov booking page.","ios/RouteCrafter/Guide.swift:97"]
+ ]}
+</script>
+
+<!-- 5. Record and sync a hike from the iPhone
+  ios/RouteCrafter/Recorder.swift:265-273 (saveActive: the active recording written to the device, at most every 15 s, atomically)
+  ios/RouteCrafter/Models.swift:760-795 (finished(): pendingUploadServer; "Hike saved. Uploads when connected."),
+    :797-801 (retryFinishedUploads), :323, :725 (called again after a Watch import and after each sync),
+    :803-848 (upload(): GET session and account check, PUT activities/<hike.id>, then synced.insert + persist)
+  server.mjs:483 (/api/session), :798-801 (activities route), :821-823 (validate; recordedBy must match), :826 (existing row),
+    :843-844 (a stable recording id creates once; a retry gets the stored copy), :855-858 (INSERT INTO documents), :863
+  Left out: POST /api/suggest-name for hikes recorded without a planned route (Models.swift:484-493), the Apple Watch track
+  hand-off and Apple Health import. -->
+<script type="application/json" class="flow" id="flow-record">
+{"label":"Record and sync a hike","desc":"The iPhone records on its own. Uploading is safe to repeat, and a failed upload never deletes a recording.",
+ "parts":[["you","iPhone app"],"srv","db"],
+ "steps":[
+  ["you","you","self","Recorder.saveActive()","While you hike, the iPhone records GPS on the device and writes the track to its own storage at most every 15 seconds. No connection is needed.","ios/RouteCrafter/Recorder.swift:265-273"],
+  ["you","you","self","finished(hike)","Finish keeps the hike on the phone, marked as waiting to upload to this server.","ios/RouteCrafter/Models.swift:760-795"],
+  ["you","srv","req","GET /api/session","Before uploading, the app confirms that the account signed in now is the one that recorded the hike.","ios/RouteCrafter/Models.swift:803-812 · server.mjs:483"],
+  ["srv","you","res","200 {user}","A different account stops here and nothing is uploaded.","ios/RouteCrafter/Models.swift:808-812"],
+  ["you","srv","req","PUT /api/activities/:id","The whole track is uploaded under the hike's own stable id, so sending it twice can never make two hikes.","ios/RouteCrafter/Models.swift:826 · server.mjs:798, 821"],
+  ["srv","db","req","SELECT … WHERE owner=? AND id=?","The server looks for that id. If the hike is already there, as after a lost reply, it returns the stored copy and overwrites nothing.","server.mjs:826, 843-844"],
+  ["srv","db","req","INSERT INTO documents","A new hike is written to routes.sqlite as an activity, separate from planned routes.","server.mjs:855-858","new id"],
+  ["srv","you","res","200 {id, updatedAt}","The server confirms with its version stamp.","server.mjs:863"],
+  ["you","you","self","synced.insert(id); persist()","Only now does the phone mark the hike as uploaded. It keeps its own copy.","ios/RouteCrafter/Models.swift:844-848"],
+  ["you","you","self","retryFinishedUploads()","If any step failed, the hike stays on the phone as “Hike saved. Uploads when connected.” and is tried again after each sync. A failed upload never deletes a recording.","ios/RouteCrafter/Models.swift:725, 777, 797-801"]
+ ]}
+</script>
+
+<!-- 6. Share a link
+  public/tools.js:50 (POST shares; link is origin + /share.html# + token), server.mjs:552
+  lib/shares.mjs:14-24 (create: scope item or folder, randomBytes(32), SHA-256 hash stored, 30-day expiry, token returned once)
+  public/share.js:2 (token from location.hash), :3 (USGS topo tiles), :5 (GET /api/shared with Authorization: Bearer)
+  server.mjs:441-447 (/api/shared: find → 401; GET documents; POST contribute; anything else 405)
+  lib/shares.mjs:26 (find: hash and expires), :27 (documents: one item, or one folder, of that owner), :4 (forLink strips
+    planning lines, editedBy and who drew each leg), :30-31 (forgetItem, revoke) -->
+<script type="application/json" class="flow" id="flow-share">
+{"label":"Share a link","desc":"A share is a random token that opens one item or one folder, and nothing else.",
+ "parts":["you",["friend","share.html"],"srv","db","tiles"],
+ "steps":[
+  ["you","srv","req","POST /api/shares {scope, permission}","You choose one item or one folder to share: view-only, or contribute for a folder.","public/tools.js:50 · server.mjs:552"],
+  ["srv","srv","self","randomBytes(32) → SHA-256","The server makes a random 64-character token and hashes it.","lib/shares.mjs:21-22"],
+  ["srv","db","req","INSERT INTO shares (hash, scope, …)","Only the hash is stored, with the scope and a 30-day expiry. The token itself is never written down.","lib/shares.mjs:22"],
+  ["srv","you","res","200 {token, expires}","The token is returned once. The web app builds /share.html#token and copies it for you. The part after # stays in the browser.","lib/shares.mjs:23 · public/tools.js:50"],
+  ["friend","srv","req","GET /share.html","The recipient opens the link. The page loads like any static file, and the token is not part of this request.","server.mjs:870-876"],
+  ["friend","srv","req","GET /api/shared · Bearer token","The page reads the token from the URL fragment and sends it as a Bearer header to the one endpoint that accepts share tokens.","public/share.js:2, 5 · server.mjs:441-442"],
+  ["srv","db","req","SELECT … shares WHERE hash=? AND expires>?","The server hashes what it received and looks for a live share. No match, expired or revoked: 401.","lib/shares.mjs:26 · server.mjs:443"],
+  ["srv","db","req","SELECT … documents WHERE kind=? AND id=?","It reads only what the grant names: that one item, or the items in that one folder, from that one person's library.","lib/shares.mjs:27"],
+  ["srv","friend","res","200 {scope, permission, documents}","The recipient gets those documents with planning lines and members' logins removed. Editing and deleting are refused. Revoking the share or deleting the item ends the link.","lib/shares.mjs:4, 30-31 · server.mjs:444-446"],
+  ["friend","tiles","req","GET USGSTopo tile z/y/x","The share page's base map comes straight from USGS to the recipient's browser.","public/share.js:3"]
+ ]}
+</script>
+
+<!-- 7. Weather for a point
+  public/shell.js:50-55 (pointWeather: GET elevation-weather?lat&lng&elevationMeters[&time]; savedForecast when the server is unreachable)
+  server.mjs:341 (createElevationWeather), :689-692 (GET /api/elevation-weather)
+  lib/elevation-weather.mjs:21-24 (nwsSeries: nwsPoint, then /gridpoints/…, kept 45 min), :47-51 (0.05° cells; NWS first, Open-Meteo otherwise),
+    :65, :78 (elevation and lapse-rate adjustment), :82 (answer)
+  lib/weather.mjs:11 (api.weather.gov/points/lat,lng to three decimals, kept a day), lib/external.mjs:19 (NWS contact in the User-Agent)
+  Left out: historical monthly averages for past or far-future times (archive-api.open-meteo.com). -->
+<script type="application/json" class="flow" id="flow-weather">
+{"label":"Weather for a point","desc":"Your server asks the National Weather Service for the forecast cell, then adjusts it to the height of your point.",
+ "parts":["you","srv","nws"],
+ "steps":[
+  ["you","srv","req","GET /api/elevation-weather?lat&lng","Open a point and the web app asks your server for the forecast there, at that point's elevation.","public/shell.js:50-53 · server.mjs:689"],
+  ["srv","nws","req","GET /points/{lat,lng}","Coordinates rounded to three decimals go to api.weather.gov, with your NWS_CONTACT in the User-Agent. The answer is kept for a day.","lib/weather.mjs:11 · lib/external.mjs:19"],
+  ["nws","srv","res","forecastGridData URL","The service names the forecast grid cell for that place.","lib/elevation-weather.mjs:22-23"],
+  ["srv","nws","req","GET /gridpoints/{office}/{x,y}","The hourly grid for that cell is fetched and kept for 45 minutes.","lib/elevation-weather.mjs:24"],
+  ["nws","srv","res","hourly grid + cell elevation","Temperature, wind, sky cover and chance of precipitation, with the cell's own elevation.","lib/elevation-weather.mjs:25-32"],
+  ["srv","srv","self","downscale(lapse × Δ elevation)","The forecast is adjusted from the cell's elevation to your point's. Outside NWS coverage the server asks Open-Meteo instead, with coordinates rounded to 0.05°.","lib/elevation-weather.mjs:47-51, 65, 78"],
+  ["srv","you","res","200 {periods, elevationMeters}","Up to four periods come back, each with its source.","lib/elevation-weather.mjs:70-82"],
+  ["you","you","self","savedForecast()","With no connection, the same panel reads the forecast snapshot saved with an offline map.","public/shell.js:54"]
+ ]}
+</script>
+
+<script>
+(()=>{
+'use strict';
+const NS='http://www.w3.org/2000/svg';
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const $=id=>document.getElementById(id);
+
+// Calm reveal on scroll.
+const reveals=[...document.querySelectorAll('.reveal')];
+if('IntersectionObserver' in window&&!reduced.matches){
+  const io=new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}},{rootMargin:'0px 0px -8% 0px'});
+  reveals.forEach(el=>io.observe(el));
+}else reveals.forEach(el=>el.classList.add('in'));
+
+// Copy the quick-start commands.
+$('copy').addEventListener('click',async()=>{
+  const text=$('cmds').textContent.split('\n').map(l=>l.replace(/^\$ /,'')).join('\n'),b=$('copy');
+  try{await navigator.clipboard.writeText(text);b.textContent='Copied';}catch{b.textContent='Select and copy';}
+  setTimeout(()=>{b.textContent='Copy';},1800);
+});
+
+// ---- Sequence diagram ----
+// kind: yours (your devices and server), out (outside provider), opt (optional service you run)
+const PARTS={
+  you:{name:'You',sub:'web app',kind:'yours'},
+  friend:{name:'Recipient',sub:'browser',kind:'out'},
+  phone:{name:'Your iPhone',sub:'iPhone app',kind:'yours'},
+  sw:{name:'Service worker',sub:'offline cache',kind:'yours'},
+  srv:{name:'Your server',sub:'server.mjs',kind:'yours'},
+  db:{name:'SQLite',sub:'your library',kind:'yours'},
+  net:{name:'Walking network',sub:'cache in SQLite',kind:'yours'},
+  mc:{name:'Map cache',sub:'map-cache.sqlite',kind:'yours'},
+  osm:{name:'OpenStreetMap',sub:'API or Overpass',kind:'out'},
+  tiles:{name:'Map tiles',sub:'browser-direct',kind:'out'},
+  elev:{name:'Elevation tiles',sub:'Terrarium on AWS',kind:'out'},
+  nws:{name:'api.weather.gov',sub:'forecast',kind:'out'},
+  rec:{name:'Recreation.gov',sub:'availability',kind:'out'},
+  apns:{name:'Apple Push',sub:'APNs',kind:'out'},
+  trail:{name:'Trail service',sub:'optional',kind:'opt'},
+  lidar:{name:'Lidar tiler',sub:'optional',kind:'opt'}
+};
+const FLOWS=[...document.querySelectorAll('script.flow')].map(s=>({id:s.id.slice(5),...JSON.parse(s.textContent)}));
+const STEP_MS=1700,DRAW_MS=650;
+const svg=$('seq'),headSvg=$('seq-head'),heads=$('heads'),stage=$('stage'),scroller=$('scroller'),caption=$('caption'),count=$('count'),playBtn=$('b-play'),playIcon=$('i-play');
+const el=(name,attrs={},parent)=>{const n=document.createElementNS(NS,name);for(const k in attrs)n.setAttribute(k,attrs[k]);parent?.append(n);return n;};
+let flow=null,steps=[],bars=[],dot=null,shown=0,playing=false,userPaused=false,inView=false,timer=0,raf=0;
+
+function build(){
+  const parts=flow.parts.map(p=>Array.isArray(p)?{id:p[0],...PARTS[p[0]],sub:p[1]}:{id:p,...PARTS[p]});
+  const n=parts.length,avail=scroller.clientWidth-parseFloat(getComputedStyle(scroller).paddingLeft)*2;
+  const narrow=avail<640,minCol=narrow?122:138,colW=Math.max(minCol,Math.min(196,avail/n)),W0=colW*n;
+  const xOf=Object.fromEntries(parts.map((p,i)=>[p.id,colW*(i+.5)]));
+  const HEAD=46,TOP=1,ROW=46,SELF=52,BW=5;
+  svg.replaceChildren();headSvg.replaceChildren();
+  el('title',{id:'seq-title'},svg).textContent=`Sequence diagram: ${flow.label}. ${flow.steps.length} steps between ${parts.map(p=>p.name).join(', ')}.`;
+  const gLife=el('g',{},svg),gBars=el('g',{},svg),gSteps=el('g',{},svg);
+  // Rows
+  let y=40;const ys=[];
+  for(const s of flow.steps){const self=s[2]==='self';if(self)y+=4;ys.push(y);y+=self?SELF:ROW;}
+  const H=y-6;
+  // Lifelines and headers
+  const hw=Math.min(colW-12,150);
+  for(const p of parts){const x=xOf[p.id];
+    el('line',{class:'ll',x1:x,y1:0,x2:x,y2:H-4},gLife);
+    el('rect',{class:'hd '+p.kind,x:x-hw/2,y:TOP,width:hw,height:HEAD,rx:12},headSvg);
+    el('text',{class:'hn',x,y:TOP+20},headSvg).textContent=p.name;
+    el('text',{class:'hs',x,y:TOP+35},headSvg).textContent=p.sub;}
+  // Activation bars: a request's callee is active until its response; otherwise while it keeps acting.
+  bars=[];const taken=new Set();
+  flow.steps.forEach((s,i)=>{const [f,t,k]=s;let end=i,on=t;
+    if(k==='req'){let j=flow.steps.findIndex((r,q)=>q>i&&r[2]==='res'&&r[0]===t&&r[1]===f&&!taken.has(q));
+      // A reply only closes this call if the caller has not started another call to the same callee in between.
+      if(j>-1&&flow.steps.slice(i+1,j).some(r=>r[2]==='req'&&r[0]===f&&r[1]===t))j=-1;
+      if(j>-1){taken.add(j);end=j;}}
+    else if(k==='self')on=f;else return;
+    // ...and stays active while it goes on calling others and hearing back from them.
+    if(end===i||k==='self')while(end+1<flow.steps.length&&((flow.steps[end+1][0]===on&&flow.steps[end+1][2]!=='res')||(flow.steps[end+1][1]===on&&flow.steps[end+1][2]==='res')))end++;
+    const y1=ys[i]-(k==='self'?12:7),y2=ys[end]+(flow.steps[end][2]==='self'?14:7);
+    bars.push({start:i,end,y1,y2,ys:ys.slice(i,end+1),node:el('rect',{class:'bar',x:xOf[on]-BW,y:y1,width:BW*2,height:y2-y1,rx:3},gBars)});});
+  // Steps
+  steps=flow.steps.map((s,i)=>{const [f,t,k,label,,,guard]=s,g=el('g',{class:'step'},gSteps),yy=ys[i];let d,mid,head,left=false,lo=0,hi=0;
+    if(k==='self'){const x=xOf[f];left=parts.at(-1).id===f&&n>2;const sgn=left?-1:1,x0=x+sgn*BW,x1=x+sgn*34;
+      d=`M${x0} ${yy-9}H${x1-sgn*8}Q${x1} ${yy-9} ${x1} ${yy-1}V${yy+1}Q${x1} ${yy+9} ${x1-sgn*8} ${yy+9}H${x0+sgn*2}`;
+      head={x:x0+sgn*1,y:yy+9,dir:-sgn};mid=x1+sgn*10;}
+    else{const dir=xOf[t]>xOf[f]?1:-1,x0=xOf[f]+dir*BW,x1=xOf[t]-dir*BW;d=`M${x0} ${yy}H${x1-dir*2}`;head={x:x1,y:yy,dir};mid=(x0+x1)/2;lo=Math.min(x0,x1);hi=Math.max(x0,x1);}
+    const path=el('path',{class:'m',d},g),len=path.getTotalLength();
+    if(k==='res'){const reps=Math.ceil(len/11);path.style.strokeDasharray=Array(reps).fill('6 5').join(' ')+` 0 ${len+12}`;path.style.setProperty('--off',reps*11);}
+    else{path.style.strokeDasharray=`${len} ${len}`;path.style.setProperty('--off',len);}
+    const a=head.dir;el('path',{class:'ah'+(k==='res'?' open':''),d:`M${head.x-a*9} ${head.y-4.500}L${head.x} ${head.y}L${head.x-a*9} ${head.y+4.500}${k==='res'?'':'Z'}`},g);
+    // Label: number badge, optional guard, the call.
+    const lg=el('g',{class:'lg'},g),bg=el('rect',{class:'lbg',rx:6},lg),badge=el('circle',{class:'bd',r:8.500},lg),num=el('text',{class:'bn'},lg),text=el('text',{class:'lb'},lg);
+    num.textContent=i+1;
+    if(guard){const ts=el('tspan',{class:'g'},text);ts.textContent='['+guard+'] ';}
+    text.append(document.createTextNode(label));
+    return {g,path,k,mid,left,lo,hi,yy,bg,badge,num,text,self:k==='self'};});
+  // Measure and place labels (kept inside the drawing; the drawing grows when a self-call label needs room).
+  let minX=0,maxX=W0;
+  for(const s of steps){const w=s.text.getComputedTextLength(),total=w+24;let x0;
+    if(s.self)x0=s.left?s.mid-total:s.mid;
+    // Centred on its arrow when it fits between the two lifelines; otherwise it starts just clear of the left one.
+    else x0=Math.max(4,Math.min(W0-total-4,total<=s.hi-s.lo-14?s.mid-total/2:s.lo+7));
+    const ty=s.self?s.yy+4:s.yy-9;
+    s.text.setAttribute('x',x0+22);s.text.setAttribute('y',ty);
+    s.badge.setAttribute('cx',x0+9);s.badge.setAttribute('cy',ty-4);s.num.setAttribute('x',x0+9);s.num.setAttribute('y',ty-.5);
+    s.bg.setAttribute('x',x0-3);s.bg.setAttribute('y',ty-15);s.bg.setAttribute('width',total+6);s.bg.setAttribute('height',21);
+    s.x0=x0;s.x1=x0+total;minX=Math.min(minX,x0-8);maxX=Math.max(maxX,x0+total+8);}
+  const W=maxX-minX;
+  svg.setAttribute('viewBox',`${minX} 0 ${W} ${H}`);svg.setAttribute('width',W);svg.setAttribute('height',H);svg.style.minWidth=W+'px';
+  svg.dataset.minx=minX;
+  headSvg.setAttribute('viewBox',`${minX} 0 ${W} ${TOP+HEAD+1}`);headSvg.setAttribute('width',W);headSvg.setAttribute('height',TOP+HEAD+1);headSvg.style.minWidth=W+'px';heads.scrollLeft=0;
+  dot=el('g',{class:'dot'},svg);el('circle',{class:'halo',r:9},dot);el('circle',{class:'core',r:4},dot);
+}
+
+function runDot(path){
+  cancelAnimationFrame(raf);if(!dot)return;
+  if(reduced.matches||!path){dot.style.opacity=0;return;}
+  const len=path.getTotalLength(),t0=performance.now();dot.style.opacity=1;
+  const frame=now=>{const t=Math.min(1,(now-t0)/DRAW_MS),e=t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2,p=path.getPointAtLength(len*e);
+    dot.setAttribute('transform',`translate(${p.x} ${p.y})`);
+    if(t<1)raf=requestAnimationFrame(frame);else{dot.style.transition='opacity .4s ease';dot.style.opacity=0;}};
+  dot.style.transition='none';raf=requestAnimationFrame(frame);
+}
+
+function render(announce=true){
+  const total=steps.length;
+  steps.forEach((s,i)=>{s.g.classList.toggle('on',i<shown);s.g.classList.toggle('cur',i===shown-1);});
+  for(const b of bars){const last=Math.min(shown-1,b.end),full=b.y2-b.y1;
+    const reach=shown<=b.start?0:last>=b.end?full:b.ys[last-b.start]+7-b.y1;
+    b.node.style.transform=`scaleY(${Math.max(0,reach/full).toFixed(4)})`;}
+  count.textContent=`${shown} / ${total}`;
+  stage.dataset.shown=shown;stage.dataset.total=total;stage.dataset.flow=flow.id;
+  stage.dataset.state=playing?'playing':shown>=total?'done':'paused';
+  const done=shown>=total&&!playing;
+  playBtn.setAttribute('aria-label',playing?'Pause':done?'Replay':'Play');
+  playIcon.setAttribute('d',playing?'M7 5h4v14H7zM13 5h4v14h-4z':done?'M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z':'M8 5v14l11-7z');
+  if(announce){
+    const s=flow.steps[shown-1];caption.replaceChildren();
+    const p=document.createElement('p');
+    if(s){p.textContent=`${shown}. ${s[4]}`;const src=document.createElement('span');src.className='src';src.textContent=s[5];p.append(src);}
+    else p.textContent=flow.desc;
+    caption.append(p);
+  }
+  // Keep the current call in view when the diagram scrolls sideways.
+  const cur=steps[shown-1];
+  if(scroller.scrollWidth>scroller.clientWidth+2){
+    const minX=Number(svg.dataset.minx)||0,pad=parseFloat(getComputedStyle(scroller).paddingLeft);
+    const centre=cur?(cur.self?(cur.x0+cur.x1)/2:cur.mid)-minX+pad:0;
+    scroller.scrollTo({left:Math.max(0,centre-scroller.clientWidth/2),behavior:reduced.matches?'auto':'smooth'});
+  }
+}
+
+// While it plays, keep the current call above the caption dock (never against a scroll you just made).
+let lastUserScroll=0;
+for(const type of ['wheel','touchmove','keydown'])addEventListener(type,()=>{lastUserScroll=performance.now();},{passive:true});
+function follow(){
+  const cur=steps[shown-1];if(!playing||!cur||performance.now()-lastUserScroll<3500)return;
+  const box=svg.getBoundingClientRect(),row=box.top+cur.yy,floor=$('dock').getBoundingClientRect().top-34,ceil=heads.getBoundingClientRect().bottom+30;
+  const by=row>floor?row-floor+40:row<ceil?row-ceil-40:0;
+  // Only ever a nudge: if the call is far away, you have gone to read something else.
+  if(by&&Math.abs(by)<240)scrollBy({top:by,behavior:reduced.matches?'auto':'smooth'});
+}
+function setShown(n,animate=true){
+  const forward=n===shown+1;shown=Math.max(0,Math.min(steps.length,n));render();
+  runDot(animate&&forward&&shown?steps[shown-1].path:null);follow();
+}
+function stop(){playing=false;clearTimeout(timer);}
+function tick(){
+  clearTimeout(timer);if(!playing)return;
+  if(shown>=steps.length){playing=false;render(false);return;}
+  setShown(shown+1);
+  timer=setTimeout(tick,STEP_MS);
+}
+function play(){if(shown>=steps.length)shown=0;playing=true;tick();}
+function pause(){stop();render(false);}
+
+function choose(id,autoplay=true){
+  stop();flow=FLOWS.find(f=>f.id===id)||FLOWS[0];
+  for(const b of $('flows').children)b.setAttribute('aria-pressed',String(b.dataset.flow===flow.id));
+  $('flow-desc').textContent=flow.desc;
+  build();shown=0;scroller.scrollLeft=0;
+  if(reduced.matches){setShown(1,false);return;}
+  render();
+  if(autoplay&&inView){userPaused=false;play();}
+}
+
+for(const f of FLOWS){const b=document.createElement('button');b.type='button';b.className='pill';b.dataset.flow=f.id;b.textContent=f.label;b.setAttribute('aria-pressed','false');
+  b.addEventListener('click',()=>{
+    // Bring the diagram up if most of it is below the fold, then play.
+    const top=stage.getBoundingClientRect().top;if(top>innerHeight*.45||top<-40)scrollBy({top:$('flows').getBoundingClientRect().top-12,behavior:reduced.matches?'auto':'smooth'});
+    inView=true;choose(f.id);});$('flows').append(b);}
+playBtn.addEventListener('click',()=>{if(playing){userPaused=true;pause();}else{userPaused=false;play();}});
+$('b-prev').addEventListener('click',()=>{userPaused=true;stop();setShown(shown-1,false);});
+$('b-next').addEventListener('click',()=>{userPaused=true;stop();setShown(shown+1);});
+scroller.addEventListener('scroll',()=>{heads.scrollLeft=scroller.scrollLeft;},{passive:true});
+scroller.addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'){e.preventDefault();$('b-next').click();}
+  else if(e.key==='ArrowLeft'){e.preventDefault();$('b-prev').click();}
+  else if(e.key===' '){e.preventDefault();playBtn.click();}
+});
+
+choose(FLOWS[0].id,false);
+// Autoplay when scrolled into view; pause when it leaves (unless you paused or it finished).
+if('IntersectionObserver' in window){
+  new IntersectionObserver(es=>{for(const e of es){inView=e.isIntersecting;
+    if(reduced.matches)continue;
+    if(inView&&!playing&&!userPaused&&shown<steps.length)play();
+    else if(!inView&&playing)pause();}},{rootMargin:'-90px 0px -90px 0px'}).observe(stage);
+}
+let resizeTimer=0,lastWidth=scroller.clientWidth;
+addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{
+  if(scroller.clientWidth===lastWidth)return;lastWidth=scroller.clientWidth;
+  const was=playing,at=shown;stop();build();shown=at;render(false);if(was)play();},150);});
+})();
+</script>
+</body>
+</html>

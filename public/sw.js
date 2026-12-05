@@ -1,4 +1,4 @@
-const VERSION='route-crafter-shell-v459';
+const VERSION='route-crafter-shell-v461';
 // Reuse the former glyph/sprite cache so labels saved alongside older offline packs survive the upgrade.
 const RUNTIME='route-crafter-map-assets-v1',MAX_TILES=384,MAX_BYTES=512*1024;
 const SHELL=['/','/style.css','/dark.css','/app.js','/reachability.js','/geo.js','/routing.js','/route-edit.js','/route-display.js','/route-merge.js','/permits.js','/hold.js','/dem.js','/temperature.js','/temperature-scale.js','/forecast-snapshot.js','/offline-forecast.js','/schedule.js','/schedule-editor.js','/date-picker.js','/zones/tz.js','/devices.js','/bridge.js','/tips.js','/structures3d.js','/carve.js','/ask.js','/gestures.js','/shell.js','/search-suggest.js','/device.js','/control-state.js','/keys.js','/crossings.js','/steepness.js','/recgov.js','/basemap.js','/contour-cache.js','/lmap.js','/packs.js','/account.js','/nav.js','/trim.js','/playback.js','/units.js','/tools.js','/bookmark-icons.js','/poi.js','/poi-info.js','/pace.js','/pin-depth.js','/ground-markers.js','/bookmark-pins.js','/bookmark-sync.js','/loupe.js','/keyboard.js','/terrain-tools.js','/terrain-strokes.js','/contour-style.js','/terrain-contours.js','/offline.js','/offline-network.js','/interchange.js','/live-group.js','/live-group-core.js','/live-group-guide.js','/point-menu.js','/qr.js','/icon.svg','/manifest.webmanifest','/maplibre/maplibre-gl.mjs','/maplibre/maplibre-gl-worker.mjs','/maplibre/maplibre-gl.css','/protomaps/index.js','/contour/index.mjs'];
@@ -19,6 +19,8 @@ function tileRequest(url){let m=url.href.match(/^https:\/\/basemap\.nationalmap\
   if(m)return {kind:'image',service:m[1],z:+m[2],y:+m[3],x:+m[4]};
   m=url.href.match(/^https:\/\/server\.arcgisonline\.com\/ArcGIS\/rest\/services\/World_Imagery\/MapServer\/tile\/(\d+)\/(\d+)\/(\d+)$/);if(m)return {kind:'esri',service:'USGSImageryOnly',z:+m[1],y:+m[2],x:+m[3]};
   // Vector map tiles (Topo/Terrain, and the trail layer) from offline packs; label fonts and icons, kept after first use.
+  // Elevation tiles are asked for with a version query (?v=2, dem.js); saved ones answer any version.
+  if(url.origin===self.location.origin&&/^\/api\/terrain-tile\/\d+\/\d+\/\d+\.png$/.test(url.pathname))return {kind:'terrain'};
   if(url.origin!==self.location.origin||url.search)return null;
   if(/^\/api\/(basemap|trails)\/\d+\/\d+\/\d+\.mvt$/.test(url.pathname))return {kind:'vector'};
   if(/^\/api\/basemap-assets\/(?:fonts\/[^/]+\/\d+-\d+\.pbf|sprites\/v4\/(?:light|dark|white|grayscale|black)(?:@2x)?\.(?:json|png))$/.test(url.pathname))return {kind:'asset'};
