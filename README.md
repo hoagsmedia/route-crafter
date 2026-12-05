@@ -1,5 +1,7 @@
 # Route Crafter
 
+**[Website and interactive backend tour →](https://hoagsmedia.github.io/route-crafter/)**
+
 ![Route planner: a route snapped to mapped trails, with distance, time and elevation](docs/screenshots/planner.jpg)
 
 <table>
@@ -45,6 +47,8 @@ Open **http://localhost:3000** on that computer and paste the printed token into
 Compose publishes the port on `127.0.0.1` only. To reach it from another device, serve it over HTTPS with `tailscale serve --bg 3000` or a TLS reverse proxy, then set `PUBLIC_ORIGIN=https://your-host` in `.env` and run `docker compose up -d` again. Never put plain HTTP on the network: it would carry the sign-in token unencrypted. [Details](docs/CONFIGURATION.md#using-it-from-other-devices) · [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) · [Separate libraries per person](examples/tailscale/README.md)
 
 ## How it works
+
+Pick an action on the [website](https://hoagsmedia.github.io/route-crafter/#how) and watch each call it makes, step by step.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
