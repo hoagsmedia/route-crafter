@@ -1,0 +1,104 @@
+# Route Crafter trail network: OpenStreetMap paths and roads for whole regions, indexed on each pod's SSD and rebuilt
+# within the hour whenever Geofabrik publishes a new extract (daily). Two replicas on different worker nodes, each with its own copy, behind one ClusterIP service.
+# Deploy with scripts/deploy-trails.sh (it also builds the trails-code ConfigMap from trails.py).
+apiVersion: v1
+kind: Service
+metadata:
+  name: trails
+  namespace: route-crafter
+spec:
+  selector: {app: trails}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: trails
+  namespace: route-crafter
+spec:
+  serviceName: trails
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: trails}
+  template:
+    metadata:
+      labels: {app: trails}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [node-1, node-2, node-3]}]  # your worker node names
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: trails}}
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # local-path volumes are created root-owned; hand this one to the service's user.
+        - name: own-data
+          image: python:3.13-bookworm
+          command: [sh, -c, 'chown 1000:1000 /data']
+          securityContext: {runAsUser: 0, runAsNonRoot: false, allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [CHOWN]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+        # pyosmium (prebuilt arm64 wheel) for reading the Geofabrik extracts.
+        - name: deps
+          image: python:3.13-bookworm
+          command: [pip, install, --quiet, --no-cache-dir, --target, /deps, 'osmium==4.3.2']
+          env: [{name: HOME, value: /tmp}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: deps, mountPath: /deps}, {name: tmp, mountPath: /tmp}]
+      containers:
+        - name: trails
+          image: python:3.13-bookworm
+          command: [python3, -u, /app/trails.py]
+          env:
+            - {name: DATA_DIR, value: /data}
+            - {name: PYTHONPATH, value: /deps}
+            # Geofabrik region paths, comma-separated; each becomes its own file. Add one and run scripts/deploy-trails.sh.
+            - {name: REGIONS, value: 'north-america/us/california'}
+            # How often to ask Geofabrik for a newer extract (a HEAD request; it downloads only when there is one).
+            - {name: CHECK_MINUTES, value: '60'}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            # A California build peaks near 4 GiB in the Forest Service merge; size worker memory accordingly.
+            limits: {memory: 6Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: deps, mountPath: /deps, readOnly: true}
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: code
+          configMap: {name: trails-code}
+        - name: deps
+          emptyDir: {sizeLimit: 500Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests: {storage: 40Gi}

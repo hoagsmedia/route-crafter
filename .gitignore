@@ -1,0 +1,15 @@
+node_modules/
+.data/
+.env
+.DS_Store
+ios/build/
+ios/*.xcodeproj/
+*.xcuserstate
+.claude/settings.local.json
+auth.env
+.local/
+__pycache__/
+/ridb/
+apns/
+*.p8
+examples/tailscale/auth.env

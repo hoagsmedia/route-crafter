@@ -1,0 +1,126 @@
+# Route Crafter lidar tiler: one pod per worker node, each with its own volume on that node's SSD.
+# Deploy with scripts/deploy-lidar.sh (it also builds the tiler-code ConfigMap from tiler.py).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: route-crafter
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lidar
+  namespace: route-crafter
+spec:
+  clusterIP: None
+  selector: {app: lidar}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: lidar
+  namespace: route-crafter
+spec:
+  serviceName: lidar
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: lidar}
+  template:
+    metadata:
+      labels: {app: lidar}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [node-1, node-2, node-3]}]  # your worker node names
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: lidar}}
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # local-path volumes are created root-owned; hand this one to the tiler's user.
+        - name: own-data
+          image: ghcr.io/osgeo/gdal:ubuntu-small-3.10.3
+          command: [sh, -c, 'chown 1000:1000 /data']
+          securityContext: {runAsUser: 0, runAsNonRoot: false, allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [CHOWN]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      containers:
+        - name: tiler
+          image: ghcr.io/osgeo/gdal:ubuntu-small-3.10.3
+          command: [python3, -u, /app/tiler.py]
+          env:
+            - {name: DATA_DIR, value: /data}
+            - {name: RENDERS, value: '4'}  # one per core; Route Crafter asks each pod for four tiles at a time
+            - {name: PODS, value: '3'}  # the replica count: each pod takes its share of the overnight want-list
+            # Kubernetes evicts pods from a node with under 10% (23.5 GB) free, and the node's other services (the basemap
+            # writes a ~20 GB update beside its live copy) need room too: lidar stops downloading well above that, and
+            # keeps its source cache under its own cap.
+            - {name: MIN_FREE_GB, value: '50'}
+            - {name: MAX_SOURCE_GB, value: '100'}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            failureThreshold: 4
+          resources:
+            requests: {cpu: '1', memory: 512Mi}
+            limits: {memory: 3Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: code
+          configMap: {name: lidar-tiler}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests: {storage: 150Gi}
+---
+# One NodePort per pod, so Route Crafter can send each area to the pod that already holds its data.
+apiVersion: v1
+kind: Service
+metadata: {name: lidar-0, namespace: route-crafter}
+spec:
+  type: NodePort
+  selector: {statefulset.kubernetes.io/pod-name: lidar-0}
+  ports: [{port: 8080, targetPort: http, nodePort: 30410}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: lidar-1, namespace: route-crafter}
+spec:
+  type: NodePort
+  selector: {statefulset.kubernetes.io/pod-name: lidar-1}
+  ports: [{port: 8080, targetPort: http, nodePort: 30411}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: lidar-2, namespace: route-crafter}
+spec:
+  type: NodePort
+  selector: {statefulset.kubernetes.io/pod-name: lidar-2}
+  ports: [{port: 8080, targetPort: http, nodePort: 30412}]

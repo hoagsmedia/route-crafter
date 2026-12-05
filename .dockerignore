@@ -1,0 +1,16 @@
+node_modules
+.data
+.git
+.env
+ios
+tests
+.claude
+ridb/
+apns/
+*.p8
+cluster
+docs
+scripts
+examples
+*.md
+.env.example

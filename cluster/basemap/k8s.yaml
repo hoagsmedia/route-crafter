@@ -1,0 +1,105 @@
+# Route Crafter basemap: vector map tiles (OpenStreetMap, Protomaps schema) for the lower 48 states, one full copy on
+# each pod's SSD. Two replicas on different worker nodes behind one ClusterIP service; the app server proxies them.
+# Deploy with scripts/deploy-basemap.sh (it also builds the basemap-code ConfigMap from basemap.sh).
+apiVersion: v1
+kind: Service
+metadata:
+  name: basemap
+  namespace: route-crafter
+spec:
+  selector: {app: basemap}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: basemap
+  namespace: route-crafter
+spec:
+  serviceName: basemap
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: basemap}
+  template:
+    metadata:
+      labels: {app: basemap}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [node-1, node-2, node-3]}]  # your worker node names
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: {matchLabels: {app: basemap}}
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: own-data
+          image: python:3.13-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c
+          command: [sh, -c, 'chown 1000:1000 /data']
+          securityContext: {runAsUser: 0, runAsNonRoot: false, allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: [CHOWN]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+        # go-pmtiles from Protomaps' GitHub release, pinned and checked against its published SHA-256. The base image is
+        # pinned by digest too.
+        - name: tools
+          image: python:3.13-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c
+          command: [sh, -c, 'set -eu; cd /tmp; curl -fsSL -o p.tgz https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/go-pmtiles_1.31.2_Linux_arm64.tar.gz; echo "f8bd47e7ea866863489cad588fbaf2f31f42e5821f7a03f009b3769f05801cb1  p.tgz" | sha256sum -c -; tar -xzf p.tgz -C /tools pmtiles; chmod 755 /tools/pmtiles']
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tools, mountPath: /tools}, {name: tmp, mountPath: /tmp}]
+      containers:
+        - name: basemap
+          image: python:3.13-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c
+          command: [sh, /app/basemap.sh]
+          env:
+            - {name: DATA_DIR, value: /data}
+            - {name: UPDATE_DAYS, value: '30'}
+          ports: [{name: http, containerPort: 8080}]
+          # Ready once the extract exists and the tile server answers (the first extract takes a while).
+          readinessProbe:
+            httpGet: {path: /us/0/0/0.mvt, port: http}
+            periodSeconds: 15
+          # The first extract can take a while: liveness starts counting only after up to 6 hours of start-up.
+          startupProbe:
+            httpGet: {path: /us/0/0/0.mvt, port: http}
+            periodSeconds: 30
+            failureThreshold: 720
+          livenessProbe:
+            httpGet: {path: /us/0/0/0.mvt, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 200m, memory: 256Mi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tools, mountPath: /tools, readOnly: true}
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: code
+          configMap: {name: basemap-code}
+        - name: tools
+          emptyDir: {sizeLimit: 100Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 200Mi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        # Live extract (~19 GB) plus room for the next one during a weekly update.
+        resources:
+          requests: {storage: 50Gi}

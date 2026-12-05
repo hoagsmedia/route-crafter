@@ -1,0 +1,16 @@
+{
+  "RECDATA": [
+    {
+      "FacilityID": "41",
+      "FacilityName": "Pines Wilderness",
+      "FacilityLongitude": -119,
+      "FacilityLatitude": 37,
+      "FacilityTypeDescription": "Permit",
+      "ParentRecAreaID": "6",
+      "FacilityDescription": "Pines",
+      "FacilityDirections": "",
+      "Reservable": true,
+      "LastUpdatedDate": "2025-07-01"
+    }
+  ]
+}

@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#173e36">
+<meta name="description" content="Your routes, your server. Plan and record your next hike with Route Crafter.">
+<title>Route Crafter</title>
+<style>
+  html { --launch-bg:#f3f1ea; --launch-ink:#173e36 }
+  @media (prefers-color-scheme:dark) { html { --launch-bg:#0f1311; --launch-ink:#def084 } }
+  html[data-appearance=light] { --launch-bg:#f3f1ea; --launch-ink:#173e36 }
+  html[data-appearance=dark] { --launch-bg:#0f1311; --launch-ink:#def084 }
+  html[data-appearance=night] { --launch-bg:#000; --launch-ink:#f0361f }
+  html::before,html::after { content:""; position:fixed; inset:0; z-index:2147483647; transition:opacity 250ms ease-out }
+  html::before { background:var(--launch-bg) }
+  html::after { margin:auto; width:72px; height:72px; background:var(--launch-ink);
+    mask:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cpath d='M22 96 57 28 74 59 85 45 111 96Z' fill='none' stroke='black' stroke-width='7' stroke-linejoin='round'/%3E%3Cpath d='m42 57 15 12 13-13' fill='none' stroke='black' stroke-width='5'/%3E%3C/svg%3E") }
+  html.map-shown::before,html.map-shown::after { opacity:0; pointer-events:none }
+  html.map-gone::before,html.map-gone::after { content:none }
+  @media (prefers-reduced-motion:reduce) { html::before,html::after { transition:none } }
+</style>
+<script id="map-launch">
+  // The deadline starts before stylesheets, module downloads and the first tile request.
+  (() => {
+    const root = document.documentElement;
+    let theme = window.plannerBoot?.appearance || 'auto';
+    try { theme = localStorage.getItem('route-crafter-theme') || theme; } catch {}
+    root.dataset.appearance = window.plannerBoot?.night ? 'night' : theme;
+    const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches);
+    document.querySelector('meta[name="theme-color"]').content = window.plannerBoot?.night ? '#000000' : dark ? '#0f1311' : '#f3f1ea';
+    let finish;
+    const revealed = new Promise(resolve => { finish = resolve; });
+    let finishFade;
+    const uncovered = new Promise(resolve => { finishFade = resolve; });
+    function reveal() {
+      if (!finish) return;
+      clearTimeout(deadline);
+      let fallback;
+      function removeCover() {
+        clearTimeout(fallback);
+        root.removeEventListener('transitionend', onEnd);
+        root.classList.add('map-gone');
+        finishFade();
+      }
+      function onEnd(event) {
+        if (event.target === root && event.propertyName === 'opacity' && event.pseudoElement === '::before') removeCover();
+      }
+      root.classList.add('map-shown');
+      document.body?.setAttribute('aria-busy', 'false');
+      if (matchMedia('(prefers-reduced-motion:reduce)').matches) removeCover();
+      else {
+        root.addEventListener('transitionend', onEnd);
+        fallback = setTimeout(removeCover, 300); // A hidden page may never draw the transition.
+      }
+      finish();
+      finish = null;
+      window.webkit?.messageHandlers?.routecrafter?.postMessage({type:'ready'});
+    }
+    const deadline = setTimeout(reveal, 6000);
+    // An empty style and a style whose tiles all failed can both report idle.
+    function watch(scene, baseSource, groundReady = () => true) {
+      const idle = () => {
+        const sources = scene.style?.tileManagers;
+        const base = baseSource(), terrain = scene.getTerrain()?.source;
+        if (!sources?.[base]?.getRenderableIds().length) return;
+        const settled = Object.entries(sources).every(([name, source]) => source.getIds().every(id => {
+          const state = source.getTileByID(id)?.state;
+          return state === 'loaded' || (state === 'errored' && name !== base && name !== terrain);
+        }));
+        if (settled && groundReady()) reveal();
+      };
+      const stop = () => scene.off('idle', idle);
+      scene.on('idle', idle);
+      revealed.then(stop);
+      scene.triggerRepaint();
+      return stop;
+    }
+    window.firstMap = {reveal, revealed, uncovered, watch, get pending() { return !!finish; }};
+  })();
+</script>
+<link rel="icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/maplibre/maplibre-gl.css" id="maplibre-css">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/dark.css">
+</head>
+<body aria-busy="true" class="shell" data-sheet="closed">
+<!-- Dark appearance before the first paint (no white flash): Settings › Appearance, else the device setting. -->
+<script>
+  {
+    if (!window.firstMap.pending) document.body.setAttribute('aria-busy', 'false');
+    const appearance = document.documentElement.dataset.appearance;
+    if (appearance === 'night') document.body.classList.add('night');
+    else if (appearance === 'dark' || (appearance === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches)) document.body.classList.add('dark');
+  }
+</script>
+<!-- Legacy navigation targets kept for app.js; the tab bar drives them. -->
+<div hidden><button id="plan-tab"></button><button id="routes-tab"></button><button id="activities-tab"></button><button id="expand-panel"></button><button id="settings-button"><span></span></button></div>
+
+<section class="map-shell" aria-label="Route map">
+  <div id="map"></div>
+  <a id="ridb-credit" hidden href="https://ridb.recreation.gov/" target="_blank" rel="noopener noreferrer">Data from Recreation.gov RIDB</a>
+
+  <div class="map-top">
+    <!-- Search: a round button at the top left that opens into a search field across the top. -->
+    <form class="map-search" id="map-search" role="search" autocomplete="off">
+      <button type="button" class="map-search-toggle" id="search-button" aria-label="Search places" aria-expanded="false" aria-controls="map-search-input"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+      <input id="map-search-input" type="search" enterkeyhint="search" maxlength="100" placeholder="Trails, parks, peaks or 37.74, -119.58" aria-label="Search places" role="combobox" aria-autocomplete="list" aria-controls="map-search-results" aria-expanded="false" tabindex="-1">
+      <button type="button" class="map-search-close" id="map-search-close" aria-label="Close search" tabindex="-1">×</button>
+      <div class="map-search-results" id="map-search-results" aria-label="Search suggestions" hidden></div>
+    </form>
+    <div class="location-label" aria-live="polite"><span id="map-location">Yosemite National Park</span></div>
+    <div class="fab-column top">
+      <div class="tools-bar" role="toolbar" aria-label="Tools">
+        <button class="tb-plus" type="button" aria-label="New route" title="New route"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="tb-tools tb-roll" type="button" aria-label="Measure. Swipe up or down for other tools" title="Measure (swipe for Area)"><span class="roll-window" aria-hidden="true"><span class="roll-strip"></span></span></button>
+        <div class="tool-mode">
+          <button class="mode-tool" id="mode-tool" aria-haspopup="menu" aria-expanded="false" aria-controls="mode-menu" aria-label="Drawing: Snap to trails" title="Drawing mode"><span id="mode-tool-icon"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c3-1 4-5 7-7s5-5 7-7"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M9 6.5 7 9M15.5 17 18 15" opacity=".55"/></svg></span></button>
+          <div class="popover" id="mode-menu" role="menu" hidden>
+            <button role="menuitemradio" data-snap="snap"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c3-1 4-5 7-7s5-5 7-7"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M9 6.5 7 9M15.5 17 18 15" opacity=".55"/></svg><span><b>Snap to trails</b><small>New segments follow mapped paths</small></span></button>
+            <button role="menuitemradio" data-snap="point"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18 9.5 8 15 15l5-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="9.5" cy="8" r="1.6"/><circle cx="15" cy="15" r="1.6"/><circle cx="20" cy="6" r="1.6"/></svg><span><b>Point draw</b><small>Straight lines for off-trail travel</small></span></button>
+            <button role="menuitemradio" data-snap="trace"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3.5a2.1 2.1 0 0 1 3 3L8.5 18 4 19.5 5.5 15Z"/><path d="M3 22c3-1.5 6 0 9-1"/></svg><span><b>Trace by hand</b><small>Drag along a trail you can see on the map</small></span></button>
+          </div>
+        </div>
+        <button data-create="route" aria-label="Create route" title="Create route"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7.5a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-7H16"/></svg></button>
+        <button data-create="waypoint" aria-label="Add bookmark" title="Add bookmark"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1z"/></svg></button>
+        <button data-create="area" aria-label="Add area" title="Add area"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l7-4 9 5-3 12-11 1z"/></svg></button>
+        <button data-create="measure" aria-label="Measure" title="Measure"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></svg></button>
+      </div>
+      <button class="fab" id="night-toggle" aria-label="Night mode (red light)" aria-pressed="false" hidden><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg></button>
+    </div>
+  </div>
+
+  <details class="temp-legend" id="temp-legend" hidden>
+    <summary><span class="sr-only">Temperature forecast</span>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 14.5V5a3 3 0 0 1 6 0v9.5a5 5 0 1 1-6 0Z"/><path d="M13 8v10"/><circle cx="13" cy="18" r="1.5"/></svg>
+      <span class="temp-scale"><b id="temp-range">Loading…</b><i></i></span>
+      <svg class="temp-more" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+    </summary>
+    <div class="temp-controls">
+      <div class="temp-about"><small id="temp-source"></small><button type="button" class="temp-mode" id="temp-mode" aria-label="Automatic colour scale" aria-pressed="true">Auto</button></div>
+      <label for="temp-scrub">Forecast time <output id="temp-time" for="temp-scrub">Now</output></label>
+      <input type="range" id="temp-scrub" min="0" max="3" step="1" value="0">
+      <div class="temp-ticks" id="temp-ticks" aria-hidden="true"><span>Now</span><span>+3h</span><span>+6h</span><span>+12h</span></div>
+      <label class="toggle-row"><input type="checkbox" id="temp-enable"> Temperature layer</label>
+    </div>
+  </details>
+  <div class="steep-legend" id="steep-legend" hidden aria-label="Route steepness: grade bands"></div>
+  <div class="playback" id="playback" role="group" aria-label="Hike playback" hidden>
+    <button class="pb-play" id="pb-play" aria-label="Play">▶</button>
+    <div class="pb-main">
+      <input type="range" id="pb-scrub" min="0" max="1000" step="1" value="0" aria-label="Position in the hike">
+      <div class="pb-row"><span id="pb-time">0:00 / 0:00</span><span id="pb-dist"></span>
+        <label class="pb-speed">Speed <input type="range" id="pb-speed" min="0" max="8" step="1" value="5" aria-label="Playback speed"><b id="pb-speed-label">60×</b></label>
+        <label class="pb-follow"><input type="checkbox" id="pb-follow" checked> Follow</label></div>
+    </div>
+    <button class="pb-close" id="pb-close" aria-label="Close playback">×</button>
+  </div>
+  <div class="map-hint" id="map-hint"><span class="tiny-dot"></span> A fresh start. Tap the map to begin your route.</div>
+
+  <div class="fab-column bottom" id="map-fabs">
+    <button class="fab" id="north" aria-label="Fit map to route"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button class="fab" id="compass" aria-label="Face north" title="Face north"><svg class="needle" width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l4 10h-8z" fill="#c0392b"/><path d="M12 22l-4-10h8z" fill="currentColor" opacity=".55"/></svg></button>
+    <div class="chip-wrap">
+      <button class="fab" id="layers-button" aria-label="Map layers" aria-haspopup="dialog" aria-expanded="false" aria-controls="layers-popover"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></svg></button>
+      <div class="popover layers-popover" id="layers-popover" hidden>
+        <p class="popover-title">Basemap</p>
+        <div class="layer-picker" aria-label="Basemap">
+          <button data-layer="topo" class="selected"><span class="layer-image topo"></span>Topo</button>
+          <button data-layer="terrain"><span class="layer-image terrain"></span>Terrain</button>
+          <button data-layer="satellite"><span class="layer-image satellite"></span>Satellite</button>
+          <button data-layer="hybrid"><span class="layer-image hybrid"></span>Hybrid</button>
+          <button data-layer="street"><span class="layer-image street"></span>Street</button>
+        </div>
+        <button type="button" class="map-settings-link" data-open-page="settings" data-section="maps">Map settings</button>
+        <label class="blend-row" id="blend-row" hidden><span>Topo</span><input id="hybrid-blend" type="range" min="10" max="90" step="5" value="50" aria-label="Blend between topo map and satellite"><span>Satellite</span></label>
+        <div class="theme-row"><span>Appearance <small id="theme-name">System</small></span>
+          <button type="button" class="theme-cycle" id="theme-cycle" aria-haspopup="menu" aria-label="Appearance: System. Tap to change, hold for all options"></button>
+          <div class="theme-menu" id="theme-menu" role="menu" hidden>
+            <button type="button" role="menuitemradio" data-theme="auto"></button>
+            <button type="button" role="menuitemradio" data-theme="light"></button>
+            <button type="button" role="menuitemradio" data-theme="dark"></button>
+          </div></div>
+        <label class="toggle-row"><input type="checkbox" id="temp-toggle"> Temperature layer</label>
+        <label class="toggle-row"><input type="checkbox" id="steep-toggle"> Color route by steepness</label>
+        <p class="popover-title recgov-title">Recreation.gov</p>
+        <label class="toggle-row"><input type="checkbox" data-recgov="facility"><span class="recgov-dot facility" aria-hidden="true"></span> Trailheads and facilities</label>
+        <label class="toggle-row"><input type="checkbox" data-recgov="recarea"><span class="recgov-dot recarea" aria-hidden="true"></span> Recreation areas</label>
+        <label class="toggle-row"><input type="checkbox" data-recgov="permit-entrance"><span class="recgov-dot permit-entrance" aria-hidden="true"></span> Permit entry points</label>
+      </div>
+    </div>
+    <button class="fab label" id="view-3d" aria-label="Show 3D terrain" aria-pressed="false">3D</button>
+    <button class="fab" id="locate" aria-label="Show my location"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+    <div class="zoom-group desktop-only" role="group" aria-label="Zoom">
+      <button class="fab" id="zoom-in" aria-label="Zoom in">＋</button>
+      <button class="fab" id="zoom-out" aria-label="Zoom out">−</button>
+    </div>
+  </div>
+
+</section>
+
+<aside id="sidebar" class="sheet" data-state="closed" aria-labelledby="panel-title">
+  <div class="sheet-grip" id="sheet-grip"><span></span></div>
+  <div class="sheet-header">
+    <button class="icon sheet-back" id="sheet-back" aria-label="Back" hidden>←</button>
+    <h1 id="panel-title">Route</h1>
+    <span id="detail-chip" class="detail-chip" hidden></span>
+    <button class="icon sheet-share" id="plan-share" type="button" aria-label="Share to plan together" title="Share to plan together" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="17" cy="5" r="2.5"/><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="19" r="2.5"/><path d="m9.2 10.8 5.6-3.4M9.2 13.2l5.6 3.4"/></svg></button>
+    <button class="icon sheet-share" id="plan-phone" type="button" aria-label="Send to phone" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></button>
+    <button class="icon sheet-close" id="collapse-panel" aria-label="Close panel">×</button>
+  </div>
+  <div class="sheet-body" id="sheet-body">
+
+  <section id="editor" class="sheet-page" data-page="plan" hidden>
+    <div class="trip-name">
+      <div>
+        <label for="route-name">ROUTE NAME</label>
+        <input id="route-name" value="Untitled adventure" maxlength="120">
+      </div>
+    </div>
+    <div class="stats">
+      <div><strong id="distance">0.00<small> mi</small></strong><span>Distance</span></div>
+      <div><strong id="duration"></strong><span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg> Est. time</span></div>
+      <div><strong id="point-count">0</strong><span>Waypoints</span></div>
+    </div>
+    <div class="schedule-start time-row"><span class="time-label">Hike start <small id="schedule-zone"></small></span><div id="start-picker"></div></div>
+    <div id="plan-profile" class="plan-profile profile" hidden></div>
+    <div id="permits" hidden></div>
+    <select id="snap-mode" aria-label="Route drawing mode" hidden>
+      <option value="snap">Snap to trails</option>
+      <option value="point">Point draw</option>
+      <option value="trace">Trace</option>
+    </select>
+    <div class="edit-hints"><p class="helper" id="mode-help" data-say>Tap the map to add points. Right-click or long-press the map to add a waypoint.</p>
+    <p id="route-status" class="helper" role="status"></p></div>
+    <div class="route-actions">
+      <button id="undo" aria-label="Undo" title="Undo"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg><b>Undo</b></button>
+      <button id="redo" aria-label="Redo" title="Redo"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg><b>Redo</b></button>
+      <button id="reverse" aria-label="Reverse direction" title="Reverse direction"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20V4M4 7l3-3 3 3"/><path d="M17 4v16M14 17l3 3 3-3"/></svg><b>Reverse</b></button>
+      <button id="out-back" aria-pressed="false" aria-label="Out &amp; back" title="Out &amp; back: return the same way. Draw the way out; the return is added for distance, time, climb, export and navigation."><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/></svg><b>Out &amp; back</b></button>
+      <button id="fit" aria-label="Fit route on screen" title="Fit route on screen"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><b>Fit</b></button>
+      <button id="clear-route" aria-label="Clear route" title="Clear every point and waypoint and start over. Undo brings them back."><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><b>Clear</b></button>
+    </div>
+    <button id="save" class="primary full" aria-label="Save route" title="Save route"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><b>Save route</b></button>
+    <div class="section-line"><h2>Waypoints</h2><span id="checkpoint-count" class="number">0</span></div>
+    <div id="checkpoints" class="checkpoint-list"></div>
+    <details class="route-details">
+      <summary>Notes, folder &amp; style</summary>
+      <p class="helper" id="route-fields-hint" hidden></p>
+      <label>Folder<select id="route-folder"></select></label>
+      <label>Notes<textarea id="route-notes" maxlength="8000"></textarea></label>
+      <div class="inline-fields">
+        <label>Color<input id="route-color" type="color" value="#274e3c"></label>
+        <label>Width<input id="route-weight" type="number" min="1" max="12" value="4"></label>
+        <label><input id="route-dashed" type="checkbox">Dashed</label>
+      </div>
+    </details>
+    <details class="route-details">
+      <summary>More route tools</summary>
+      <button id="snap-existing" class="small-action">Snap whole route to trails</button>
+      <div class="tool-grid" id="route-tool-buttons"></div>
+    </details>
+    <div class="bottom-actions">
+      <span class="export-wrap"><button id="export" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">↓</span>Export</button>
+        <span class="export-menu" id="export-menu" role="menu" hidden><button type="button" role="menuitem" data-format="gpx">GPX<small>Most GPS apps and watches</small></button><button type="button" role="menuitem" data-format="geojson">GeoJSON<small>Mapping and GIS tools</small></button></span></span>
+      <label class="button" for="import"><span aria-hidden="true">↑</span>Import GPX<input id="import" type="file" accept=".gpx,application/gpx+xml" hidden></label>
+    </div>
+    <p class="helper fine-print">Trail data from OpenStreetMap. Check access and closures before hiking.</p>
+  </section>
+
+  <section id="library" class="sheet-page" data-page="routes" hidden>
+    <div class="segmented" role="tablist" aria-label="Content type">
+      <button role="tab" data-content-tab="routes" class="selected" aria-selected="true">Routes <b id="route-count">0</b></button>
+      <button role="tab" data-content-tab="tracks" aria-selected="false">Hikes <b id="track-count">0</b></button>
+      <button role="tab" data-content-tab="shared" aria-selected="false">Shared <b id="shared-count">0</b></button>
+      <button role="tab" data-content-tab="markups" aria-selected="false">Bookmarks <b id="markup-count">0</b></button>
+    </div>
+    <!-- Import and Select for everything in My Content. -->
+    <div class="library-actions">
+      <label class="chip-button" for="library-import"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/></svg>Import<input id="library-import" type="file" accept=".gpx,.kml,.geojson,.json,application/gpx+xml,application/geo+json" hidden></label>
+      <button class="chip-button" id="library-select" type="button"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Select</button>
+    </div>
+    <div data-content-pane="routes">
+      <div id="library-items" class="list"></div>
+    </div>
+    <div data-content-pane="tracks" hidden>
+      <div id="activity-items" class="list"></div>
+    </div>
+    <div data-content-pane="shared" hidden>
+      <p class="helper">Routes, hikes and bookmarks other people on this server shared with you. They stay theirs: open one to navigate it or save your own copy.</p>
+      <div id="shared-items" class="list"></div>
+    </div>
+    <div data-content-pane="markups" hidden></div>
+  </section>
+
+  <section class="sheet-page" data-page="select" hidden>
+    <p class="helper select-help">Tap items to select them, then act on all of them at once.</p>
+    <input id="select-search" type="search" placeholder="Search by name" aria-label="Search your content by name">
+    <label class="select-all"><input type="checkbox" id="select-all"> <span>Select all</span> <small id="select-count"></small></label>
+    <div id="select-groups"></div>
+    <div id="select-panel"></div>
+    <div class="detail-actions select-actions" id="select-actions"></div>
+  </section>
+
+  <section id="activity-panel" class="sheet-page" data-page="activities" hidden>
+    <!-- Closes the card only: a hike keeps recording, shown by the red Record button. -->
+    <button class="icon sheet-close nav-close" id="nav-close" type="button" aria-label="Close Record">×</button>
+    <!-- The start card: live Time, Distance and Gain, one big Start, and ⋯ for guidance and location. -->
+    <div class="nav-card" id="nav-route">
+      <span class="nav-swatch" aria-hidden="true"></span>
+      <div class="nav-route-text"><small id="nav-route-kicker">TRACKING</small><b id="nav-route-name"></b></div>
+      <button class="icon nav-pick" id="nav-pick" type="button" aria-label="Choose a route to track" title="Choose a route to track"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a3 3 0 0 0 0-6H11a3 3 0 0 1 0-6h5"/></svg></button>
+    </div>
+    <p class="helper" id="nav-far" hidden>This route is over 5 km away. Choose Free hike or pick a nearby route.</p>
+    <div id="paired-recording" hidden aria-live="polite">
+      <strong id="paired-title"></strong><div id="paired-route"></div><div id="paired-stats"></div>
+    </div>
+    <div class="rec-stats" aria-live="off">
+      <div><strong id="rec-time">0:00</strong><span>Time</span></div>
+      <div><strong id="rec-distance">0 mi</strong><span>Distance</span></div>
+      <div><strong id="rec-gain">+0 ft</strong><span>Climb</span></div>
+    </div>
+    <div class="rec-controls">
+      <button class="rec-start" id="record"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg><span id="record-label">Start</span></button>
+      <button class="rec-start" id="native-record" hidden>Open iPhone recording</button>
+      <button class="secondary" id="review-short" hidden>Review kept short recording</button>
+      <button class="rec-pause" id="record-pause" hidden>Pause</button>
+      <button class="rec-group" id="record-group" type="button" aria-label="Group hike" title="Group hike"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9" r="2.6"/><path d="M15.5 14.2A4.6 4.6 0 0 1 21 18.5"/></svg><span class="rec-group-count" id="record-group-count" hidden></span></button>
+      <button class="rec-more" id="nav-more-button" aria-label="More" aria-expanded="false" aria-controls="nav-more">⋯</button>
+    </div>
+    <div id="nav-more" hidden>
+      <div class="stats" id="nav-stats">
+        <div><strong id="nav-remaining">—</strong><span>Remaining</span></div>
+        <div><strong id="nav-offroute">—</strong><span>From route</span></div>
+        <div><strong id="nav-accuracy">—</strong><span>GPS accuracy</span></div>
+      </div>
+      <button class="secondary full" id="nav-follow" aria-pressed="false">⌖ Show my location</button>
+      <p class="helper">Browser recording needs this page open with the screen on. The iPhone app records in the background and saves to Apple Health.</p>
+    </div>
+  </section>
+
+  <section class="sheet-page" data-page="offline" hidden>
+    <div class="callout">
+      <b>What works offline</b>
+      <p>Saved routes, hikes, bookmarks and the walking graph you save here open without a connection, and trail snapping works inside that area. Map packs below add topo, satellite and 3D terrain for the areas you choose.</p>
+    </div>
+    <div id="packs"></div>
+    <div id="offline-pane"></div>
+  </section>
+
+  <section class="sheet-page settings-list" data-page="settings" hidden>
+    <!-- Grouped rows: a label on the left, its control on the right. -->
+    <h2 class="set-title">Map</h2>
+    <div class="set-group">
+      <div class="set-row"><span class="set-label">Units</span>
+        <div class="segmented set-segmented" role="radiogroup" aria-label="Units">
+          <button role="radio" data-units="device" title="Same as this device">Auto</button>
+          <button role="radio" data-units="imperial">Imperial</button>
+          <button role="radio" data-units="metric">Metric</button>
+        </div></div>
+      <div class="set-row"><span class="set-label">Appearance</span>
+        <div class="segmented set-segmented" role="radiogroup" aria-label="Appearance" id="theme-choice" data-theme-choice>
+          <button role="radio" data-theme="auto">Auto</button>
+          <button role="radio" data-theme="light">Light</button>
+          <button role="radio" data-theme="dark">Dark</button>
+        </div></div>
+      <label class="set-row"><span class="set-label">Tips<small>Show a tip when something I try does nothing</small></span><input type="checkbox" class="set-switch" id="tips-toggle" checked></label>
+      <div class="set-row"><span class="set-label">Night mode<small>While a hike records, the moon button on the map switches to red light that protects your night vision. It turns off when the recording ends.</small></span></div>
+    </div>
+
+    <h2 class="set-title" data-section="maps">Maps</h2>
+    <div class="set-group" id="map-list" aria-label="Maps shown in the Map layers menu"></div>
+    <div class="set-group">
+      <details class="set-row set-details" id="add-map"><summary><span class="set-label">Add your own map<small>Any HTTPS XYZ tile source you're licensed to use</small></span><span class="set-chev" aria-hidden="true">›</span></summary>
+        <label>Name<input id="custom-map-name" maxlength="30" placeholder="Transit"></label>
+        <label>Tile URL<input id="custom-map-url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://your-provider/{z}/{x}/{y}.png"></label>
+        <label>Attribution<input id="custom-map-attribution" maxlength="200" placeholder="© Your map provider"></label>
+        <button id="custom-map-add" class="secondary full">Add map</button>
+      </details>
+    </div>
+    <p class="set-note">Turned-on maps appear in the Map layers menu. Your own maps are saved in this browser, and their provider receives the map area you view.</p>
+
+    <div id="app-section" hidden>
+      <h2 class="set-title">iPhone app</h2>
+      <div class="set-group">
+        <button class="set-row" type="button" data-native-tab="record"><span class="set-label">Record<small>Keeps going with the screen locked</small></span><span class="set-chev" aria-hidden="true">›</span></button>
+        <button class="set-row" type="button" data-native-tab="activities"><span class="set-label">Activities</span><span class="set-chev" aria-hidden="true">›</span></button>
+        <button class="set-row" type="button" data-native-tab="routes"><span class="set-label">Saved routes</span><span class="set-chev" aria-hidden="true">›</span></button>
+      </div>
+      <!-- Settings the iPhone app keeps (filled in by the app's 'appsettings' event; changes go back to it). -->
+      <div id="app-settings" hidden>
+        <h2 class="set-title">Apple Watch</h2>
+        <div class="set-group">
+          <div class="set-row"><span class="set-label">Map look<small>The terrain map on your Watch</small></span>
+            <div class="segmented set-segmented" role="radiogroup" aria-label="Watch map look"><button role="radio" data-watch-theme="auto">Auto</button><button role="radio" data-watch-theme="day">Day</button><button role="radio" data-watch-theme="night">Night</button></div></div>
+          <label class="set-row"><span class="set-label">Automatic battery saver<small>Saves power on long hikes</small></span><input type="checkbox" class="set-switch" id="watch-saver"></label>
+        </div>
+        <h2 class="set-title">Hikes</h2>
+        <div class="set-group">
+          <label class="set-row"><span class="set-label">Ask before removing a hike</span><input type="checkbox" class="set-switch" id="ask-remove"></label>
+        </div>
+      </div>
+    </div>
+
+    <h2 class="set-title">Privacy</h2>
+    <div class="set-group">
+      <label class="set-row"><span class="set-label">Group hikes<small id="group-hikes-status" aria-live="polite">Let people I hike with see that we hiked together, and my stats for those hikes. Off by default; both people must opt in.</small></span><input type="checkbox" class="set-switch" id="group-hikes" disabled aria-describedby="group-hikes-status"></label>
+      <details class="set-row set-details"><summary><span class="set-label">Where map data comes from<small>Your routes and hikes stay on your server</small></span><span class="set-chev" aria-hidden="true">›</span></summary><p class="set-note set-detail-text">Routes and hikes stay on your server. Basemap providers (USGS, Esri, OpenStreetMap) receive the map area you view. Trail snapping, naming routes and hikes after the trails and summits they pass (and the café or shop a walk went to), and filling a forgotten-Resume gap in a hike download OpenStreetMap data for that area to your server (from your own trail service when it covers the area, which also adds US Forest Service trails missing from OpenStreetMap; otherwise the public Overpass or OpenStreetMap API). Walking routes on City of San Diego streets also use the City's list of streets missing a sidewalk, which your server downloads monthly from the City's map server, and in a few test areas sidewalks that AI found in SANDAG's 2023 aerial photos (processed on your own computer); weather comes from Open-Meteo or the US National Weather Service, fire perimeters from NIFC, Recreation.gov trailheads and permits from a copy of the public Recreation.gov (RIDB) export that your server downloads (your map views and routes never go to Recreation.gov), wilderness boundaries for the permit check from wilderness.net (also downloaded by your server), and terrain from USGS 1 m lidar (processed on your server, which also reads it from Mapterhorn's public copy) or Mapzen/AWS elevation tiles. Live permit availability (spots left per entrance and day) is read by your server from Recreation.gov's own website feed, which is not an official API; it never books anything. Point-of-interest details (/api/poi) use entrance, reservation and wilderness records kept on your server. For Watch terrain, your iPhone asks your server for the hiking area. Tile providers receive the tile areas needed for coverage.</p></details>
+    </div>
+
+    <h2 class="set-title">Account</h2>
+    <div class="set-group">
+      <div class="set-row"><span class="set-label">Signed in<small id="account-identity">Checking Tailscale identity…</small></span></div>
+      <label class="set-row"><span class="set-label">Your name<small>What people you share with see</small></span><input id="display-name" class="set-value" maxlength="60" autocomplete="name" placeholder="Your name"></label>
+      <div class="set-row set-stack"><span class="set-label">Your color<small>How others see the parts of shared routes you draw</small></span><span id="my-color" class="color-swatches" role="radiogroup" aria-label="Your color"></span></div>
+      <label class="set-row"><span class="set-label">Server</span><input id="server-address" class="set-value" readonly></label>
+      <button class="set-row" type="button" id="logout"><span class="set-label">Check Tailscale connection</span><span class="set-chev" aria-hidden="true">›</span></button>
+    </div>
+
+    <div id="more-settings">
+      <h2 class="set-title">More</h2>
+      <div class="set-group">
+        <button class="set-row" type="button" id="keys-open"><span class="set-label">Keyboard shortcuts</span><kbd>?</kbd></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="sheet-page" data-page="detail" hidden>
+    <div id="detail-body"></div>
+  </section>
+
+  </div>
+  <div class="plan-dock" id="plan-dock"></div>
+</aside>
+<button id="plan-resume" class="plan-resume" type="button" aria-label="Edit route" title="Edit route"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+
+<nav class="tabbar" aria-label="Main">
+  <button class="tab-handle" id="tab-handle" type="button" aria-label="Show the main menu"><svg class="ico handle-open" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg><svg class="ico handle-close" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><svg class="ico handle-rec" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 11 16-7-7 16-2-7-7-2Z"/></svg></button>
+  <button data-tab="routes"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>My Content</button>
+  <button data-tab="activities"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>Record</button>
+  <button data-tab="offline"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Offline</button>
+  <button data-tab="settings"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Settings</button>
+</nav>
+
+<div id="toast" role="status" hidden></div>
+<dialog id="login-dialog">
+  <span class="dialog-mark">△</span>
+  <p class="eyebrow">YOUR PRIVATE BASECAMP</p>
+  <h2 id="login-title">Your Tailscale is your sign-in.</h2>
+  <p id="login-help">Turn on Tailscale on this device and use the account that owns your server. Route Crafter recognizes your verified Tailscale identity automatically.</p>
+  <p id="login-error" class="error" role="alert"></p>
+  <form id="token-form" hidden>
+    <label>Access token<input id="token-input" type="password" autocomplete="current-password" required></label>
+    <button class="primary full" type="submit">Sign in</button>
+  </form>
+  <button class="primary full" id="connect-retry">Check connection</button>
+  <button class="secondary full" id="continue-offline">Continue with local data</button>
+</dialog>
+<script src="/zones/tz.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+services:
+  route-crafter:
+    build: ../..
+    restart: unless-stopped
+    environment:
+      NWS_CONTACT: ${NWS_CONTACT:-}
+      PERMIT_AVAILABILITY: ${PERMIT_AVAILABILITY:-}
+      RIDB_API_KEY: ${RIDB_API_KEY:-}
+      OVERPASS_URL: ${OVERPASS_URL:-}
+      TERRAIN_RAM_MB: ${TERRAIN_RAM_MB:-1024}
+      TERRAIN_CACHE_GB: ${TERRAIN_CACHE_GB:-16}
+      # Permit alerts to the iPhone (lib/push.mjs): mount your APNs key read-only at /apns/AuthKey.p8
+      # and supply its key ID, team ID and app bundle ID to enable pushes.
+      APNS_KEY_PATH: /apns/AuthKey.p8
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-}
+      AUTH_MODE: tailscale
+      PROXY_HOST: 0.0.0.0
+      SOCKET_PATH: /run/route-crafter/http.sock
+    env_file: auth.env
+    # Private listener for your reverse proxy: host loopback only, secret required.
+    ports:
+      - "127.0.0.1:3410:3410"
+    volumes:
+      - route-crafter-data:/data
+      - route-crafter-proxy:/run/route-crafter
+      # Uncomment to use a local Recreation.gov export and trails.geojson (scripts/refresh-ridb.sh).
+      # - ./ridb:/ridb:ro
+      # Uncomment when providing the APNs key for permit alerts.
+      # - ./apns:/apns:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'require("node:http").get({socketPath:"/run/route-crafter/http.sock",path:"/healthz"},r=>process.exit(r.statusCode===200?0:1)).on("error",()=>process.exit(1))']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  route-crafter-data:
+  route-crafter-proxy:

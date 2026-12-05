@@ -1,0 +1,43 @@
+{
+  "RECDATA": [
+    {
+      "PermitEntranceID": "72",
+      "FacilityID": "41",
+      "PermitEntranceName": "North trail",
+      "PermitEntranceCode": "NW",
+      "PermitEntranceType": "Overnight",
+      "District": "North",
+      "Town": "Pines",
+      "Latitude": 37,
+      "Longitude": -119,
+      "PermitEntranceDescription": "Forest entrance",
+      "LastUpdatedDate": "2025-06-27"
+    },
+    {
+      "PermitEntranceID": "73",
+      "FacilityID": "41",
+      "PermitEntranceName": "Lake",
+      "PermitEntranceCode": "NW",
+      "PermitEntranceType": "Overnight",
+      "District": "North",
+      "Town": "Pines",
+      "Latitude": 37.15,
+      "Longitude": -119,
+      "PermitEntranceDescription": "Forest entrance",
+      "LastUpdatedDate": "2025-06-27"
+    },
+    {
+      "PermitEntranceID": "74",
+      "FacilityID": "41",
+      "PermitEntranceName": "Unlocated",
+      "PermitEntranceCode": "NW",
+      "PermitEntranceType": "Overnight",
+      "District": "North",
+      "Town": "Pines",
+      "Latitude": 0,
+      "Longitude": 0,
+      "PermitEntranceDescription": "Forest entrance",
+      "LastUpdatedDate": "2025-06-27"
+    }
+  ]
+}

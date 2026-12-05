@@ -1,0 +1,12 @@
+# Tailscale identity
+
+Each invited login has a private library. Use this mode for the iPhone and Watch companion. From this directory, copy `auth.env.example` to `auth.env`, restrict it with `chmod 600 auth.env`, then edit it before running `docker compose up -d --build`.
+
+Set `TAILSCALE_ALLOWED_LOGINS` to the comma-separated invited logins, `OWNER_LOGIN` to the invited account that owns the existing library, and `PUBLIC_ORIGIN` to the exact external HTTPS origin(s). Optional `MEMBER_NAMES_B64` contains a base64-encoded JSON object mapping logins to display names.
+
+- **Tailscale Serve.** Remove `PROXY_PORT` and `PROXY_SECRET` for socket-only access. The app creates an owner-only Unix socket at `SOCKET_PATH=/run/route-crafter/http.sock` in the `route-crafter-proxy` volume. Make that volume accessible to the Serve process. On a Linux Docker host, get the mounted path using `docker volume inspect <project>_route-crafter-proxy --format '{{.Mountpoint}}'`. Run `sudo tailscale serve --bg --https=8443 unix:/absolute/volume/path/http.sock` on that host with the actual path. Trust Tailscale identity headers only on this socket.
+- **Authenticating reverse proxy.** Configure your HTTPS proxy to verify the visitor, strip incoming identity and secret headers, and send its verified login in `x-tailnet-login` and its configured secret in `x-rc-proxy`. Generate the secret with `openssl rand -hex 32` and set the same value in `PROXY_SECRET`. Forward to `127.0.0.1:3410`. `PROXY_PORT` is the container listener port. `PROXY_HOST=0.0.0.0` inside the container permits Docker forwarding. Keep the host port bound to loopback and restrict the container network to trusted services. Never trust identity headers on TCP without the secret.
+
+On an existing deployment, retain the original Compose project name (`-p`), data and socket volumes, and absolute RIDB and APNs bind-mount paths. Relative bind mounts in this example start in this directory. A new project name creates a new empty library. For live Inyo and Mt. Whitney availability, set `PERMIT_AVAILABILITY=on` in the Compose environment or its `.env`. For opening alerts, also mount your own APNs key and set its ID, team and topic.
+
+From a signed-in device, `RC_BASE=https://your-server.example.ts.net:8443 node scripts/verify-deployment.mjs` in the repository root checks identity and library operations. Its terrain and city-routing checks also require working lidar and trail services.
