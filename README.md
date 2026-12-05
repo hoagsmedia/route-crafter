@@ -1,6 +1,19 @@
 # Route Crafter
 
-<!-- screenshots -->
+![Route planner: a route snapped to mapped trails, with distance, time and elevation](docs/screenshots/planner.jpg)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/terrain-3d.jpg" alt="3D satellite terrain"></td>
+    <td width="25%"><img src="docs/screenshots/permit-card.jpg" alt="Permit card with live spots left for the entry date"></td>
+    <td width="25%"><img src="docs/screenshots/watch.jpg" alt="Apple Watch map with the next waypoint, distance to go and climb"></td>
+  </tr>
+  <tr>
+    <td>3D satellite terrain</td>
+    <td>Permit card with live availability (optional, <code>PERMIT_AVAILABILITY=on</code>)</td>
+    <td>Apple Watch companion (build it yourself)</td>
+  </tr>
+</table>
 
 Route Crafter is a self-hosted hiking planner for drawing routes on trails, recording hikes and keeping your library on your own server. Use the web app on its own or build the optional iPhone and Apple Watch companion.
 
