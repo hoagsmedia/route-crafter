@@ -4,12 +4,12 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/terrain-3d.jpg" alt="3D satellite terrain"></td>
+    <td width="50%"><img src="docs/screenshots/terrain-3d.jpg" alt="Mt. Whitney in 3D satellite terrain with 1 m lidar elevation"></td>
     <td width="25%"><img src="docs/screenshots/permit-card.jpg" alt="Permit card with live spots left for the entry date"></td>
     <td width="25%"><img src="docs/screenshots/watch.jpg" alt="Apple Watch map with the next waypoint, distance to go and climb"></td>
   </tr>
   <tr>
-    <td>3D satellite terrain</td>
+    <td>Mt. Whitney in 3D (satellite over 1 m lidar terrain)</td>
     <td>Permit card with live availability (optional, <code>PERMIT_AVAILABILITY=on</code>)</td>
     <td>Apple Watch companion (build it yourself)</td>
   </tr>
