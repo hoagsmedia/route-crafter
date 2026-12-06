@@ -284,17 +284,6 @@ button,input[type=range],a{min-width:24px;min-height:24px}
   .laptop .screenbar .lights{display:none}
 }
 /* Device frames. Drawn here in CSS at the sizes Apple publishes; no Apple artwork. --u is one millimetre. */
-/* iPhone Pro: 71.9 x 150.0 mm body, 2622 x 1206 display at 460 ppi (66.6 x 144.8 mm), so an even 2.65 mm border. */
-.iphone{--pw:258px;--u:calc(var(--pw)/71.9);position:relative;z-index:1;box-sizing:border-box;width:var(--pw);aspect-ratio:71.9/150;padding:calc(2.65*var(--u));border-radius:calc(12.9*var(--u));background:linear-gradient(100deg,#9da29e,#e4e6e2 7%,#7e8480 22%,#b3b8b3 50%,#6c726e 80%,#d5d8d4 93%,#8c918d);box-shadow:inset 0 0 0 .75px #f4f6f2b0,0 34px 60px #0b120e55,0 8px 18px #0b120e33}
-.iphone-screen{border-radius:calc(10.25*var(--u));box-shadow:0 0 0 calc(1.62*var(--u)) #050606,0 0 0 calc(1.62*var(--u) + .75px) #2c302e}
-.iphone-island{position:absolute;top:calc(2.32*var(--u));left:50%;transform:translateX(-50%);width:calc(20.87*var(--u));height:calc(6.18*var(--u));border-radius:calc(3.1*var(--u));background:#000;z-index:5}
-.iphone .iphone-status{height:calc(10.82*var(--u));padding-top:0}
-/* Left edge: Action button and the two volume buttons. Right edge: side button, and Camera Control set flush into the band. */
-.iphone:before,.iphone:after{content:"";position:absolute;top:0;height:100%;background-repeat:no-repeat;pointer-events:none}
-.iphone:before{left:calc(-.4*var(--u));width:calc(.5*var(--u));background-image:linear-gradient(#8a8f8b,#6d736f),linear-gradient(#8a8f8b,#6d736f),linear-gradient(#8a8f8b,#6d736f);background-size:100% calc(6.4*var(--u)),100% calc(10.4*var(--u)),100% calc(10.4*var(--u));background-position:0 calc(28.6*var(--u)),0 calc(43*var(--u)),0 calc(57*var(--u))}
-.iphone:after{right:calc(-.4*var(--u));width:calc(1.3*var(--u));background-image:linear-gradient(#8a8f8b,#6d736f),linear-gradient(90deg,#4b504d,#6a706c);background-size:calc(.5*var(--u)) calc(16.6*var(--u)),calc(.62*var(--u)) calc(12*var(--u));background-position:100% calc(45.5*var(--u)),calc(.18*var(--u)) calc(92*var(--u))}
-@supports (corner-shape:superellipse(1.5)){.iphone{corner-shape:superellipse(1.5);border-radius:calc(15.2*var(--u))}.iphone-screen{corner-shape:superellipse(1.5);border-radius:calc(12.1*var(--u))}}
-@media(max-width:650px){.iphone{--pw:236px}}
 /* Apple Watch Ultra: 49 x 44 mm case, 422 x 514 display (about 32 x 38.9 mm), flat crystal inside a raised titanium rim. */
 .watch{--u:calc(var(--ww,262px)/44);position:relative;width:calc(44*var(--u));height:calc(49*var(--u));transform:rotate(-7deg)}
 .watch .strap{position:absolute;left:50%;top:-70%;height:240%;width:calc(27*var(--u));transform:translateX(-50%);background:linear-gradient(90deg,#0005,transparent 9% 91%,#0005),repeating-linear-gradient(0deg,#233028 0 3px,#2f3b32 4px,#2e3c31 6px);border-inline:calc(.8*var(--u)) solid #3b473c}
@@ -306,9 +295,9 @@ button,input[type=range],a{min-width:24px;min-height:24px}
 .watch-case{position:absolute;inset:0;display:grid;place-items:center;border-radius:calc(12.8*var(--u));background:linear-gradient(135deg,#e2ddd3,#aaa59b 22%,#c7c2b8 48%,#8d887f 78%,#b9b4aa);box-shadow:inset 0 0 0 1px #f3efe680,inset 0 0 0 calc(.5*var(--u)) #bdb8ae,inset 0 0 0 calc(.5*var(--u) + 1px) #6f6b6480,4px 7px 0 #0003,0 22px 40px #0008}
 .watch-case:before{content:"";position:absolute;inset:calc(1.9*var(--u));border-radius:calc(10.9*var(--u));background:#040505;box-shadow:0 0 0 1px #57534d,inset 0 0 0 1px #26292a}
 .watch-screen{position:relative;width:calc(31.97*var(--u));height:calc(38.94*var(--u));border-radius:calc(7.9*var(--u));background:#000;overflow:hidden}
-/* The screen plays a recording of the Watch app. It was made on a slightly squarer Apple Watch, so it sits whole inside the Ultra screen rather than being stretched. */
-.watch-screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
-#wrist .replay-scene{display:none}
+/* The screen plays a recording of the Watch app, made at the Ultra's own 422 x 514. */
+.watch-screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+
 @media(max-width:650px){.watch{--ww:232px}}
 @media(max-width:360px){.watch{--ww:208px}.replay-under .replay-controls{gap:8px;padding-right:12px}.replay-under input{width:84px}}
 /* MacBook Pro 14-inch: 312.6 mm wide, 3024 x 1964 display at 254 ppi (302.4 x 196.4 mm), so 5.1 mm bezels and a camera housing in the display. The lid keeps the real 312.6 x 221.2 mm outline; the base hides the foot of it, as the hinge does. Lengths are cqw of the lid. */
@@ -328,15 +317,13 @@ button,input[type=range],a{min-width:24px;min-height:24px}
   .laptop-cam{top:1.69cqw;width:.8cqw;height:.8cqw;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,#34495a 0 26%,#10161b 34% 70%,#1d2123 74%)}
   .laptop-base,.laptop .screenbar .lights{display:none}
 }
-/* Only a real capture of the app goes inside a device. These panels are drawings of a feature, so they are shown without one; take .unframed off when a capture replaces the drawing. */
-.iphone.unframed{padding:0;background:none;box-shadow:none}
-.iphone.unframed:before,.iphone.unframed:after,.iphone.unframed .iphone-island,.iphone.unframed .iphone-status{display:none}
-.iphone.unframed .iphone-screen{border-radius:22px;corner-shape:round;border:1px solid #c3cebd;box-shadow:0 22px 44px #0b120e2e}
-.iphone.unframed .iphone-screen.app-screen{border-color:#33443a}
-.iphone.unframed .notification{top:14px}.perms .iphone.unframed .phone{padding-top:70px}
-.laptop.unframed .laptop-lid{padding:0;border-radius:16px;background:none;box-shadow:0 22px 48px #2235242e}
-.laptop.unframed .laptop-lid:before,.laptop.unframed .laptop-lid:after,.laptop.unframed .laptop-cam,.laptop.unframed .laptop-base,.laptop.unframed .screenbar .lights{display:none}
-.laptop.unframed .laptop-screen{border-radius:16px;border:1px solid #b9c4b6}
+/* Inside a device: only a recording of the real app at that device's screen size. */
+.laptop .laptop-screen video{display:block;width:100%;height:100%;object-fit:cover;background:#dfe6d6}
+/* A piece of the real app shown on its own: a screenshot of one panel, not a device. */
+.app-shot{position:relative;z-index:1;margin:0;border-radius:18px;overflow:hidden;border:1px solid #c3cebd;box-shadow:0 22px 44px #0b120e2e;background:#f6f7f1}
+.app-shot{max-width:86%}.app-shot img{display:block;width:auto;height:auto;max-width:100%;max-height:min(560px,58svh)}
+.night-stage .app-shot{border-color:#33443a}
+@media(max-width:650px){.app-shot img{max-height:min(470px,50svh)}}
 .skip-link{position:fixed;top:8px;left:8px;z-index:1000;transform:translateY(-160%);padding:9px 16px;border-radius:8px;background:#f5f6f0;color:#17231f;font-size:14px;font-weight:650}
 .skip-link:focus{transform:none}
 section[tabindex="-1"]:focus{outline:none}
@@ -439,7 +426,7 @@ section[tabindex="-1"]:focus{outline:none}
     <li><i data-icon="calendar"></i>10-year averages</li>
   </ul>
 </div></section>
-<section id="permits" class="section light feature perms" data-tour="Permits" data-symbol="calendar"><div class="wrap split reverse"><div class="copy reveal"><p class="kicker">Permits</p><h2>Permits, live.</h2><p class="sub">Spots left at every Inyo and Whitney entrance. A push when a full date opens.</p></div><div class="phone-stage"><svg class="bg-contour" aria-hidden="true"><use href="#backdrop" width="100%" height="100%"/></svg><div class="iphone unframed"><div class="iphone-screen"><div class="iphone-island"></div><div class="iphone-status"><b>9:41</b><span class="sb"><svg class="sb-bars" viewBox="0 0 18 12" aria-hidden="true"><rect x="0" y="8" width="3.2" height="4" rx="1"/><rect x="4.9" y="5.5" width="3.2" height="6.5" rx="1"/><rect x="9.8" y="3" width="3.2" height="9" rx="1"/><rect x="14.7" y="0" width="3.2" height="12" rx="1"/></svg><svg class="sb-wifi" viewBox="0 0 16 12" aria-hidden="true"><path d="M8 11.6 5.6 9.2a3.4 3.4 0 0 1 4.8 0Z"/><path d="M3.4 7a6.6 6.6 0 0 1 9.2 0l-1.5 1.5a4.5 4.5 0 0 0-6.2 0Z"/><path d="M1.1 4.7a9.8 9.8 0 0 1 13.8 0l-1.5 1.5a7.7 7.7 0 0 0-10.8 0Z"/></svg><svg class="sb-batt" viewBox="0 0 27 13" aria-hidden="true"><rect x=".6" y=".6" width="23" height="11.8" rx="3.6" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.1"/><rect x="2.4" y="2.4" width="16.6" height="8.2" rx="2"/><path d="M25.2 4.4v4.2a2.2 2.2 0 0 0 0-4.2Z" fill-opacity=".45"/></svg></span></div><div class="phone"><span class="chart-label">Entrance permits</span><h3 class="phone-head">Cottonwood Lakes</h3><div class="permit-strip" id="permitStrip" aria-label="Availability for July 12 through 18"></div><div class="chart-label">July 2026</div><div class="week" id="week"></div><div class="calendar" id="calendar"></div><div class="availability"><span><i class="dot" style="background:#77b786"></i>Open</span><span><i class="dot" style="background:#d6a13e"></i>Few</span><span><i class="dot" style="background:#afb6ad"></i>Full</span></div><span class="mock-action">Book on Recreation.gov <i data-icon="arrowUp"></i></span></div><div class="notification" role="status"><span class="notice-icon"><i data-icon="bell"></i></span><p>Spot open · Sat, Jul 18</p><small>now</small></div></div></div></div></div></section>
+<section id="permits" class="section light feature perms" data-tour="Permits" data-symbol="calendar"><div class="wrap split reverse"><div class="copy reveal"><p class="kicker">Permits</p><h2>Permits, live.</h2><p class="sub">Spots left at every Inyo and Whitney entrance. A push when a full date opens.</p></div><div class="phone-stage"><svg class="bg-contour" aria-hidden="true"><use href="#backdrop" width="100%" height="100%"/></svg><figure class="app-shot"><img src="assets/captures/permit-panel.webp" width="800" height="1072" loading="lazy" decoding="async" alt="The Permits panel of a planned Cottonwood Lakes overnight route in Route Crafter: an Inyo National Forest wilderness permit is needed, entrance JM39, a week of entry dates, 30 of 36 spots left for Friday, May 28, and a Book on Recreation.gov button"></figure></div></div></section>
 <section id="together" class="section light feature group-section" data-tour="Plan together" data-symbol="people"><div class="wrap split"><div class="copy reveal"><p class="kicker">Group hikes</p><h2>Plan together.</h2><p class="sub">Two cursors, one route. Watch your group’s edits merge live.</p></div><div class="screen"><div class="screenbar"><span><i data-icon="people"></i>Shared route</span><div class="presence" aria-label="Alex and Jo are editing"><span class="avatar">AL</span><span class="avatar">JO</span></div></div><div class="map-panel group-map">
     <svg viewBox="190 35 425 222" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Alex reroutes the middle via Ridge Trail. Jo extends the endpoint another 0.8 miles.">
       <use href="#paperMap"/>
@@ -456,9 +443,9 @@ section[tabindex="-1"]:focus{outline:none}
     <span id="groupNote" class="group-note" role="status"></span>
   </div></div></div></section>
 <section id="discover" class="section light feature discover" data-tour="Discover" data-symbol="pin"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Discover nearby</p><h2>Beyond the trailhead.</h2></div><p class="sub">Find trails, peaks, water, and places to park near your trailhead.</p></div><div class="screen map-panel discover-map"><svg viewBox="80 0 650 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of nearby trails and points of interest"><use href="#paperMap"/><g id="pinMap"></g></svg></div><div class="filter-list" id="filters" aria-label="Map pin filters"></div></div></section>
-<section id="offline" class="section dark feature offline" data-tour="Offline" data-symbol="download"><div class="wrap split"><div class="copy reveal"><p class="kicker">Offline</p><h2>Out of signal.<br><em>Still on trail.</em></h2><p class="sub">Download topo, terrain, imagery, and a forecast snapshot. Trail snapping works offline.</p></div><div class="phone-stage night-stage"><div class="iphone unframed"><div class="iphone-screen app-screen"><div class="iphone-island"></div><div class="iphone-status"><b>9:41</b><span class="sb"><svg class="sb-bars sb-cell" viewBox="0 0 18 12" aria-hidden="true"><rect x="0" y="8" width="3.2" height="4" rx="1"/><rect x="4.9" y="5.5" width="3.2" height="6.5" rx="1"/><rect x="9.8" y="3" width="3.2" height="9" rx="1"/><rect x="14.7" y="0" width="3.2" height="12" rx="1"/></svg><span class="no-service" id="signal">5G</span><svg class="sb-batt" viewBox="0 0 27 13" aria-hidden="true"><rect x=".6" y=".6" width="23" height="11.8" rx="3.6" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1.1"/><rect x="2.4" y="2.4" width="16.6" height="8.2" rx="2"/><path d="M25.2 4.4v4.2a2.2 2.2 0 0 0 0-4.2Z" fill-opacity=".45"/></svg></span></div><div class="map-panel pack-map app-map"><svg viewBox="205 40 390 200" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Route snapping onto an offline trail map"><use href="#paperMap"/><g id="offlineRoute"></g><rect class="pack-frame" x="238" y="58" width="324" height="164" rx="6"/></svg></div><div class="app-sheet"><i class="grab"></i><div class="app-card" id="packCard"><b>New offline map</b><div class="app-set"><span>Topo &amp; Terrain maps<small>From your server</small></span><i class="app-switch"></i></div><div class="app-set"><span>3D terrain &amp; slope<small>1 m lidar</small></span><i class="app-switch"></i></div><div class="app-set"><span>Satellite imagery<small>NAIP aerial, ~0.6 m</small></span><i class="app-switch"></i></div><div class="app-bar"><i id="packBar"></i></div><small class="app-state" id="packState">Downloading 0%…</small></div><div class="app-row" id="packRow"><span class="app-check"><i data-icon="check"></i></span><span><b>Cottonwood Lakes</b><small>Saved on this device</small></span></div></div><nav class="app-tabs" aria-hidden="true"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>My Content</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>Record</span><span class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Offline</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Settings</span></nav></div></div></div></div></section>
-<section id="wrist" class="section dark wrist wrist-track" data-tour="On your wrist" data-symbol="watch"><div class="wrap split reverse"><div class="copy reveal"><p class="kicker">On your wrist</p><h2>On your wrist.</h2><p class="sub">Follow the chase-view map while iPhone records your hike in the background.</p><div class="chip-row" data-chips="heart:Watch / Health hike import,activity:Live Activity"></div></div><div class="watch-stage"><div class="watch"><i class="strap"></i><i class="watch-guard"><i class="watch-crown"></i><i class="watch-button"></i></i><i class="watch-action"></i><div class="watch-case"><div class="watch-screen"><video id="watchClip" muted playsinline loop preload="none" poster="self-host/site/watch-pill-poster.webp" data-src="self-host/site/watch-pill.mp4" width="416" height="496" aria-label="Apple Watch recording: the trail map, with the waypoint pill counting down distance and climb"></video></div></div></div></div></section>
-<section id="relive" class="section light feature replay" data-tour="Relive" data-symbol="play"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Relive</p><h2>Relive it.</h2></div><p class="sub">Retrace your hike at real pace, or speed through every climb.</p></div><div class="laptop-fit"><div class="laptop unframed"><div class="laptop-lid"><i class="laptop-cam"></i><div class="screen laptop-screen"><div class="screenbar"><span class="lights"><i></i><i></i><i></i></span><span><i data-icon="route"></i>Cottonwood Lakes</span><span class="chart-label">Hike replay</span></div><div class="replay-grid"><div class="map-panel replay-map"><svg viewBox="140 20 540 245" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Marker retracing the hike"><use href="#paperMap"/><g id="replayRoute"></g></svg></div><div class="replay-side"><h3 class="panel-title"><i data-icon="chart"></i>Elevation</h3><svg id="replayChart" class="profile" viewBox="0 0 450 130" role="img" aria-label="Elevation synchronized with the hiker’s position"></svg><div class="replay-controls"><button class="icon-btn" id="play" aria-label="Play hike replay"><i data-icon="play"></i></button><label for="speed">Speed</label><input id="speed" type="range" min="0" max="6" value="4"><output for="speed" id="speedValue">15×</output></div></div></div></div></div><div class="laptop-base"><i></i></div></div></div><div class="replay-under" hidden></div></div></section>
+<section id="offline" class="section dark feature offline" data-tour="Offline" data-symbol="download"><div class="wrap split"><div class="copy reveal"><p class="kicker">Offline</p><h2>Out of signal.<br><em>Still on trail.</em></h2><p class="sub">Download topo, terrain, imagery, and a forecast snapshot. Trail snapping works offline.</p></div><div class="phone-stage night-stage"><figure class="app-shot"><img src="assets/captures/offline-panel.webp" width="800" height="1166" loading="lazy" decoding="async" alt="The Offline maps panel in Route Crafter: a new offline map with switches for Topo and Terrain maps, satellite imagery, and 3D terrain and slope, about 29 MB for the framed area, and Cancel, To phone and Download buttons"></figure></div></div></section>
+<section id="wrist" class="section dark wrist wrist-track" data-tour="On your wrist" data-symbol="watch"><div class="wrap split reverse"><div class="copy reveal"><p class="kicker">On your wrist</p><h2>On your wrist.</h2><p class="sub">Your route over the ground ahead, with heading, distance to go, elevation and climb left at a glance.</p><div class="chip-row" data-chips="heart:Watch / Health hike import,activity:Live Activity"></div></div><div class="watch-stage"><div class="watch"><i class="strap"></i><i class="watch-guard"><i class="watch-crown"></i><i class="watch-button"></i></i><i class="watch-action"></i><div class="watch-case"><div class="watch-screen"><video id="watchClip" class="clip" muted playsinline loop preload="none" poster="assets/captures/watch-ultra-poster.webp" data-src="assets/captures/watch-ultra" width="422" height="514" aria-label="Recording of the Route Crafter Apple Watch app on a hike: the route glows over contour lines of the ground ahead, with a dot and heading beam for you, compass heading, distance to go, elevation and climb left"></video></div></div></div></div></section>
+<section id="relive" class="section light feature replay" data-tour="Relive" data-symbol="play"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Relive</p><h2>Relive it.</h2></div><p class="sub">Retrace your hike at real pace, or speed through every climb.</p></div><div class="laptop-fit"><div class="laptop"><div class="laptop-lid"><i class="laptop-cam"></i><div class="screen laptop-screen"><video id="reliveClip" class="clip" muted playsinline loop preload="none" poster="assets/captures/relive-mac-poster.webp" data-src="assets/captures/relive-mac" data-tablet="assets/captures/relive-ipad" width="1008" height="654" aria-label="Screen recording of Route Crafter replaying a recorded hike to Cottonwood Lakes: a marker retraces the trail on the topo map while the playback bar shows time, distance, elevation and a 600× speed"></video></div></div><div class="laptop-base"><i></i></div></div></div></div></section>
 <section id="privacy" class="section light feature privacy" data-tour="Yours. Only yours." data-symbol="lock"><div class="wrap split"><div class="copy reveal"><p class="kicker">Privacy</p><h2>Yours. Only yours.</h2><p class="sub">Private by default. You control who follows along.</p></div><div class="privacy-list"><div><i data-icon="server"></i>Your own server</div><div><i data-icon="lock"></i>No analytics</div><div><i data-icon="link"></i><span>Scoped share links you can revoke</span><button class="share-toggle" id="shareToggle" type="button" aria-label="Share link active" aria-pressed="true">Link active</button></div></div></div></section>
 <section class="section closing"><svg class="bg-contour" aria-hidden="true"><use href="#backdrop" width="100%" height="100%"/></svg><h2>Hit the trail.</h2><div class="cta-row"><a class="solid-btn" href="self-host/#quick-start">Get Route Crafter <i data-icon="right"></i></a><a class="ghost-btn" href="https://github.com/hoagsmedia/route-crafter">View on GitHub</a></div><footer class="site-footer">
   <div class="wrap">
@@ -612,12 +599,6 @@ basemapButtons.forEach((button,index)=>{
 });
 const profileY=x=>95-56*Math.sin(Math.PI*x)**1.7-12*Math.sin(15*x)+5*Math.sin(47*x)+2*Math.cos(119*x)-12*x;
 const profilePts=range(171).map(i=>[12+426*i/170,profileY(i/170)]);
-function replayProfile(el){const d=line(profilePts);el.innerHTML=[20,50,80,110].map(y=>'<path d="M12 '+y+'h426" stroke="#c4cebf" stroke-dasharray="2 4"/>').join('')+'<path d="'+d+'L438 110H12Z" fill="#bdd9b6" opacity=".6"/>'+trackStroke(d,'#55835a',1.7)+'<g id="chartCursor"><path d="M0-80v140" stroke="#548662" stroke-dasharray="2 3"/>'+marker(0,0,3.5)+'</g>'+'<g class="chart-axis" font-size="18" font-family="monospace" fill="#677668"><text x="12" y="125">0 MI</text><text x="438" y="125" text-anchor="end">8.4 MI</text></g>'}
-replayProfile($('#replayChart'));
-const weekStatuses=['Open','Few','Full','Full','Open','Few','Open'];
-$('#permitStrip').innerHTML=weekStatuses.map((status,i)=>'<span class="'+status.toLowerCase()+'" aria-label="July '+(i+12)+', '+status+'">'+(i+12)+'<i></i></span>').join('');
-$('#week').innerHTML=['S','M','T','W','T','F','S'].map(s=>'<span>'+s+'</span>').join('');
-$('#calendar').innerHTML='<i></i>'.repeat(3)+range(31).map(i=>'<span class="'+(i===17?'chosen open':i%7<2?'open':i%5===1?'few':'')+'">'+(i+1)+'</span>').join('');
 // Slice the sampled paper-map trails at their common junctions. Reveal the
 // snapped bypass in both directions from the point Alex drops.
 const samplesPerLeg=(regularTrail.length-1)/(trackPoints.length-1);
@@ -679,25 +660,11 @@ $('#pinMap').innerHTML=categories.map(([name,sym,x,y],i)=>'<g transform="transla
 let pinFilter=-1,pinProgress=0;
 function drawPins(){categories.forEach((c,i)=>{const el=$('[data-pin="'+i+'"]'),on=(pinFilter===-1||pinFilter===i)&&(pinFilter>=0||pinProgress>i*.065);el.style.opacity=on?'1':'0';el.style.transform='scale('+(on?1:.5)+')'})}
 $('#filters').onclick=e=>{const b=e.target.closest('button');if(!b)return;pinFilter=+b.dataset.filter;pinProgress=1;$$('#filters button').forEach(el=>el.setAttribute('aria-pressed',el===b));drawPins()};
-$('#offlineRoute').innerHTML=trackStroke(regularD,'#82967e',2,'stroke-dasharray="3 4"')+'<g id="savedTrail" fill="none" stroke="#367e4a" stroke-width="4" stroke-linecap="round"></g>'+marker(...regularTrail[0]);
-$('#replayRoute').innerHTML=trackStroke(regularD,'#9fae95',2.5)+'<g id="replayedTrail" fill="none" stroke="#337f49" stroke-width="4" stroke-linecap="round"></g><g id="hiker"><circle r="10" fill="#84c98a" opacity=".35"/>'+marker(0,0)+'</g>';
-const paintSavedRoute=animatedTrail($('#savedTrail'),regularTrail);
-const paintReplayRoute=animatedTrail($('#replayedTrail'),regularTrail);
-let speed=300;
-const speeds=[20,40,100,200,300,600,1200],speedLabels=[1,2,5,10,15,30,60];// shown on a 1–60 scale; the default (15) and top (60) play exactly as fast as before
 function move(el,pt){el.setAttribute('transform','translate('+point(pt)+')')}
-function replayPaint(t){move($('#hiker'),paintReplayRoute(t));move($('#chartCursor'),[12+426*t,profileY(t)])}
 const motionQuery=matchMedia('(prefers-reduced-motion: reduce)');
 let still=motionQuery.matches;
-const durations={hero:9000,planner:8100,terrain:10000,land:5000,conditions:8500,permits:5000,together:9600,discover:5000,offline:7000,wrist:10000,relive:12960000};
+const durations={hero:9000,planner:8100,terrain:10000,land:5000,conditions:8500,together:9600,discover:5000};
 const mountainIds=new Set(['hero','terrain','conditions']);
-const play=$('#play'),speedInput=$('#speed');
-function playIcon(playing){
- play.innerHTML=icon(playing?'pause':'play');
- play.setAttribute('aria-label',playing?'Pause hike replay':'Play hike replay');
-}
-speedInput.oninput=()=>{speed=speeds[speedInput.value];$('#speedValue').textContent=speedLabels[speedInput.value]+'×';speedInput.setAttribute('aria-valuetext','speed '+speedLabels[speedInput.value]+' of 60')};
-speedInput.oninput();
 const landRevealWidth=$('#profileRevealWidth');
 const landCounters=$$('#land .stat [data-feet]');
 const paint={
@@ -706,16 +673,8 @@ const paint={
    landRevealWidth.setAttribute('width',fixed(428*p));
    for(const el of landCounters)el.textContent=Math.round(el.dataset.feet*p).toLocaleString('en-US')+' ft';
  },
- permits:p=>$('.perms .phone-stage').classList.toggle('is-visible',p>.42),
  together:updateTogether,
- discover:p=>{pinProgress=p*.46;drawPins()},
- offline:p=>{
-   const t=clamp(p/.56),done=t>=1;
-   $('#packBar').style.transform='scaleX('+t+')';$('#packState').textContent=done?'Map saved offline.':'Downloading '+Math.round(t*100)+'%…';
-   $('#signal').textContent=done?'SOS':'5G';document.querySelector('.sb-cell')?.style.setProperty('opacity',done?'0':'1');document.querySelector('.sb-cell')?.style.setProperty('display',done?'none':'block');$('#packCard').classList.toggle('done',done);$('#packRow').classList.toggle('show',done);
-   paintSavedRoute(clamp((p-.60)/.40));
- },
- relive:replayPaint
+ discover:p=>{pinProgress=p*.46;drawPins()}
 };
 const scenes=new Map();
 function prepare(scene){
@@ -737,7 +696,6 @@ function prepare(scene){
 }
 function stop(scene){
  cancelAnimationFrame(scene.frame);scene.frame=0;scene.lastTime=null;
- if(scene.id==='relive')playIcon(false);
 }
 function render(scene){
  const p=scene.progress;
@@ -746,16 +704,15 @@ function render(scene){
    selectBasemap(still?0:Math.min(basemaps.length-1,Math.floor(elapsed/1200)));
  }
  if(scene.renderer)scene.renderer.draw(p);
- else if(paint[scene.id])paint[scene.id](scene.id==='relive'?p:p*p*(3-2*p));
+ else if(paint[scene.id])paint[scene.id](p*p*(3-2*p));
 }
 function run(scene){
  stop(scene);
  if(!scene.active||document.hidden)return;
  if(scene.progress===1||scene.paused||(still&&!scene.manual))return;
  if(mountainIds.has(scene.id)&&!scene.renderer)return;
- if(scene.id==='relive')playIcon(true);
  const tick=now=>{
-   if(scene.lastTime!==null)scene.progress=clamp(scene.progress+(now-scene.lastTime)*(scene.id==='relive'?speed:1)/durations[scene.id]);
+   if(scene.lastTime!==null)scene.progress=clamp(scene.progress+(now-scene.lastTime)/durations[scene.id]);
    scene.lastTime=now;
    // Cap expensive draws at 30 fps. The clock always follows elapsed time.
    if(now-scene.lastPaint>=32||scene.progress===1){render(scene);scene.lastPaint=now;}
@@ -808,10 +765,6 @@ mapStyle.onclick=async event=>{
  scene.progress=satellite?.49:0;
  scene.manual=true;scene.paused=still;
  if(scene.active){render(scene);run(scene);}
-};
-play.onclick=()=>{
- const scene=scenes.get('relive');if(scene.progress===1){restart(scene);return;}
- scene.paused=!scene.paused;scene.manual=true;run(scene);
 };
 const warm=new IntersectionObserver(entries=>{
  for(const e of entries)if(e.isIntersecting){
@@ -876,14 +829,22 @@ document.addEventListener('visibilitychange',()=>{
  for(const scene of scenes.values())if(scene.active){if(document.hidden)stop(scene);else run(scene);}
 });
 document.documentElement.classList.toggle('motion',!still);window.rcReady=true;
-// The Watch recording loads when its section comes near and plays only while on screen. Reduced motion keeps the poster.
-{const clip=$('#watchClip');
- new IntersectionObserver(([entry])=>{
-   if(!entry.isIntersecting){clip.pause();return;}
-   if(still)return;
-   if(!clip.src)clip.src=clip.dataset.src;
-   clip.play().catch(()=>{});
- },{rootMargin:'200px 0px'}).observe(clip);}
+// Recordings of the app load when their section comes near and play only while on screen. Reduced motion keeps the poster.
+// Tablets get the recording made at the iPad's screen size, to go with the iPad frame.
+{const tablet=matchMedia('(min-width:700px) and (max-width:1180px)'),webm=document.createElement('video').canPlayType('video/webm; codecs="vp9"');
+ for(const clip of $$('video.clip')){
+   let seen=false;
+   const base=()=>tablet.matches&&clip.dataset.tablet||clip.dataset.src;
+   const sync=()=>{
+     if(clip.dataset.tablet)clip.poster=base()+'-poster.webp';
+     if(!seen||still||document.hidden){clip.pause();return;}
+     const src=base()+(webm?'.webm':'.mp4');
+     if(clip.getAttribute('src')!==src)clip.src=src;
+     clip.play().catch(()=>{});
+   };
+   new IntersectionObserver(([entry])=>{seen=entry.isIntersecting;sync();},{rootMargin:'200px 0px'}).observe(clip);
+   tablet.addEventListener('change',sync);motionQuery.addEventListener('change',()=>setTimeout(sync));document.addEventListener('visibilitychange',sync);sync();
+ }}
 // Browser zoom, larger type, or a short viewport can make a section taller than one screen.
 const sectionHeights=new Map();
 const fitSections=new ResizeObserver(entries=>{
@@ -902,9 +863,6 @@ const layout=new ResizeObserver(entries=>{
      const pad=matchMedia('(min-width:700px) and (max-width:1180px)').matches;
      const z=Math.min(1,width/(pad?860:860*1.11),Math.max(.35,(innerHeight-185)/620));
      target.firstElementChild.style.width=(860*z)+'px';
-     // Shrunk laptop: its tiny playback controls move below it at full size, where a thumb can use them.
-     const ctr=document.querySelector('.replay-controls'),under=document.querySelector('.replay-under'),side=document.querySelector('.laptop .replay-side');
-     if(ctr&&under&&side){if(z<.82&&ctr.parentElement!==under)under.append(ctr);else if(z>=.82&&ctr.parentElement!==side)side.append(ctr);under.hidden=z>=.82;}
    }else{
      const svg=target.querySelector(':scope>svg');
      if(!svg.dataset.wide)svg.dataset.wide=svg.getAttribute('viewBox');
@@ -919,7 +877,7 @@ const layout=new ResizeObserver(entries=>{
    }
  }
 });
-$$('#landChart,#replayChart,.laptop-fit,.snap-panel,.discover-map').forEach(el=>layout.observe(el));
+$$('#landChart,.laptop-fit,.snap-panel,.discover-map').forEach(el=>layout.observe(el));
 </script>
 <script>
 // Phones: a quick swipe goes to the next (or previous) section; a slow, deliberate drag scrolls freely and stays put.

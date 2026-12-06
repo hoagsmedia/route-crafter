@@ -11,7 +11,7 @@ const phase = (t,a,b) => smooth((t-a)/(b-a));
 const glide = (t,a,b) => ease((t-a)/(b-a));
 const feet = m => m*3.28084;
 const number = n => Math.round(n).toLocaleString('en-US');
-const SCENES = {hero:'hero',terrain:'rainier',conditions:'weather',wrist:'watch'};
+const SCENES = {hero:'hero',terrain:'rainier',conditions:'weather'};
 // Load scene, in seconds: flat map, the ground rises in low detail, tiles sharpen, then the trail and summit label.
 const LOAD = {rise:[.7,2.3],sharp:[2.7,6.3],trail:[6.3,7.5],end:7.7};
 
