@@ -20,6 +20,9 @@ for(const [width,height] of sizes){
   await page.goto(base+'/index.html',{waitUntil:'load'});
   await page.waitForFunction(()=>window.rcReady);
   await page.waitForTimeout(400);
+  // A section whose content is a drawing is shown without its device; measure the frame it would get.
+  await page.evaluate(()=>document.querySelectorAll('.unframed').forEach(el=>el.classList.remove('unframed')));
+  await page.waitForTimeout(200);
   const found=await page.evaluate(()=>{
     // Layout size before any rotation, to a fraction of a pixel.
     const size=el=>{const c=getComputedStyle(el);return [parseFloat(c.width),parseFloat(c.height)];};
