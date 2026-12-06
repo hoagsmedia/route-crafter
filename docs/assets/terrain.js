@@ -282,6 +282,8 @@ export async function prepareTerrain(section,options={}) {
   let W=0,H=0,ratio=0,visible=false,last=0,dead=false,stage=-1;
   // After its animation, the hero and the Rainier scene can be turned by dragging: offsets on the scripted camera.
   const orbitable=hero||rain,orbit={yaw:0,pitch:0};let dragOn=false,drag=null,queued=0;
+  // Once it can be dragged, a click on a waypoint (or the trailhead) pins its label; another click unpins it.
+  let spots=[];const pinned=new Set();
   function resize() {
     const w=art.clientWidth,h=art.clientHeight,d=pixelRatio(w,h);
     if(w===W&&h===H&&d===ratio)return false;
@@ -414,12 +416,14 @@ export async function prepareTerrain(section,options={}) {
     }
     if(hero){
       if(rose)rose.style.transform='rotate('+(-yaw*180/Math.PI)+'deg)';
-      if(t<.09)label(start,'VIVIAN CREEK TRAILHEAD · 6,300 FT',false);
+      spots=[];const [sx,sy]=project(start);spots.push({x:sx,y:sy,k:'start'});
+      if(t<.09||pinned.has('start'))label(start,'VIVIAN CREEK TRAILHEAD · 6,300 FT',false);
       for(const [name,i] of main.wp) {
         const wp=trail[i],passed=t>=wp[4];
         dot(wp,3.5,passed?'#65e58a':'#1b2c20','#d2e3d3');
         // Each name holds fully while the hiker is near it, then fades slowly (it flashed by before).
-        const a=1-smooth(Math.min(1,Math.max(0,(Math.abs(t-wp[4])-.05)/.09)));
+        const [px,py]=project(wp);spots.push({x:px,y:py,k:i});
+        const a=dragOn&&pinned.has(i)?1:1-smooth(Math.min(1,Math.max(0,(Math.abs(t-wp[4])-.05)/.09)));
         if(a>.01){g.globalAlpha=a;label(wp,name.toUpperCase()+' · '+number(Math.round(feet(wp[3])/10)*10)+' FT');g.globalAlpha=1;}
       }
       if(t>.92)label(summit,'▲ SAN GORGONIO · 11,503 FT',true,'#efcf8e');
@@ -463,18 +467,20 @@ export async function prepareTerrain(section,options={}) {
   }
   new ResizeObserver(()=>{if(visible&&resize())draw(last);}).observe(art);
   canvas.addEventListener('webglcontextlost',()=>{dead=true;art.classList.remove('rendered');});
-  const hint=orbitable?Object.assign(document.createElement('span'),{className:'drag-hint',textContent:'Drag to look around'}):null;
+  const hint=orbitable?Object.assign(document.createElement('span'),{className:'drag-hint',textContent:'Drag to turn · tap a waypoint'}):null;
   if(hint){hint.setAttribute('aria-hidden','true');art.append(hint);}
   const redraw=()=>{if(!queued)queued=requestAnimationFrame(()=>{queued=0;draw(last);});};
   if(orbitable){
-    art.addEventListener('pointerdown',e=>{if(!dragOn||e.button>0)return;drag={x:e.clientX,y:e.clientY,id:e.pointerId};art.setPointerCapture(e.pointerId);art.classList.add('dragging');hint?.classList.add('used');});
-    art.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;
+    const spotAt=e=>{const r=art.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,d=16;for(const s of spots){const k=Math.hypot(s.x-x,s.y-y);if(k<d){d=k;best=s;}}return best;};
+    art.addEventListener('pointerdown',e=>{if(!dragOn||e.button>0)return;drag={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0};art.setPointerCapture(e.pointerId);art.classList.add('dragging');hint?.classList.add('used');});
+    art.addEventListener('pointermove',e=>{if(!drag){if(dragOn&&e.pointerType==='mouse')art.style.cursor=spotAt(e)?'pointer':'';return;}if(e.pointerId!==drag.id)return;drag.moved+=Math.hypot(e.clientX-drag.x,e.clientY-drag.y);
       orbit.yaw-=(e.clientX-drag.x)*.006;orbit.pitch=Math.min(.14,Math.max(-.1,orbit.pitch+(e.clientY-drag.y)*.002));drag.x=e.clientX;drag.y=e.clientY;redraw();});
-    const end=e=>{if(drag&&e.pointerId===drag.id){drag=null;art.classList.remove('dragging');}};
+    const end=e=>{if(drag&&e.pointerId===drag.id){const click=e.type==='pointerup'&&drag.moved<5;drag=null;art.classList.remove('dragging');
+      if(click){const s=spotAt(e);if(s){pinned.has(s.k)?pinned.delete(s.k):pinned.add(s.k);redraw();}}}};
     art.addEventListener('pointerup',end);art.addEventListener('pointercancel',end);
   }
   // On: the finished scene can be dragged. Off (a replay): the scripted camera again.
   function interactive(on){on=!!on&&orbitable;if(on===dragOn)return;dragOn=on;art.classList.toggle('draggable',on);
-    if(!on){orbit.yaw=orbit.pitch=0;drag=null;art.classList.remove('dragging');}}
+    if(!on){orbit.yaw=orbit.pitch=0;drag=null;pinned.clear();art.style.cursor='';art.classList.remove('dragging');}}
   return {draw,interactive,show(value){visible=value;if(value)resize();}};
 }
