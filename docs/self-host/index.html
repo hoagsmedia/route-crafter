@@ -1260,12 +1260,15 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 18px}
   opacity: 1;
 }
 /* Sized media wrappers inside sticky stages so nothing clips vertically */
+/* The bezel scales with the frame, so a narrow one keeps the watch's shape. */
 .scrub-watch-frame {
   width: min(216px, 46vw);
+  padding: calc(min(216px, 46vw) * 11 / 224);
 }
 @media (min-width: 740px) {
   .scrub-watch-frame {
     width: min(244px, 34vh);
+    padding: calc(min(244px, 34vh) * 11 / 224);
   }
 }
 .scrub-desktop-frame {
@@ -2318,7 +2321,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
         <figure class="watch-figure hero-watch">
           <div class="watch-frame">
             <div class="watch-screen">
-              <video id="hero-watch-video" muted playsinline loop preload="none" poster="site/watch-pill-poster.webp" data-src="site/watch-pill.mp4" width="416" height="496" aria-label="Apple Watch recording: the trail map, with the waypoint pill counting down distance and climb"></video>
+              <video id="hero-watch-video" muted playsinline loop preload="none" poster="site/watch-pill-poster.webp" data-src="site/watch-pill.mp4" width="416" height="496" aria-label="Apple Watch recording: the trail map with a dot and heading beam for you, and the waypoint pill appearing half a mile out and counting down distance and climb"></video>
             </div>
           </div>
         </figure>
@@ -3137,13 +3140,13 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
     <div class="head tight reveal center">
       <p class="eyebrow">On your wrist</p>
       <h2 id="watch-h">The trail, at a glance.</h2>
-      <p class="lede wide">The optional Apple Watch app, which you build yourself, draws a terrain view with the route ahead glowing green, a dashed line behind you and a chevron for your position. Distance to go, your height and the climb ahead sit along the bottom, with contour heights printed on the lines.</p>
+      <p class="lede wide">The optional Apple Watch app, which you build yourself, draws a terrain view with the route ahead glowing green, a dashed line behind you, and a dot with a heading beam for your position. Distance to go, your height and the climb ahead sit along the bottom, with contour heights printed on the lines.</p>
     </div>
         <div class="watch-pair">
           <figure class="watch-figure" data-reveal>
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-map-night-climb.webp" width="416" height="496" alt="Apple Watch night terrain map showing switchbacks climbing a ridge with glowing green route and contour heights" loading="lazy">
+                <img src="site/watch-map-night-climb.webp" width="416" height="496" alt="Apple Watch night terrain map: the route glowing green up a slope of contour lines with their heights, a dot and heading beam for you, 1.35 miles to go and 727 feet left to climb" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Night</figcaption>
@@ -3152,7 +3155,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
           <figure class="watch-figure" data-reveal data-reveal-delay="1">
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-map-day.webp" width="416" height="496" alt="Apple Watch daytime terrain map on a light background for sunlight readability" loading="lazy">
+                <img src="site/watch-map-day.webp" width="416" height="496" alt="The same Apple Watch terrain map in the day look: dark lines and type on a pale background, for reading in sunlight" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Day look, same screen in sunlight</figcaption>
@@ -3210,7 +3213,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
           <figure class="watch-figure" data-reveal>
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-profile-grade-hr.webp" width="416" height="496" alt="Apple Watch elevation profile showing +14% grade and a five-zone heart-rate bar in zone 4" loading="lazy">
+                <img src="site/watch-profile-grade-hr.webp" width="416" height="496" alt="Apple Watch elevation profile showing 43 feet climbed, 727 feet to climb, a +12% grade and a five-zone heart-rate bar in zone 4" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Grade ahead and heart-rate zone</figcaption>
@@ -3219,7 +3222,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
           <figure class="watch-figure" data-reveal data-reveal-delay="1">
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-profile-no-hr.webp" width="416" height="496" alt="Apple Watch elevation profile showing +14% grade without the heart-rate bar" loading="lazy">
+                <img src="site/watch-profile-no-hr.webp" width="416" height="496" alt="Apple Watch elevation profile showing 43 feet climbed, 727 feet to climb and a +12% grade, without the heart-rate bar" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Without heart rate</figcaption>
