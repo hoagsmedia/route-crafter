@@ -368,11 +368,13 @@ function choose(id,autoplay=true){
   if(autoplay&&inView){userPaused=false;play();}
 }
 
-for(const f of FLOWS){const b=document.createElement('button');b.type='button';b.className='pill';b.dataset.flow=f.id;b.textContent=f.label;b.setAttribute('aria-pressed','false');
+// The buttons are already in the page, so the keyboard reaches them before this file loads.
+for(const f of FLOWS){let b=$('flows').querySelector('[data-flow="'+f.id+'"]');
+  if(!b){b=document.createElement('button');b.type='button';b.className='pill';b.dataset.flow=f.id;b.textContent=f.label;b.setAttribute('aria-pressed','false');$('flows').append(b);}
   b.addEventListener('click',()=>{
     // Bring the diagram up if most of it is below the fold, then play.
     const top=stage.getBoundingClientRect().top;if(top>innerHeight*.45||top<-40)scrollBy({top:$('flows').getBoundingClientRect().top-12,behavior:reduced.matches?'auto':'smooth'});
-    inView=true;choose(f.id);});$('flows').append(b);}
+    inView=true;choose(f.id);});}
 playBtn.addEventListener('click',()=>{if(playing){userPaused=true;pause();}else{userPaused=false;play();}});
 $('b-prev').addEventListener('click',()=>{userPaused=true;stop();setShown(shown-1,false);});
 $('b-next').addEventListener('click',()=>{userPaused=true;stop();setShown(shown+1);});
@@ -383,7 +385,9 @@ scroller.addEventListener('keydown',e=>{
   else if(e.key===' '){e.preventDefault();playBtn.click();}
 });
 
-choose(FLOWS[0].id,false);
+// A button pressed while this file was loading is played now.
+const pending=$('flows').dataset.pending;delete $('flows').dataset.pending;window.rcTourReady=true;
+if(pending){inView=true;choose(pending);}else choose(FLOWS[0].id,false);
 reduced.addEventListener('change',()=>{if(reduced.matches)pause();});
 // Autoplay when scrolled into view; pause when it leaves (unless you paused or it finished).
 if('IntersectionObserver' in window){

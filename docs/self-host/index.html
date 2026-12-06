@@ -3234,7 +3234,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       <p class="lede wide">Each button plays the real requests between your browser or iPhone, your server, its SQLite library and the few outside providers it asks.</p>
     </div>
 
-    <div class="flows" id="flows" role="group" aria-label="Choose an action"></div>
+    <div class="flows" id="flows" role="group" aria-label="Choose an action"><button type="button" class="pill" data-flow="snap" aria-pressed="false">Snap a route to trails</button><button type="button" class="pill" data-flow="save" aria-pressed="false">Save a route</button><button type="button" class="pill" data-flow="3d" aria-pressed="false">Open the 3D map</button><button type="button" class="pill" data-flow="permits" aria-pressed="false">Check permits</button><button type="button" class="pill" data-flow="record" aria-pressed="false">Record and sync a hike</button><button type="button" class="pill" data-flow="share" aria-pressed="false">Share a link</button><button type="button" class="pill" data-flow="weather" aria-pressed="false">Weather for a point</button></div>
 
     <div class="stage" id="stage" data-state="idle" data-shown="0" data-total="0">
       <div class="stage-top">
@@ -3353,13 +3353,17 @@ $('copy').addEventListener('click',async()=>{
 });
 
 // The tour needs its flow data and SVG measurements only when approached.
-const tourObserver=new IntersectionObserver(entries=>{
-  if(entries.some(entry=>entry.isIntersecting)){
-    tourObserver.disconnect();
-    import('./site/backend-tour.js').catch(()=>{$('flow-desc').textContent='The backend tour could not load. See the API and architecture guides below.';});
-  }
-},{rootMargin:'500px 0px'});
+// Its buttons are in the page from the start: focusing or pressing one loads the tour too, and the press is kept.
+let tourLoading=false;
+function loadTour(){
+  if(tourLoading)return;
+  tourLoading=true;tourObserver.disconnect();
+  import('./site/backend-tour.js').catch(()=>{$('flow-desc').textContent='The backend tour could not load. See the API and architecture guides below.';});
+}
+const tourObserver=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting))loadTour();},{rootMargin:'500px 0px'});
 tourObserver.observe($('how'));
+$('flows').addEventListener('focusin',loadTour);
+$('flows').addEventListener('click',e=>{const b=e.target.closest('[data-flow]');if(b&&!window.rcTourReady){$('flows').dataset.pending=b.dataset.flow;loadTour();}});
 })();
 </script>
 
