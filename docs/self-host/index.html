@@ -2228,6 +2228,12 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
   html:not(.js) .toc-pills{order:1;width:100%}
 }
 #quick-start .connect-heading{margin:24px 0 4px;color:#f0f4ed;font-size:19px}
+#quick-start .split>*{min-width:0}
+#quick-start .requirements{margin:0 0 12px;color:#cedad1;font-size:14px}
+.requirements strong{margin-right:6px;color:#fff}
+.next-steps{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 16px;margin:18px 0;color:#cbd8ce;font-size:14px}
+.next-steps dt{font-weight:650;color:#f0f4ed}.next-steps dd{margin:0}.next-steps a{text-decoration:underline}
+@media(max-width:600px){#cmds{white-space:pre-wrap;overflow-wrap:anywhere}.next-steps{display:block}.next-steps dt{margin-top:12px}}
 </style>
 </head>
 <body>
@@ -3243,6 +3249,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       <p class="lede">Runs in Docker. Your library is one SQLite file in a volume you control.</p>
     </div>
     <div class="reveal">
+      <p class="requirements"><strong>You’ll need</strong> Git, Docker with Compose, and an available local port (default <code>127.0.0.1:3000</code>).</p>
       <div class="term">
         <div class="term-bar"><span>sh</span><button class="copy" id="copy" type="button">Copy</button></div>
 <pre id="cmds"><span class="p">$ </span>git clone https://github.com/hoagsmedia/route-crafter.git
@@ -3250,7 +3257,12 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 <span class="p">$ </span>docker compose up -d
 <span class="p">$ </span>docker compose exec route-crafter cat /data/access-token</pre>
       </div>
-      <p class="after">Open <code>http://localhost:3000</code> on that computer and paste the printed token into the sign-in form. <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/CONFIGURATION.md">Configuration and using it from other devices</a></p>
+      <p class="after">Open <code>http://localhost:3000</code> on that computer and paste the printed token into the sign-in form.</p>
+      <dl class="next-steps">
+        <dt>Update</dt><dd>In the checkout, run <code>git pull --ff-only</code>, then <code>docker compose up -d --build</code>.</dd>
+        <dt>Back up</dt><dd>Run <code>docker compose stop</code>, copy the <code>route-crafter-data</code> volume (including the token), then run <code>docker compose start</code>.</dd>
+        <dt>Use from your phone</dt><dd>For the web planner, <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/CONFIGURATION.md#using-it-from-other-devices">configure HTTPS access</a> and sign in from your phone’s browser.</dd>
+      </dl>
       <h3 class="connect-heading">Connect your iPhone</h3>
       <p class="after">For the iPhone and Apple Watch apps, <a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/IOS.md">build from source with Xcode</a>. You’ll need XcodeGen, your Apple Developer team and a server configured for Tailscale identity. Enter its HTTPS address in the app’s Settings.</p>
     </div>
