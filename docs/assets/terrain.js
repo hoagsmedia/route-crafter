@@ -283,7 +283,7 @@ export async function prepareTerrain(section,options={}) {
   // After its animation, the hero and the Rainier scene can be turned by dragging: offsets on the scripted camera.
   const orbitable=hero||rain,orbit={yaw:0,pitch:0};let dragOn=false,drag=null,queued=0;
   // Once it can be dragged, a click on a waypoint (or the trailhead) pins its label; another click unpins it.
-  let spots=[];const pinned=new Set();
+  let spots=[];const pinned=new Set();const sides=new Map();
   function resize() {
     const w=art.clientWidth,h=art.clientHeight,d=pixelRatio(w,h);
     if(w===W&&h===H&&d===ratio)return false;
@@ -399,7 +399,10 @@ export async function prepareTerrain(section,options={}) {
     function label(pos,text,above=true,accent='#a2edb7') {
       const [x,y]=project(pos);g.font='600 10px ui-monospace,Menlo,monospace';
       const alpha=g.globalAlpha,w=Math.ceil(g.measureText(text).width)+18;
-      const bx=Math.round(Math.max(4,Math.min(W-w-4,x+(x<W/2?12:-w-12))));
+      // Each label keeps its side of the point and moves only once the point is well past the middle: near the middle
+      // it jumped sides back and forth as the camera turned, which read as a flash.
+      let right=sides.get(text);if(right===undefined||(right&&x>W*.62)||(!right&&x<W*.38))sides.set(text,right=x<W/2);
+      const bx=Math.round(Math.max(4,Math.min(W-w-4,x+(right?12:-w-12))));
       const by=Math.round(Math.max(4,Math.min(H-26,y+(above?-37:16))));
       const ax=Math.max(bx+8,Math.min(bx+w-8,x)),ay=by+(above?22:0);
       g.strokeStyle=accent;g.lineWidth=1;g.globalAlpha=alpha*.75;g.beginPath();g.moveTo(x,y);g.lineTo(ax,ay);g.stroke();
