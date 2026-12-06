@@ -2255,6 +2255,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 }
 @media(max-width:600px) and (prefers-reduced-motion:reduce){.scrub-track{padding-bottom:0}}
 </style>
+<link rel="stylesheet" href="../assets/site-footer.css">
 </head>
 <body>
 <script>document.documentElement.classList.add('js');if(!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('motion');setTimeout(function(){if(!window.rcReady)document.documentElement.classList.remove('motion')},4000)}</script>
@@ -3305,16 +3306,18 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 </section>
 </main>
 
-<footer class="dark topo">
+<footer class="site-footer">
   <div class="wrap">
-    <a class="toc-brand" href="../" aria-label="Route Crafter home"><svg aria-hidden="true"><use href="#logo"/></svg><span>Route Crafter</span></a>
+    <a class="footer-brand" href="../"><svg aria-hidden="true"><use href="#logo"/></svg>Route Crafter</a>
     <nav aria-label="Project links">
       <a href="../">Product tour</a>
+      <a href="#quick-start">Quick start</a>
       <a href="https://github.com/hoagsmedia/route-crafter">GitHub</a>
-      <a href="docs/architecture.html">Architecture</a>
-      <a href="docs/api.html">API</a>
+      <a href="docs/">Docs</a>
+      <a href="docs/privacy.html">Privacy</a>
+      <a href="https://github.com/hoagsmedia/route-crafter/blob/main/LICENSE">MIT License</a>
     </nav>
-    <p class="credit"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/LICENSE">MIT License</a>. Maps and data keep their own terms, including OpenStreetMap (ODbL), USGS, USDA NAIP and Esri.</p>
+    <p class="data-credits">Trails © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Terrain from Mapzen Terrarium and USGS. Imagery from USDA NAIP via Microsoft Planetary Computer and Esri.</p>
   </div>
 </footer>
 
