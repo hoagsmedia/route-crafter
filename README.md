@@ -1,6 +1,6 @@
 # Route Crafter
 
-**[Website and interactive backend tour →](https://hoagsmedia.github.io/route-crafter/)**
+**[Website](https://hoagsmedia.github.io/route-crafter/) · [Self-host guide and interactive backend tour →](https://hoagsmedia.github.io/route-crafter/self-host/)**
 
 ![Route planner: a route snapped to mapped trails, with distance, time and elevation](docs/screenshots/planner.jpg)
 
@@ -48,7 +48,7 @@ Compose publishes the port on `127.0.0.1` only. To reach it from another device,
 
 ## How it works
 
-Pick an action on the [website](https://hoagsmedia.github.io/route-crafter/#how) and watch each call it makes, step by step.
+Pick an action on the [website](https://hoagsmedia.github.io/route-crafter/self-host/#how) and watch each call it makes, step by step.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/architecture-dark.svg">
