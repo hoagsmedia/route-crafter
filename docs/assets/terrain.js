@@ -107,6 +107,9 @@ uniform vec4 haze;
 uniform float metres,satellite,detailMix,detail,fog,contourScale;
 uniform sampler2D photo,widePhoto;
 uniform float watchFace;
+// Trail temperature: feet = tempA*level + tempB, then the same lapse as the readout, coloured with the app's ramp
+// (blue 32°F, teal 46°F, tan 62°F, red 80°F) stretched over the range in view, as the app's Auto scale does.
+uniform float tempOn,tempA,tempB,tempLo,tempHi;
 out vec4 color;
 // A contour line a fixed number of pixels wide, fading out where lines would crowd into a solid band.
 float iso(float k,float width){
@@ -122,6 +125,12 @@ void main(){
   c+=vec3(.035,.07,.085)*(facing*.5+.5)*(1.-key)*max(N.y,0.);
   c+=vec3(.09,.06,.015)*pow(d,6.)*smoothstep(.5,1.,h);
   c*=mix(1.,.86,smoothstep(.55,.2,N.y)*(1.-wall));
+  if(tempOn>0.){
+    float T=68.-(tempA*level+tempB-8330.)*.0035,k=clamp((T-tempLo)/max(tempHi-tempLo,1.),0.,1.);
+    vec3 blue=vec3(107.,174.,214.)/255.,teal=vec3(166.,216.,232.)/255.,tan=vec3(246.,214.,184.)/255.,red=vec3(230.,126.,102.)/255.;
+    vec3 r=k<1./3.?mix(blue,teal,k*3.):k<2./3.?mix(teal,tan,k*3.-1.):mix(tan,red,k*3.-2.);
+    c=mix(c,(c*1.25+.06)*r*1.55,.82*tempOn*(1.-wall));
+  }
   float m=(level-.05)*metres;
   float minor=iso(m/(mix(80.,40.,watchFace)*contourScale),1.)*.3*(.35+.65*d);
   float index=iso(m/(mix(400.,200.,watchFace)*contourScale),1.5)*.42;
@@ -253,7 +262,7 @@ export async function prepareTerrain(section,options={}) {
   const canvas=art.querySelector('.surface'),labels=art.querySelector('.labels');
   const gl=canvas.getContext('webgl2',{antialias:true,alpha:!load,powerPreference:'low-power'});
   if(!gl) return null;
-  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds eye haze metres satellite detailMix detail fog contourScale widePhoto watchFace stages rise sharp');
+  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds eye haze metres satellite detailMix detail fog contourScale widePhoto watchFace stages rise sharp tempOn tempA tempB tempLo tempHi');
   const rib=program(gl,routeVertex,routeFragment,'matrix size width progress ahead glow chase casing');
   const sky=load?program(gl,skyVertex,skyFragment,'horizon tanHalf top low ground'):null;
   const compiling=finishPrograms(gl,sky?[terr,rib,sky]:[terr,rib]);
@@ -361,6 +370,9 @@ export async function prepareTerrain(section,options={}) {
     else if(watch){gl.uniform1f(terr.fog,.7);gl.uniform4f(terr.haze,.17,.21,.25,.85);}
     else{gl.uniform1f(terr.fog,.16);gl.uniform4f(terr.haze,.075,.115,.1,.62);}
     gl.uniform1f(terr.metres,main.metres);gl.uniform1f(terr.satellite,sat);
+    // The Whitney scene's terrain carries its temperature (portal 8,330 ft, summit 14,505 ft, as the readout).
+    if(weather){const a=(14505-8330)/((summit[1]-start[1])||1);gl.uniform1f(terr.tempOn,phase(p,0,.12));gl.uniform1f(terr.tempA,a);gl.uniform1f(terr.tempB,8330-a*start[1]);gl.uniform1f(terr.tempLo,46);gl.uniform1f(terr.tempHi,68);}
+    else gl.uniform1f(terr.tempOn,0);
     gl.uniform1f(terr.contourScale,1);
     gl.uniform1f(terr.detailMix,handoff);gl.uniform1f(terr.watchFace,watch?1:0);
     gl.uniform1f(terr.stages,0);gl.uniform1f(terr.rise,rise);gl.uniform1f(terr.sharp,sharp);
