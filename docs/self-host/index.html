@@ -2043,12 +2043,12 @@ h3{font-weight:620;letter-spacing:-.02em}
 .btn.ghost:hover{background:#314139;transform:none}
 
 /* Topo backdrop: the landing page's contour sheet, used as a mask */
-.topo::after,.hero::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:#78947e;opacity:.15;-webkit-mask:url(site/map-contours.webp) center/cover no-repeat;mask:url(site/map-contours.webp) center/cover no-repeat}
+.topo::after,.hero::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:#78947e;opacity:.15;-webkit-mask:url(../assets/map-contours.webp) center/cover no-repeat;mask:url(../assets/map-contours.webp) center/cover no-repeat}
 
 /* Hero */
 .hero{isolation:isolate;overflow:clip;padding:clamp(56px,9vw,120px) 0 clamp(64px,8vw,112px);background:radial-gradient(ellipse at 50% 64%,#1e2c26 0,#111a18 42%,#0c1214 78%)}
 .hero::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:linear-gradient(90deg,#b7d6b606 1px,transparent 1px),linear-gradient(#b7d6b606 1px,transparent 1px);background-size:68px 68px}
-.hero::after{-webkit-mask-image:url(site/map-contours.webp),linear-gradient(#000,#0007 55%,#0003);-webkit-mask-composite:source-in;mask-image:url(site/map-contours.webp),linear-gradient(#000,#0007 55%,#0003);mask-composite:intersect;-webkit-mask-size:cover,100% 100%;mask-size:cover,100% 100%}
+.hero::after{-webkit-mask-image:url(../assets/map-contours.webp),linear-gradient(#000,#0007 55%,#0003);-webkit-mask-composite:source-in;mask-image:url(../assets/map-contours.webp),linear-gradient(#000,#0007 55%,#0003);mask-composite:intersect;-webkit-mask-size:cover,100% 100%;mask-size:cover,100% 100%}
 .hero .hero-head{justify-items:center;gap:0;margin-bottom:0;text-align:center}
 .hero h1{font-size:clamp(60px,10.6vw,150px);font-weight:650;letter-spacing:-.055em;line-height:.93;margin:22px 0 20px;color:#f5f7f1;max-width:none}
 .hero .lede{max-width:26ch;font-size:clamp(19px,2.1vw,27px);line-height:1.28;letter-spacing:-.025em;color:#c4cec7}
@@ -2176,6 +2176,51 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 
 /* Reached by a jump: shown at once, no fade */
 .instant,.instant *{transition:none!important;animation:none!important}
+
+/* Live 3D scenes (shared renderer in ../assets/terrain.js) */
+.mountain-view{position:relative;isolation:isolate;margin:0}
+.mountain-view canvas,.relief-poster{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.mountain-view canvas{visibility:hidden}
+.mountain-view.rendered canvas{visibility:visible}
+.mountain-view.rendered .relief-poster{display:none}
+.relief-poster{object-fit:contain;object-position:center}
+.whitney-poster.relief-poster{object-fit:cover}
+.scene-replay{position:absolute;z-index:2;right:14px;bottom:14px;display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border:0;border-radius:6px;background:#101b16d9;font:600 10px var(--mono);letter-spacing:.09em;text-transform:uppercase;color:#dfe9de;cursor:pointer;transition:background-color .2s ease}
+.scene-replay[hidden]{display:none}
+.scene-replay:hover{background:#314139}
+.scene-replay svg{width:12px;height:12px}
+/* Hero: copy on the left, San Gorgonio on the right */
+.hero .hero-top{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);justify-items:stretch;align-items:center;gap:2%}
+.hero .hero-head{justify-items:start;text-align:left}
+.hero h1{font-size:clamp(64px,8.2vw,124px)}
+.hero h1 .w:last-child{color:var(--green)}
+.hero .lede{max-width:20ch}
+.hero .cta{justify-content:flex-start}
+.hero-terrain{height:min(62svh,600px);min-height:340px;margin-right:-4vw;min-width:0}
+.hero-terrain .scene-replay{background:none;opacity:.6;right:4vw}
+.hero-terrain .scene-replay:hover{opacity:1;background:#98ac9926}
+.hero{padding-top:clamp(28px,4vw,56px)}
+.hero-stage{margin-top:clamp(28px,4vw,56px)}
+@media (max-width:899px){
+  .hero .hero-top{grid-template-columns:minmax(0,1fr);gap:8px}
+  .hero-terrain{height:clamp(250px,40svh,380px);min-height:0;margin:0 -5vw}
+  .hero-terrain .scene-replay{right:5vw}
+}
+/* Rainier: topo, satellite, then in on the detailed tile */
+.rainier{margin:clamp(26px,3.4vw,44px) 0 clamp(22px,3vw,36px)}
+.rainier-view{overflow:hidden;border:1px solid #405454;border-radius:18px;height:clamp(320px,62svh,600px);background:radial-gradient(ellipse at 50% 54%,#25362b,#101a18 66%)}
+.map-style,.terrain-caption{position:absolute;z-index:2;left:50%;transform:translateX(-50%);white-space:nowrap}
+.map-style{top:12px;display:flex;padding:3px;border:1px solid #64856e66;border-radius:24px;background:#101b16ed;font:11px var(--sans);color:#b4c5b7}
+.map-style::before{content:"";position:absolute;inset:3px auto 3px 3px;width:calc(50% - 3px);border-radius:20px;background:#35533f;transition:transform .4s}
+.map-style.satellite::before{transform:translateX(100%)}
+.map-style button{position:relative;width:70px;min-height:30px;padding:5px 0;border:0;background:none;font:inherit;color:inherit;text-align:center;cursor:pointer}
+.map-style button[aria-pressed=true]{color:#edfff0}
+.terrain-caption{bottom:12px;border-radius:5px;background:#101b16ce;padding:5px 8px;font:600 10px var(--mono);letter-spacing:.07em;color:#c2d0c2}
+.terrain-caption span{color:#738d79}
+.rainier figcaption{margin-top:12px;color:#59675e}
+.rainier figcaption a{color:inherit}
+@media (max-width:650px){.rainier-view{height:clamp(270px,43svh,400px)}}
+@media (prefers-reduced-motion:reduce){.scene-replay{display:none}}
 </style>
 </head>
 <body>
@@ -2202,7 +2247,8 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 </header>
 
 <header class="hero dark" id="hero">
-  <div class="wrap head hero-head">
+  <div class="wrap hero-top">
+  <div class="head hero-head">
     <p class="eyebrow">Open source · Self-hosted</p>
     <h1>Route Crafter</h1>
     <p class="lede">A hiking planner that lives on your own server.</p>
@@ -2213,6 +2259,12 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       </a>
       <a class="btn ghost" href="#quick-start">Quick start</a>
     </div>
+  </div>
+  <figure class="mountain-view scene3d hero-terrain" data-scene="hero" data-duration="9000" role="img" aria-label="San Gorgonio in 3D with the Vivian Creek Trail drawn from the trailhead to the summit">
+    <canvas class="surface" aria-hidden="true"></canvas><canvas class="labels" aria-hidden="true"></canvas>
+    <img class="relief-poster" src="../assets/gorgonio-relief.webp" alt="" fetchpriority="high" decoding="async">
+    <button class="scene-replay" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900"/><path d="M4 4v5h5"/></svg>Replay</button>
+  </figure>
   </div>
   <div class="wrap">
     <div class="hero-stage">
@@ -2445,13 +2497,13 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       <p class="lede wide">The ground tilts up at once in low detail, then sharpens. Recorded hikes turn faint where a mountain hides them from your view.</p>
     </div>
     <figure class="whitney" data-reveal>
-      <div class="whitney-view" id="whitney-view" role="img" aria-label="Mt. Whitney in 3D, seen from above Whitney Portal looking up the canyon to the crest. The flat map rises in low detail, then sharpens tile by tile.">
-        <img class="whitney-poster" src="site/whitney-poster.jpg" width="1200" height="645" alt="" loading="lazy" decoding="async">
-        <canvas class="whitney-surface" aria-hidden="true"></canvas>
-        <canvas class="whitney-labels" aria-hidden="true"></canvas>
+      <div class="whitney-view mountain-view scene3d" id="whitney-view" data-scene="load" data-duration="7700" role="img" aria-label="Mt. Whitney in 3D, seen from above Whitney Portal looking up the canyon to the crest. The flat map rises in low detail, then sharpens tile by tile.">
+        <img class="whitney-poster relief-poster" src="site/whitney-poster.jpg" width="1200" height="645" alt="" loading="lazy" decoding="async">
+        <canvas class="surface" aria-hidden="true"></canvas>
+        <canvas class="labels" aria-hidden="true"></canvas>
         <span class="whitney-chip" aria-hidden="true"><i></i><span id="whitney-stage">Sharp</span></span>
         <span class="whitney-caption" aria-hidden="true">Mt. Whitney Trail <span>/</span> from Whitney Portal</span>
-        <button class="whitney-replay" id="whitney-replay" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900"/><path d="M4 4v5h5"/></svg>Replay</button>
+        <button class="whitney-replay scene-replay" id="whitney-replay" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900"/><path d="M4 4v5h5"/></svg>Replay</button>
       </div>
       <figcaption>
         <ol class="whitney-steps" id="whitney-steps">
@@ -2472,6 +2524,16 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       <h2 id="walls-h">One surface, no walls.</h2>
       <p class="lede wide">With the optional lidar tiler, the ground is stitched from several 1 m lidar surveys plus a coarse global model, and blended where they meet.</p>
     </div>
+        <figure class="rainier" data-reveal>
+          <div class="mountain-view scene3d rainier-view" data-scene="rainier" data-duration="10000" role="img" aria-label="Mount Rainier in 3D: the topo view turns to satellite imagery, then the camera moves in on a more detailed tile around the Skyline Trail">
+            <canvas class="surface" aria-hidden="true"></canvas><canvas class="labels" aria-hidden="true"></canvas>
+            <img class="relief-poster" src="../assets/rainier-relief.webp" alt="" loading="lazy" decoding="async">
+            <div class="map-style" role="group" aria-label="Terrain map style"><button type="button" value="topo" aria-pressed="true">Topo</button><button type="button" value="satellite" aria-pressed="false">Satellite</button></div>
+            <span class="terrain-caption" aria-hidden="true">MOUNT RAINIER <span> / </span> SKYLINE TRAIL</span>
+            <button class="scene-replay" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900"/><path d="M4 4v5h5"/></svg>Replay</button>
+          </div>
+          <figcaption class="scrub-footnote">An illustration drawn live in your browser: a detailed tile set into a wider, coarser one, with heights matched along the join. This one is not lidar. Terrain: Mapzen Terrarium (USGS). Imagery: USDA NAIP via Microsoft Planetary Computer. Trail: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors.</figcaption>
+        </figure>
         <div class="trio-grid">
           <figure class="trio-item trio-item--before" data-reveal>
             <div class="square-card">
@@ -4737,6 +4799,68 @@ addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(
       observer.observe(panel);
     })();
 </script>
-<script src="site/whitney-3d.js" defer></script>
+<script type="module">
+// Live 3D scenes, drawn by the landing page's shared renderer (../assets/terrain.js).
+// Data is fetched a little before a scene scrolls in. A scene draws only while it is on screen and playing:
+// one pass, then it holds its last frame.
+import {prepareTerrain,selectStyle} from '../assets/terrain.js';
+const still=matchMedia('(prefers-reduced-motion: reduce)');
+const gap=matchMedia('(pointer:coarse)').matches?32:15;
+const stageText=document.getElementById('whitney-stage'),steps=[...document.querySelectorAll('#whitney-steps li')];
+function showStage(now){
+  if(stageText){
+    stageText.textContent=['Flat map','Low detail','Sharpening','Sharp'][now];
+    stageText.parentNode.classList.toggle('is-busy',now===1||now===2);
+  }
+  const at=Math.min(now,2);
+  steps.forEach((li,i)=>{li.classList.toggle('is-active',i===at);li.classList.toggle('is-past',i<at);});
+}
+for(const view of document.querySelectorAll('.scene3d')){
+  const kind=view.dataset.scene,duration=+view.dataset.duration;
+  const replay=view.querySelector('.scene-replay'),pill=view.querySelector('.map-style');
+  let renderer=null,ready=null,visible=false,frame=0,progress=0,lastTime=null,lastPaint=-Infinity;
+  const stop=()=>{cancelAnimationFrame(frame);frame=0;lastTime=null;};
+  function finish(){stop();if(replay&&!still.matches)replay.hidden=false;}
+  function tick(now){
+    frame=0;
+    if(!visible||!renderer)return;
+    if(lastTime!==null)progress=Math.min(1,progress+Math.min(100,now-lastTime)/duration);
+    lastTime=now;
+    if(now-lastPaint>=gap||progress===1){renderer.draw(progress);lastPaint=now;}
+    if(progress<1)frame=requestAnimationFrame(tick);else finish();
+  }
+  function run(){
+    if(!renderer||!visible||frame)return;
+    renderer.show(true);
+    if(still.matches)progress=1;
+    renderer.draw(progress);
+    if(progress<1&&!document.hidden)frame=requestAnimationFrame(tick);else finish();
+  }
+  function prepare(){
+    return ready||(ready=prepareTerrain(view,{scene:kind,onStage:showStage}).catch(()=>null).then(made=>{
+      renderer=made;
+      if(!made){view.classList.add('failed');if(kind==='load')showStage(3);}
+      run();
+    }));
+  }
+  if(kind==='load'&&still.matches)showStage(3);
+  if(replay)replay.onclick=()=>{progress=0;replay.hidden=true;stop();run();};
+  if(pill)pill.onclick=async event=>{
+    const choice=event.target.closest('button');
+    if(!choice)return;
+    const satellite=choice.value==='satellite';
+    await prepare();
+    if(!renderer){view.querySelector('.relief-poster').src='../assets/'+(satellite?'skyline':'rainier')+'-relief.webp';selectStyle(pill,satellite);return;}
+    progress=satellite?.49:0;stop();
+    if(still.matches){renderer.show(true);renderer.draw(progress);}else run();
+  };
+  new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))prepare();},{rootMargin:'600px 0px'}).observe(view);
+  new IntersectionObserver(entries=>{
+    for(const e of entries)visible=e.isIntersecting;
+    if(visible)run();else{stop();renderer?.show(false);}
+  },{threshold:.35}).observe(view);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else run();});
+}
+</script>
 </body>
 </html>
