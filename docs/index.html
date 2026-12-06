@@ -321,6 +321,15 @@ button,input[type=range],a{min-width:24px;min-height:24px}
 .laptop-base{position:relative;z-index:1;height:1.8cqw;margin:-1.5cqw -5.5% 0;border-radius:.3cqw .3cqw 1.7cqw 1.7cqw/.3cqw .3cqw 1.3cqw 1.3cqw;background:linear-gradient(#f3f4f1,#d3d7d1 16%,#b7bcb6 62%,#7d837e);box-shadow:inset 0 max(1px,.1cqw) 0 #fdfdfb,0 14px 26px #22352433}
 .laptop-base i{position:absolute;top:0;left:50%;width:15%;height:40%;transform:translateX(-50%);border-radius:0 0 .9cqw .9cqw;background:linear-gradient(#858b86,#a5aaa5)}
 @media(max-width:650px){.screenbar .lights i{width:7px;height:7px}.laptop .screenbar>.ico{display:none}}
+/* Tablets see the replay on an iPad Pro 11-inch in landscape: 249.7 x 177.5 mm, 2420 x 1668 display at 264 ppi, an even 8.4 mm border, camera on the long edge. */
+@media(min-width:700px) and (max-width:1180px){
+  .laptop-lid{padding:3.38cqw;border-radius:4.9cqw;box-shadow:inset 0 0 0 max(1px,.14cqw) #c3c7c2,inset 0 0 0 max(2px,.34cqw) #232625,0 30px 60px #22352444}
+  .laptop-lid:before{content:"";position:absolute;top:-.14cqw;left:7cqw;width:7cqw;height:.2cqw;border-radius:.2cqw .2cqw 0 0;background:linear-gradient(90deg,#9aa09b 0 46%,transparent 46% 54%,#9aa09b 54%)}
+  .laptop-lid:after{content:"";position:absolute;left:-.14cqw;top:5cqw;width:.2cqw;height:3.4cqw;border-radius:.2cqw 0 0 .2cqw;background:#9aa09b}
+  .laptop .laptop-screen{aspect-ratio:2420/1668;border-radius:1.5cqw}
+  .laptop-cam{top:1.69cqw;width:.8cqw;height:.8cqw;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,#34495a 0 26%,#10161b 34% 70%,#1d2123 74%)}
+  .laptop-base,.laptop .screenbar .lights{display:none}
+}
 .skip-link{position:fixed;top:8px;left:8px;z-index:1000;transform:translateY(-160%);padding:9px 16px;border-radius:8px;background:#f5f6f0;color:#17231f;font-size:14px;font-weight:650}
 .skip-link:focus{transform:none}
 </style>
@@ -871,7 +880,9 @@ const layout=new ResizeObserver(entries=>{
      const scale=Math.min(width/450,height/130);
      if(scale>0)target.querySelector('.chart-axis').style.fontSize=Math.max(16,11/scale)+'px';
    }else if(target.matches('.laptop-fit')){
-     const z=Math.min(1,width/(860*1.11),Math.max(.35,(innerHeight-185)/620));
+     // Tablets get the iPad frame: no base to leave room for, and a slightly taller body.
+     const pad=matchMedia('(min-width:700px) and (max-width:1180px)').matches;
+     const z=Math.min(1,width/(pad?860:860*1.11),Math.max(.35,(innerHeight-185)/620));
      target.firstElementChild.style.width=(860*z)+'px';
      // Shrunk laptop: its tiny playback controls move below it at full size, where a thumb can use them.
      const ctr=document.querySelector('.replay-controls'),under=document.querySelector('.replay-under'),side=document.querySelector('.laptop .replay-side');
