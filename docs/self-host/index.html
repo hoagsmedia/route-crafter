@@ -2029,12 +2029,12 @@ h3{font-weight:620;letter-spacing:-.02em}
 .btn.ghost:hover{background:#314139;transform:none}
 
 /* Topo backdrop: the landing page's contour sheet, used as a mask */
-.topo::after,.hero::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:#78947e;opacity:.15;-webkit-mask:url(../assets/map-contours.webp) center/cover no-repeat;mask:url(../assets/map-contours.webp) center/cover no-repeat}
+.topo::after,.hero::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:#78947e;opacity:.15;-webkit-mask:url(site/contours.webp) center/cover no-repeat;mask:url(site/contours.webp) center/cover no-repeat}
 
 /* Hero */
 .hero{isolation:isolate;overflow:clip;padding:clamp(56px,9vw,120px) 0 clamp(64px,8vw,112px);background:radial-gradient(ellipse at 50% 64%,#1e2c26 0,#111a18 42%,#0c1214 78%)}
 .hero::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:linear-gradient(90deg,#b7d6b606 1px,transparent 1px),linear-gradient(#b7d6b606 1px,transparent 1px);background-size:68px 68px}
-.hero::after{-webkit-mask-image:url(../assets/map-contours.webp),linear-gradient(#000,#0007 55%,#0003);-webkit-mask-composite:source-in;mask-image:url(../assets/map-contours.webp),linear-gradient(#000,#0007 55%,#0003);mask-composite:intersect;-webkit-mask-size:cover,100% 100%;mask-size:cover,100% 100%}
+.hero::after{-webkit-mask-image:url(site/contours.webp),linear-gradient(#000,#0007 55%,#0003);-webkit-mask-composite:source-in;mask-image:url(site/contours.webp),linear-gradient(#000,#0007 55%,#0003);mask-composite:intersect;-webkit-mask-size:cover,100% 100%;mask-size:cover,100% 100%}
 .hero .hero-head{justify-items:center;gap:0;margin-bottom:0;text-align:center}
 .hero h1{font-size:clamp(60px,10.6vw,150px);font-weight:650;letter-spacing:-.055em;line-height:.93;margin:22px 0 20px;color:#f5f7f1;max-width:none}
 .hero .lede{max-width:26ch;font-size:clamp(19px,2.1vw,27px);line-height:1.28;letter-spacing:-.025em;color:#c4cec7}
@@ -2256,7 +2256,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
     <div class="hero-stage">
       <div class="laptop reveal">
         <div class="laptop-lid"><i class="laptop-cam"></i>
-          <img class="laptop-screen" src="site/planner.jpg" width="1300" height="850" alt="Route planner: a route snapped to mapped trails, with distance, time and elevation">
+          <img class="laptop-screen" src="site/planner.webp" width="1300" height="850" alt="Route planner: a route snapped to mapped trails, with distance, time and elevation">
         </div>
         <div class="laptop-base"><i></i></div>
       </div>
@@ -2264,14 +2264,14 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
         <figure class="watch-figure hero-watch">
           <div class="watch-frame">
             <div class="watch-screen">
-              <video id="hero-watch-video" muted playsinline loop autoplay preload="metadata" poster="site/watch-pill-poster.jpg" src="site/watch-pill.mp4" width="416" height="496" aria-label="Apple Watch recording: the trail map, with the waypoint pill counting down distance and climb"></video>
+              <video id="hero-watch-video" muted playsinline loop preload="none" poster="site/watch-pill-poster.webp" data-src="site/watch-pill.mp4" width="416" height="496" aria-label="Apple Watch recording: the trail map, with the waypoint pill counting down distance and climb"></video>
             </div>
           </div>
         </figure>
         <figure class="phone-figure hero-phone">
           <div class="phone-frame">
             <div class="phone-screen">
-              <img src="site/permit-card.jpg" width="390" height="844" alt="Permit card on a phone, with live spots left for the entry date">
+              <img src="site/permit-card.webp" width="390" height="844" alt="Permit card on a phone, with live spots left for the entry date">
             </div>
           </div>
         </figure>
@@ -2289,11 +2289,11 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
     </div>
     <div class="shots two">
       <figure class="shot wide reveal">
-        <img src="site/terrain-3d.jpg" width="1400" height="860" loading="lazy" alt="Mt. Whitney in 3D satellite terrain with 1 m lidar elevation">
+        <img src="site/terrain-3d.webp" width="1400" height="860" loading="lazy" alt="Mt. Whitney in 3D satellite terrain with 1 m lidar elevation">
         <figcaption><b>Terrain in 3D</b>Mt. Whitney, satellite imagery over 1 m lidar terrain.</figcaption>
       </figure>
       <figure class="shot tall reveal">
-        <img src="site/web-permit-cal.jpg" width="780" height="1688" loading="lazy" alt="June entry-date calendar for a Mt. Whitney permit, with open, few-left and full days marked">
+        <img src="site/web-permit-cal.webp" width="780" height="1688" loading="lazy" alt="June entry-date calendar for a Mt. Whitney permit, with open, few-left and full days marked">
         <figcaption><b>Permits</b>An entry-date calendar with live availability. Optional, off by default.</figcaption>
       </figure>
     </div>
@@ -2354,12 +2354,12 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       <h2 id="plan-h">Draw a line. Snap it to the trail.</h2>
       <p class="lede wide">Tap points on the map and each leg follows mapped walking paths. Any leg can be a straight line instead, for the parts with no trail.</p>
     </div>
-        <div class="scrub-track" data-scrub="frames" data-seq-base="site/seq/snap/" data-seq-last="39">
+        <div class="scrub-track" data-sprite="site/snap-frames.webp">
           <div class="scrub-stage">
             <div class="scrub-stack">
               <div class="desktop-frame scrub-desktop-frame">
                 <div class="scrub-canvas-wrap scrub-canvas-wrap--desktop">
-                  <img class="scrub-fallback" src="site/seq/snap/00.jpg" data-reduced-src="site/seq/snap/39.jpg" width="1040" height="680" alt="Route Crafter web editor selecting a straight-line segment and snapping it to follow mapped trails from the toolbox" loading="lazy">
+                  <img class="scrub-fallback" src="site/snap-still.webp" width="1040" height="680" alt="Route Crafter web editor selecting a straight-line segment and snapping it to follow mapped trails from the toolbox" loading="lazy">
                   <canvas class="scrub-canvas" width="1040" height="680" aria-hidden="true"></canvas>
                 </div>
               </div>
@@ -2406,7 +2406,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
             </div>
             <figure class="snippet-item snippet-single">
               <div class="snippet-frame">
-                <img src="site/sq-edit-weather.jpg" width="420" height="420" alt="Point menu while editing showing weather folded to a single line with sun icon and 45 degrees" loading="lazy">
+                <img src="site/sq-edit-weather.webp" width="420" height="420" alt="Point menu while editing showing weather folded to a single line with sun icon and 45 degrees" loading="lazy">
               </div>
               <figcaption class="figcap">Weather folded to one line</figcaption>
             </figure>
@@ -2438,7 +2438,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
               <p>Icon, folder, color, and photo save the moment you choose them, while name and notes save after a short pause. There is no Save button.</p>
             </div>
             <div class="bento-media bento-media--bookmark">
-              <img src="site/web-bookmark-new-folder.jpg" width="390" height="844" alt="Bookmark editor with New folder dialog and instant-saving fields" loading="lazy">
+              <img src="site/web-bookmark-new-folder.webp" width="390" height="844" alt="Bookmark editor with New folder dialog and instant-saving fields" loading="lazy">
             </div>
           </article>
           <article class="bento-card bento-card--wide" data-reveal>
@@ -2484,7 +2484,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
     </div>
     <figure class="whitney" data-reveal>
       <div class="whitney-view mountain-view scene3d" id="whitney-view" data-scene="load" data-duration="7700" role="img" aria-label="Mt. Whitney in 3D, seen from above Whitney Portal looking up the canyon to the crest. The flat map rises in low detail, then sharpens tile by tile.">
-        <img class="whitney-poster relief-poster" src="site/whitney-poster.jpg" width="1200" height="645" alt="" loading="lazy" decoding="async">
+        <img class="whitney-poster relief-poster" src="site/whitney-poster.webp" width="1200" height="645" alt="" loading="lazy" decoding="async">
         <canvas class="surface" aria-hidden="true"></canvas>
         <canvas class="labels" aria-hidden="true"></canvas>
         <span class="whitney-chip" aria-hidden="true"><i></i><span id="whitney-stage">Sharp</span></span>
@@ -2523,7 +2523,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
         <div class="trio-grid">
           <figure class="trio-item trio-item--before" data-reveal>
             <div class="square-card">
-              <img src="site/sq-terrain-before-1.jpg" width="600" height="600" alt="Unblended: a vertical wall where lidar survey heights disagreed" loading="lazy">
+              <img src="site/sq-terrain-before-1.webp" width="600" height="600" alt="Unblended: a vertical wall where lidar survey heights disagreed" loading="lazy">
             </div>
             <figcaption class="trio-caption">
               <p class="trio-title">Unblended</p>
@@ -2533,7 +2533,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 
           <figure class="trio-item trio-item--before" data-reveal data-reveal-delay="1">
             <div class="square-card">
-              <img src="site/sq-terrain-before-2.jpg" width="600" height="600" alt="Unblended: straight tile-edge seams cutting across 3D mountain slopes" loading="lazy">
+              <img src="site/sq-terrain-before-2.webp" width="600" height="600" alt="Unblended: straight tile-edge seams cutting across 3D mountain slopes" loading="lazy">
             </div>
             <figcaption class="trio-caption">
               <p class="trio-title">Unblended</p>
@@ -2543,7 +2543,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 
           <figure class="trio-item" data-reveal data-reveal-delay="2">
             <div class="square-card">
-              <img src="site/sq-terrain-after.jpg" width="600" height="600" alt="Blended: smooth 3D terrain along Lone Pine Creek toward Mount Whitney with no seams or walls" loading="lazy">
+              <img src="site/sq-terrain-after.webp" width="600" height="600" alt="Blended: smooth 3D terrain along Lone Pine Creek toward Mount Whitney with no seams or walls" loading="lazy">
             </div>
             <figcaption class="trio-caption">
               <p class="trio-title">Blended</p>
@@ -2897,13 +2897,13 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       <h2 id="permits-h">Know if there is a spot before you plan around it.</h2>
       <p class="lede wide">For Inyo and Mt. Whitney permits, the permit card shows how many spots are left at your entrance for your entry date, or Full, and when that was checked. Availability is read-only from Recreation.gov, and off until you turn it on.</p>
     </div>
-        <div class="scrub-track" data-scrub="frames" data-seq-base="site/seq/week/" data-seq-last="37">
+        <div class="scrub-track" data-sprite="site/week-frames.webp">
           <div class="scrub-stage">
             <div class="scrub-split">
               <div class="scrub-media-col">
                 <div class="scrub-permit-square">
                   <div class="scrub-canvas-wrap scrub-canvas-wrap--square">
-                    <img class="scrub-fallback" src="site/seq/week/00.jpg" data-reduced-src="site/seq/week/37.jpg" width="600" height="600" alt="Permit card week strip showing live spots left at Cottonwood Lakes (JM39) as another day in the week is tapped" loading="lazy">
+                    <img class="scrub-fallback" src="site/week-still.webp" width="600" height="600" alt="Permit card week strip showing live spots left at Cottonwood Lakes (JM39) as another day in the week is tapped" loading="lazy">
                     <canvas class="scrub-canvas" width="600" height="600" aria-hidden="true"></canvas>
                   </div>
                 </div>
@@ -3089,7 +3089,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
           <figure class="watch-figure" data-reveal>
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-map-night-climb.jpg" width="416" height="496" alt="Apple Watch night terrain map showing switchbacks climbing a ridge with glowing green route and contour heights" loading="lazy">
+                <img src="site/watch-map-night-climb.webp" width="416" height="496" alt="Apple Watch night terrain map showing switchbacks climbing a ridge with glowing green route and contour heights" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Night</figcaption>
@@ -3098,7 +3098,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
           <figure class="watch-figure" data-reveal data-reveal-delay="1">
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-map-day.jpg" width="416" height="496" alt="Apple Watch daytime terrain map on a light background for sunlight readability" loading="lazy">
+                <img src="site/watch-map-day.webp" width="416" height="496" alt="Apple Watch daytime terrain map on a light background for sunlight readability" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Day look, same screen in sunlight</figcaption>
@@ -3114,7 +3114,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
       <h2 id="pill-h">The next waypoint, when you need it.</h2>
       <p class="lede wide">Half a mile before a named waypoint, a slim pill appears under the clock with an arrow pointing the way, the name, the distance and the climb to it. It goes away once you pass, or with a tap.</p>
     </div>
-        <div class="scrub-track" data-scrub="frames" data-seq-base="site/seq/watch-pill/" data-seq-last="44">
+        <div class="scrub-track" data-sprite="site/watch-pill-frames.webp">
           <div class="scrub-stage">
             <div class="scrub-split scrub-split--watch">
               <div class="scrub-media-col">
@@ -3122,7 +3122,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
                   <div class="watch-frame scrub-watch-frame">
                     <div class="watch-screen">
                       <div class="scrub-canvas-wrap scrub-canvas-wrap--watch">
-                        <img class="scrub-fallback" src="site/seq/watch-pill/00.jpg" data-reduced-src="site/seq/watch-pill/44.jpg" width="416" height="496" alt="Apple Watch walking toward a named waypoint as the waypoint pill appears under the clock and counts down distance and climb" loading="lazy">
+                        <img class="scrub-fallback" src="site/watch-pill-still.webp" width="416" height="496" alt="Apple Watch walking toward a named waypoint as the waypoint pill appears under the clock and counts down distance and climb" loading="lazy">
                         <canvas class="scrub-canvas" width="416" height="496" aria-hidden="true"></canvas>
                       </div>
                     </div>
@@ -3156,7 +3156,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
           <figure class="watch-figure" data-reveal>
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-profile-grade-hr.jpg" width="416" height="496" alt="Apple Watch elevation profile showing +14% grade and a five-zone heart-rate bar in zone 4" loading="lazy">
+                <img src="site/watch-profile-grade-hr.webp" width="416" height="496" alt="Apple Watch elevation profile showing +14% grade and a five-zone heart-rate bar in zone 4" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Grade ahead and heart-rate zone</figcaption>
@@ -3165,7 +3165,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
           <figure class="watch-figure" data-reveal data-reveal-delay="1">
             <div class="watch-frame">
               <div class="watch-screen">
-                <img src="site/watch-profile-no-hr.jpg" width="416" height="496" alt="Apple Watch elevation profile showing +14% grade without the heart-rate bar" loading="lazy">
+                <img src="site/watch-profile-no-hr.webp" width="416" height="496" alt="Apple Watch elevation profile showing +14% grade without the heart-rate bar" loading="lazy">
               </div>
             </div>
             <figcaption class="figcap">Without heart rate</figcaption>
@@ -3920,239 +3920,58 @@ addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(
 
       gridObserver.observe(section);
     })();
-    /* Scroll-scrubbed real app footage (Apple-style pinned stages + lazy preload) */
+    // Sixteen sampled frames per sheet, in four columns. The static poster
+    // also carries the image description when motion or canvas is unavailable.
     (function () {
-      var trackEls = Array.prototype.slice.call(document.querySelectorAll('.scrub-track[data-scrub]'));
-      if (!trackEls.length) return;
-
-      var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-      function pad2(n) {
-        return n < 10 ? '0' + n : String(n);
-      }
-
-      function clamp(v, lo, hi) {
-        return v < lo ? lo : v > hi ? hi : v;
-      }
-
-      function formatFrameTime(ms) {
-        if (!ms) return 'Flat map';
-        return (ms / 1000).toFixed(1) + ' s';
-      }
-
-      function parseFrameTimes(track) {
-        var raw = track.getAttribute('data-frame-times');
-        if (!raw) return null;
-        return raw.split(',').map(function (s) {
-          return parseInt(s, 10) || 0;
-        });
-      }
-
-      if (reduceMotion) {
-        trackEls.forEach(function (track) {
-          var fallback = track.querySelector('.scrub-fallback');
-          var reducedSrc = fallback && fallback.getAttribute('data-reduced-src');
-          if (fallback && reducedSrc) fallback.src = reducedSrc;
-          var timeEl = track.querySelector('[data-frame-time]');
-          var frameTimes = parseFrameTimes(track);
-          if (timeEl && frameTimes && frameTimes.length) {
-            timeEl.textContent = formatFrameTime(frameTimes[frameTimes.length - 1]);
+      const motion = matchMedia('(prefers-reduced-motion: reduce)');
+      const near = new Set();
+      let pending = 0;
+      function paint() {
+        pending = 0;
+        if (motion.matches) return;
+        for (const item of near) {
+          const {track, stage, canvas, captions, fill} = item;
+          if (!item.image) {
+            item.image = new Image();
+            item.image.decoding = 'async';
+            item.image.onload = schedule;
+            item.image.src = track.dataset.sprite;
           }
-        });
-        return;
-      }
-
-      var scrubbers = trackEls.map(function (track) {
-        var mode = track.getAttribute('data-scrub');
-        var stage = track.querySelector('.scrub-stage');
-        var base = track.getAttribute('data-seq-base') || '';
-        var last = parseInt(track.getAttribute('data-seq-last') || '0', 10);
-        var count = last + 1;
-        var captionNodes = Array.prototype.slice.call(track.querySelectorAll('.scrub-caption'));
-        var captions = captionNodes.map(function (el) {
-          return { el: el, at: parseFloat(el.getAttribute('data-at') || '0') };
-        });
-
-        var item = {
-          track: track,
-          stage: stage,
-          mode: mode,
-          base: base,
-          last: last,
-          count: count,
-          captions: captions,
-          activeCaption: 0,
-          progressFill: track.querySelector('.scrub-progress-fill'),
-          timeEl: track.querySelector('[data-frame-time]'),
-          frameTimes: parseFrameTimes(track),
-          lastTimeLabel: '',
-          preloaded: false,
-          lastProgress: -1
-        };
-
-        if (mode === 'frames') {
-          var canvas = track.querySelector('canvas.scrub-canvas');
-          item.canvas = canvas;
-          item.ctx = canvas ? canvas.getContext('2d') : null;
-          item.images = new Array(count);
-          item.currentIdx = 0;
-          item.drawnIdx = -1;
-        }
-
-        return item;
-      });
-
-      function updateFrameTime(item, idx) {
-        if (!item.timeEl || !item.frameTimes) return;
-        var ms = item.frameTimes[idx];
-        if (typeof ms !== 'number') return;
-        var label = formatFrameTime(ms);
-        if (label !== item.lastTimeLabel) {
-          item.lastTimeLabel = label;
-          item.timeEl.textContent = label;
-        }
-      }
-
-      function drawImageToCanvas(item, img, idx) {
-        if (!item.ctx || !item.canvas) return;
-        item.ctx.drawImage(img, 0, 0, item.canvas.width, item.canvas.height);
-        item.drawnIdx = idx;
-        item.canvas.classList.add('is-ready');
-        updateFrameTime(item, idx);
-      }
-
-      function drawFrame(item, targetIdx) {
-        item.currentIdx = targetIdx;
-        if (targetIdx === item.drawnIdx) return;
-
-        var img = item.images[targetIdx];
-        if (img && img.complete && img.naturalWidth > 0) {
-          drawImageToCanvas(item, img, targetIdx);
-          return;
-        }
-
-        /* Fallback to nearest already-loaded frame while streaming in */
-        for (var d = 1; d < item.count; d++) {
-          var lo = targetIdx - d;
-          if (lo >= 0 && item.images[lo] && item.images[lo].complete && item.images[lo].naturalWidth > 0) {
-            if (lo !== item.drawnIdx) drawImageToCanvas(item, item.images[lo], lo);
-            return;
-          }
-          var hi = targetIdx + d;
-          if (hi < item.count && item.images[hi] && item.images[hi].complete && item.images[hi].naturalWidth > 0) {
-            if (hi !== item.drawnIdx) drawImageToCanvas(item, item.images[hi], hi);
-            return;
-          }
-        }
-
-        if (item.drawnIdx === -1) {
-          updateFrameTime(item, 0);
-        }
-      }
-
-      function preloadScrubber(item) {
-        if (item.preloaded) return;
-        item.preloaded = true;
-
-        if (item.mode === 'frames') {
-          for (var i = 0; i < item.count; i++) {
-            (function (idx) {
-              var img = new Image();
-              img.decoding = 'async';
-              img.onload = function () {
-                if (item.currentIdx === idx || (item.drawnIdx === -1 && idx === 0)) {
-                  drawImageToCanvas(item, img, idx);
-                }
-              };
-              img.src = item.base + pad2(idx) + '.jpg';
-              item.images[idx] = img;
-              if (img.complete && img.naturalWidth > 0 && item.currentIdx === idx) {
-                drawImageToCanvas(item, img, idx);
-              }
-            })(i);
-          }
-        }
-      }
-
-      function updateCaptions(item, progress) {
-        var active = 0;
-        for (var i = 0; i < item.captions.length; i++) {
-          if (progress + 0.0005 >= item.captions[i].at) {
-            active = i;
-          }
-        }
-        if (active === item.activeCaption && item.lastProgress >= 0) return;
-        item.activeCaption = active;
-        for (var j = 0; j < item.captions.length; j++) {
-          var el = item.captions[j].el;
-          el.classList.toggle('is-active', j === active);
-          el.classList.toggle('is-past', j < active);
-        }
-      }
-
-      function updateScrubber(item) {
-        if (!item.stage) return;
-        var rect = item.track.getBoundingClientRect();
-        var stickyTop = 64;
-        var scrollable = item.track.offsetHeight - item.stage.offsetHeight;
-        var progress = scrollable > 0 ? clamp((stickyTop - rect.top) / scrollable, 0, 1) : 0;
-
-        if (Math.abs(progress - item.lastProgress) < 0.0005) return;
-
-        /* Ensure sequence starts loading if user jumped directly to it */
-        if (!item.preloaded && rect.top < window.innerHeight * 2 && rect.bottom > -window.innerHeight) {
-          preloadScrubber(item);
-        }
-
-        if (item.progressFill) {
-          item.progressFill.style.transform = 'scaleX(' + progress.toFixed(4) + ')';
-        }
-
-        updateCaptions(item, progress);
-
-        if (item.mode === 'frames') {
-          var idx = Math.round(progress * item.last);
-          drawFrame(item, idx);
-        }
-
-        item.lastProgress = progress;
-      }
-
-      /* Lazy-preload sequences when within ~1 viewport */
-      if ('IntersectionObserver' in window) {
-        var preloadObserver = new IntersectionObserver(function (entries) {
-          entries.forEach(function (entry) {
-            if (!entry.isIntersecting) return;
-            var matched = scrubbers.filter(function (s) { return s.track === entry.target; })[0];
-            if (matched) {
-              preloadScrubber(matched);
-              preloadObserver.unobserve(entry.target);
+          const rect = track.getBoundingClientRect();
+          const distance = track.offsetHeight - stage.offsetHeight;
+          const progress = Math.max(0, Math.min(1, (64 - rect.top) / Math.max(1, distance)));
+          const frame = Math.round(progress * 15);
+          if (item.frame !== frame && item.image.complete && item.image.naturalWidth) {
+            const w = item.image.naturalWidth / 4, h = item.image.naturalHeight / 4;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(item.image, (frame % 4)*w, Math.floor(frame/4)*h, w, h, 0, 0, canvas.width, canvas.height);
+              canvas.classList.add('is-ready');
             }
+            item.frame = frame;
+          }
+          fill.style.transform = 'scaleX(' + progress + ')';
+          const active = captions.findLastIndex(caption => progress >= Number(caption.dataset.at));
+          captions.forEach((caption, i) => {
+            caption.classList.toggle('is-active', i === active);
+            caption.classList.toggle('is-past', i < active);
           });
-        }, { rootMargin: '100% 0px 100% 0px', threshold: 0 });
-
-        scrubbers.forEach(function (s) { preloadObserver.observe(s.track); });
-      } else {
-        scrubbers.forEach(preloadScrubber);
-      }
-
-      var rafId = 0;
-      function renderAll() {
-        rafId = 0;
-        for (var i = 0; i < scrubbers.length; i++) {
-          updateScrubber(scrubbers[i]);
         }
       }
-
-      function scheduleRender() {
-        if (!rafId) {
-          rafId = window.requestAnimationFrame(renderAll);
-        }
+      function schedule() {
+        if (!pending && near.size && !motion.matches) pending = requestAnimationFrame(paint);
       }
-
-      window.addEventListener('scroll', scheduleRender, { passive: true });
-      window.addEventListener('resize', scheduleRender, { passive: true });
-      renderAll();
+      for (const track of document.querySelectorAll('[data-sprite]')) {
+        const item = {track, stage: track.querySelector('.scrub-stage'), canvas: track.querySelector('canvas'),
+          captions: [...track.querySelectorAll('[data-at]')], fill: track.querySelector('.scrub-progress-fill')};
+        new IntersectionObserver(([entry]) => {
+          if (entry.isIntersecting) near.add(item); else near.delete(item);
+          schedule();
+        }, {rootMargin: '500px 0px'}).observe(track);
+      }
+      addEventListener('scroll', schedule, {passive: true});
+      addEventListener('resize', schedule);
+      motion.addEventListener('change', schedule);
     })();
 
     /* B.1 Backend diagram: Blending survey joins (wireframe terrain mesh morph) */
@@ -4571,43 +4390,22 @@ addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(
       observer.observe(el);
     })();
 
-    /* Hero Watch + iPhone videos: pause when hero leaves viewport, resume on return; reduced motion shows posters */
+    // Keep the watch poster until the watch itself is on screen.
     (function () {
-      var hero = document.getElementById('hero');
-      var watchVideo = document.getElementById('hero-watch-video');
-      var phoneVideo = document.getElementById('hero-phone-video');
-      var videos = [watchVideo, phoneVideo].filter(Boolean);
-      if (!hero || !videos.length) return;
-
-      var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (reduceMotion) {
-        videos.forEach(function (v) {
-          v.autoplay = false;
-          v.removeAttribute('autoplay');
-          v.pause();
-          v.load();
-        });
-        return;
+      const video = document.getElementById('hero-watch-video');
+      const motion = matchMedia('(prefers-reduced-motion: reduce)');
+      let visible = false;
+      function sync() {
+        if (!visible || motion.matches || document.hidden) { video.pause(); return; }
+        if (!video.hasAttribute('src')) video.src = video.dataset.src;
+        video.play().catch(() => {});
       }
-
-      videos.forEach(function (v) { v.muted = true; });
-
-      if (!('IntersectionObserver' in window)) return;
-
-      var observer = new IntersectionObserver(function (entries) {
-        entries.forEach(function (entry) {
-          videos.forEach(function (v) {
-            if (entry.isIntersecting) {
-              var p = v.play();
-              if (p && typeof p.catch === 'function') p.catch(function () {});
-            } else {
-              v.pause();
-            }
-          });
-        });
-      }, { threshold: 0.1 });
-
-      observer.observe(hero);
+      new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        sync();
+      }).observe(video);
+      motion.addEventListener('change', sync);
+      document.addEventListener('visibilitychange', sync);
     })();
 
     /* Backend diagram: When the server comes back (retry pipeline pulses) */
