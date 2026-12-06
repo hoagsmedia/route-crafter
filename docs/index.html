@@ -332,6 +332,7 @@ button,input[type=range],a{min-width:24px;min-height:24px}
 }
 .skip-link{position:fixed;top:8px;left:8px;z-index:1000;transform:translateY(-160%);padding:9px 16px;border-radius:8px;background:#f5f6f0;color:#17231f;font-size:14px;font-weight:650}
 .skip-link:focus{transform:none}
+section[tabindex="-1"]:focus{outline:none}
 </style>
 <script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('motion');setTimeout(function(){if(!window.rcReady)document.documentElement.classList.toggle('motion',false)},4000)}</script>
 <link rel="stylesheet" href="assets/site-footer.css">
@@ -494,6 +495,13 @@ function setMenu(open){menu.hidden=!open;menuButton.setAttribute('aria-expanded'
 menuButton.onclick=()=>setMenu(menu.hidden);
 document.addEventListener('click',e=>{if(!menu.hidden&&!menuButton.contains(e.target))setMenu(false)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){setMenu(false);menuButton.focus()}});
+// A header or menu link moves focus to its section, so the next Tab continues from there.
+document.addEventListener('click',e=>{
+ const link=e.target.closest?.('.top a[href^="#"]'),target=link&&document.getElementById(link.getAttribute('href').slice(1));
+ if(!target||target.id==='top')return;
+ if(!target.hasAttribute('tabindex'))target.setAttribute('tabindex','-1');
+ requestAnimationFrame(()=>target.focus({preventScroll:true}));
+});
 const fixed=n=>Number(n.toFixed(1)), point=p=>fixed(p[0])+','+fixed(p[1]);
 const line=pts=>'M'+pts.map(point).join('L');
 const range=n=>Array.from({length:n},(_,i)=>i);

@@ -2256,6 +2256,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 @media(max-width:600px) and (prefers-reduced-motion:reduce){.scrub-track{padding-bottom:0}}
 .skip-link{position:fixed;top:8px;left:8px;z-index:1000;transform:translateY(-160%);padding:9px 16px;border-radius:8px;background:#f5f6f0;color:#17231f;font-size:14px;font-weight:650}
 .skip-link:focus{transform:none}
+[tabindex="-1"]:focus{outline:none}
 </style>
 <link rel="stylesheet" href="../assets/site-footer.css">
 </head>
@@ -2269,7 +2270,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
 <header class="toc-bar" aria-label="Section navigation">
   <div class="wrap toc-inner">
     <a class="toc-brand" href="../" aria-label="Route Crafter home"><svg aria-hidden="true"><use href="#logo"/></svg><span>Route Crafter</span></a>
-    <button class="toc-toggle" type="button" aria-expanded="false" aria-controls="section-links">Sections ▾</button>
+    <button class="toc-toggle" type="button" aria-expanded="false" aria-controls="section-links">Sections <span aria-hidden="true">▾</span></button>
     <nav id="section-links" class="toc-pills" aria-label="Sections">
       <a class="toc-pill" href="#plan">Plan</a>
       <a class="toc-pill" href="#terrain">3D terrain</a>
@@ -3486,6 +3487,9 @@ $('flows').addEventListener('click',e=>{const b=e.target.closest('[data-flow]');
         e.preventDefault();
         if (location.hash !== a.getAttribute('href')) history.pushState(null, '', a.getAttribute('href'));
         jumpTo(target, true);
+        /* Focus follows the jump, so the next Tab continues from the section instead of the header. */
+        if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+        target.focus({ preventScroll: true });
       });
       function fromHash() {
         var target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
