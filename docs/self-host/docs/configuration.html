@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server configuration · Route Crafter</title>
+<link rel="icon" href="../../assets/favicon.svg"><link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
+<main tabindex="-1" id="content"><article><h1 id="configuration">Configuration</h1>
+<p>Settings for the Docker Compose deployment in the <a href="https://github.com/hoagsmedia/route-crafter/blob/main/README.md">README</a>: the sign-in token, access from other devices, every variable and mount, and backups.</p>
+<h2 id="sign-in-token">Sign-in token</h2>
+<p>After <code>docker compose up -d</code>, read the generated token with <code>docker compose exec route-crafter cat /data/access-token</code>, open <strong>http://localhost:3000</strong> on that computer and paste the token into the sign-in form. Prefer the generated token over a hand-picked one. If you supply your own, set <code>ACCESS_TOKEN</code> to at least 24 random characters in <code>.env</code> before starting and sign in with that value. <a href="https://github.com/hoagsmedia/route-crafter/blob/main/.env.example">.env.example</a></p>
+<p>Signing out clears only this browser’s cookie. To revoke all sessions, change <code>ACCESS_TOKEN</code> in <code>.env</code> and run <code>docker compose up -d</code>. If you use the generated token, delete <code>/data/access-token</code> in the container and restart it to generate a new one.</p>
+<h2 id="using-it-from-other-devices">Using it from other devices</h2>
+<p>Compose publishes the port on <code>127.0.0.1</code> so only the Docker host can reach it directly. A plain <code>docker run -p 3000:3000</code> exposes HTTP on every host interface. Use the Compose file or bind explicitly with <code>-p 127.0.0.1:3000:3000</code>.</p>
+<p>To connect another device, serve the loopback port over HTTPS with <code>tailscale serve --bg 3000</code> on the host or configure a TLS reverse proxy. Set <code>PUBLIC_ORIGIN=https://your-host</code> in <code>.env</code> to the exact external origin, including any nonstandard port, and run <code>docker compose up -d</code> again. Keep plain HTTP off the network because it would carry the sign-in token unencrypted. Browser GPS recording requires HTTPS or localhost, location permission and an open screen. <a href="https://tailscale.com/docs/reference/tailscale-cli/serve">Tailscale Serve</a></p>
+<p>The sign-in form and Bearer API requests share a limit of ten incorrect tokens per address in a 15-minute window. If Docker or a proxy presents one address for everyone, anyone who can reach the server can block new sign-ins and Bearer access for everyone for the rest of that window. Existing browser sessions keep working.</p>
+<p>Serve in front of the default Compose deployment still uses token sign-in. For separate libraries and automatic sign-in for invited people, use the <a href="https://github.com/hoagsmedia/route-crafter/blob/main/examples/tailscale/README.md">Tailscale identity example</a>.</p>
+<h2 id="all-settings">All settings</h2>
+<p>Compose reads substitutions from the shell or a local <code>.env</code>. Run <code>docker compose up -d</code> after changing them. The optional RIDB mount and APNs settings require the corresponding mounts and environment entries in Compose.</p>
+<table>
+<thead>
+<tr>
+<th>Variable or mount</th>
+<th>Default</th>
+<th>What it does</th>
+<th>Without it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AUTH_MODE</code></td>
+<td><code>token</code> in public Compose, <code>tailscale</code> in the server</td>
+<td>Compose selects token sign-in for one user. Tailscale mode identifies invited accounts. Development mode admits loopback clients.</td>
+<td>A bare server expects Tailscale configuration.</td>
+</tr>
+<tr>
+<td><code>ACCESS_TOKEN</code></td>
+<td>Generated in <code>/data/access-token</code></td>
+<td>Sets a fixed sign-in token of at least 24 characters.</td>
+<td>First start creates a random token. Later starts reuse it.</td>
+</tr>
+<tr>
+<td><code>PUBLIC_ORIGIN</code></td>
+<td>Unset</td>
+<td>Exact external origins, comma-separated, for browser requests through a proxy.</td>
+<td>A supplied Origin must match the host and port the server sees.</td>
+</tr>
+<tr>
+<td><code>BIND_ADDRESS</code>, <code>HOST_PORT</code></td>
+<td><code>127.0.0.1</code>, <code>3000</code></td>
+<td>Host interface and port published by Compose.</td>
+<td>Local machine only.</td>
+</tr>
+<tr>
+<td><code>DATA_DIR</code></td>
+<td><code>/data</code> in Docker</td>
+<td>Named volume for the library, refillable caches and generated token.</td>
+<td>A bare server uses <code>.data</code> in the checkout.</td>
+</tr>
+<tr>
+<td><code>NWS_CONTACT</code></td>
+<td>Unset</td>
+<td>Contact email or URL in the User-Agent sent to api.weather.gov.</td>
+<td>Sends <code>no-contact-set</code>. Set a real contact for your installation.</td>
+</tr>
+<tr>
+<td><code>OVERPASS_URL</code></td>
+<td>Unset</td>
+<td>Your own or licensed Overpass endpoint for walking data outside trail-service coverage.</td>
+<td>Small bounding boxes go to the OpenStreetMap API. Long or dense routes may need closer anchors.</td>
+</tr>
+<tr>
+<td><code>TRAILS_URL</code></td>
+<td>Unset</td>
+<td>Prebuilt walking network, trail layer and name index.</td>
+<td>Routing uses bounded OSM downloads. The service’s layer and regional name index are unavailable.</td>
+</tr>
+<tr>
+<td><code>LIDAR_URLS</code></td>
+<td>Unset</td>
+<td>Comma-separated tilers for USGS 1 m elevation.</td>
+<td>Public AWS Terrarium elevation, roughly 30 m.</td>
+</tr>
+<tr>
+<td><code>BASEMAP_URL</code></td>
+<td>Unset</td>
+<td>Vector Topo and Terrain tiles. Use <code>http://host:port</code> for this and the trail/lidar services.</td>
+<td>USGS raster topo and relief, OSM streets and Esri imagery remain available. Vector lake and water checks are off.</td>
+</tr>
+<tr>
+<td><code>MAPBOX_TOKEN</code></td>
+<td>Unset</td>
+<td>Public <code>pk.</code> token for Mapbox Satellite.</td>
+<td>That layer is hidden.</td>
+</tr>
+<tr>
+<td><code>/ridb</code>, <code>RIDB_DIR</code>, <code>RIDB_TRAILS</code>, <code>WILDERNESS_FILE</code></td>
+<td><code>/ridb</code>, <code>/ridb/trails.geojson</code>, <code>/ridb/wilderness.geojson</code></td>
+<td>Mount local RIDB exports, reservation aggregates and wilderness boundaries read-only.</td>
+<td>The corresponding local places, demand and permit details are unavailable.</td>
+</tr>
+<tr>
+<td><code>RIDB_API_KEY</code></td>
+<td>Unset</td>
+<td>Live RIDB detail refresh for known individual entrances.</td>
+<td>Entrance details come from the local export. The separately configured availability feed uses no RIDB key.</td>
+</tr>
+<tr>
+<td><code>PERMIT_AVAILABILITY</code></td>
+<td>Off</td>
+<td><code>on</code> reads Inyo and Mt. Whitney availability from Recreation.gov’s undocumented website feed.</td>
+<td>No live quota counts or opening alerts.</td>
+</tr>
+<tr>
+<td><code>APNS_KEY_PATH</code>, <code>APNS_KEY_ID</code>, <code>APNS_TEAM_ID</code>, <code>APNS_TOPIC</code></td>
+<td>Unset</td>
+<td>Sends permit-opening alerts to registered devices for your own app build.</td>
+<td>No push delivery. Live availability can still be read if enabled.</td>
+</tr>
+<tr>
+<td><code>TERRAIN_RAM_MB</code>, <code>TERRAIN_CACHE_GB</code></td>
+<td>256, 4 in Compose</td>
+<td>Memory and disk budgets for elevation tiles.</td>
+<td>The bare server defaults to 1024 MiB and 16 GiB.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="backups">Backups</h2>
+<p>The library is <code>/data/routes.sqlite</code> inside the <code>route-crafter-data</code> volume. Compose normally prefixes the volume name with its project name. The volume also holds the generated token and <code>map-cache.sqlite</code>. Stop the container before copying the volume, or use SQLite’s online backup for a consistent live database copy. Keep the generated token with the backup if you want it to survive a restore. Run <code>docker compose down -v</code> only if you intend to delete the volume and its contents.</p>
+<p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/CONFIGURATION.md">View source on GitHub</a></p></article></main>
+</body></html>

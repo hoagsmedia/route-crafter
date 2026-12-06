@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture · Route Crafter</title>
+<link rel="icon" href="../../assets/favicon.svg"><link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
+<main tabindex="-1" id="content"><article><h1 id="route-crafter--high-level-architecture">Route Crafter — high-level architecture</h1>
+<p>The k3s services are optional. Without them the server falls back to public providers, as the <a href="configuration.html#all-settings">configuration table</a> describes.</p>
+<p>A component view of the whole system: the iPhone and Watch apps, the web app they host, the self-hosted server, and the outside data providers it fetches from.</p>
+
+<img class="diagram" src="../../diagrams/architecture-light.svg" alt="Route Crafter devices, server, optional services and map data providers">
+
+<details><summary>Diagram source</summary><pre><code>flowchart TB
+  %% Rows, top to bottom: devices, web app, ingress, server, cluster, outside sources.
+  subgraph Devices[&quot;On your devices&quot;]
+    direction LR
+    subgraph Watch[&quot;Apple Watch app · SwiftUI&quot;]
+      direction TB
+      W1[&quot;WatchApp · WorkoutManager&lt;br/&gt;workout + GPS recording&quot;]
+      W2[&quot;PhoneLink&lt;br/&gt;WatchConnectivity&quot;]
+    end
+    subgraph iOS[&quot;iPhone app · SwiftUI shell&quot;]
+      direction TB
+      I1[&quot;PlannerView&lt;br/&gt;WKWebView hosting the web app&quot;]
+      I2[&quot;Recorder · LiveHike · Guide&lt;br/&gt;background GPS · off-route alerts · Live Activity&quot;]
+      I3[&quot;Store · Activities&lt;br/&gt;local hikes · upload · sync&quot;]
+      I4[&quot;HealthBridge · WatchSync&quot;]
+    end
+    Health[(&quot;Apple Health&quot;)]
+  end
+
+  subgraph Web[&quot;Web app · JS + MapLibre&quot;]
+    direction LR
+    A1[&quot;app.js · shell.js&lt;br/&gt;route editor · pages · dock · library&quot;]
+    A2[&quot;tools.js · lmap.js&lt;br/&gt;bookmarks · measure · map adapter&quot;]
+    A3[&quot;route-edit.js · routing.js&lt;br/&gt;snapping · walking graph&quot;]
+    A4[&quot;terrain-tools.js · dem.js&lt;br/&gt;3D · slope · viewshed&quot;]
+    A5[&quot;packs.js · offline.js · sw.js&lt;br/&gt;offline maps · app shell cache&quot;]
+    A6[&quot;bridge.js&lt;br/&gt;messages to the iPhone app&quot;]
+  end
+
+  Edge[&quot;Reverse proxy or Tailscale Serve&quot;]
+
+  subgraph Server[&quot;Server · Docker&quot;]
+    direction LR
+    S1[&quot;server.mjs · auth.mjs&lt;br/&gt;REST API · identity check&quot;]
+    S2[(&quot;SQLite&lt;br/&gt;routes · tracks · bookmarks · grants&quot;)]
+    S3[&quot;tracks · shares · people · group-hikes&lt;br/&gt;devices · places · weather&quot;]
+    S4[&quot;network.mjs&lt;br/&gt;trail areas&quot;]
+    S5[&quot;terrain.mjs + worker&lt;br/&gt;elevation tiles&quot;]
+    S6[&quot;tilecache · imagery · assets&lt;br/&gt;basemap + imagery&quot;]
+    S7[&quot;sidewalks.mjs&lt;br/&gt;streets missing a sidewalk&quot;]
+  end
+
+  subgraph K3s[&quot;k3s cluster (optional)&quot;]
+    direction LR
+    K1[&quot;trails ×2&lt;br/&gt;OSM walking network · 40 Gi each&quot;]
+    K2[&quot;lidar ×3&lt;br/&gt;USGS 1 m → elevation tiles · 150 Gi each&quot;]
+    K3[&quot;basemap ×2&lt;br/&gt;vector tiles · 50 Gi each&quot;]
+    K4[(&quot;RIDB mirror&lt;br/&gt;trailheads and permits&quot;)]
+  end
+
+  subgraph Ext[&quot;Outside sources&quot;]
+    direction LR
+    X1[&quot;Geofabrik · OpenStreetMap / Overpass&quot;]
+    X2[&quot;USGS 3DEP · Mapzen/AWS terrain&quot;]
+    X3[&quot;USDA NAIP · Esri / Mapbox imagery&quot;]
+    X4[&quot;NWS · Open-Meteo · NIFC&quot;]
+    X5[&quot;City of San Diego · SANDAG&lt;br/&gt;sidewalk list · 2023 aerial photos&quot;]
+  end
+
+  %% Keep the rows in order, top to bottom.
+  Health ~~~ A1
+
+  %% Devices
+  W2 &lt;--&gt;|routes · finished hikes| I4
+  I4 &lt;--&gt;|workouts + GPS routes| Health
+  I1 --&gt;|hosts · bridge messages| A6
+
+  %% To the server
+  I1 --&gt;|loads the web app| Edge
+  A1 --&gt;|HTTPS /api| Edge
+  I3 --&gt;|uploads hikes| Edge
+  Edge --&gt; S1
+  S1 --&gt; S2
+  S1 --&gt; S3
+
+  %% Map data: cluster first, public sources as fallback (dashed)
+  S4 --&gt;|whole regions| K1
+  S5 --&gt;|zoom 13+| K2
+  S6 --&gt;|proxy| K3
+  K4 --&gt;|read-only export| S3
+  K1 --&gt; X1
+  K2 --&gt; X2
+  S4 -.-&gt;|fallback| X1
+  S5 -.-&gt;|fallback| X2
+  S6 --&gt; X3
+  S3 --&gt; X4
+  S4 --&gt;|marks streets| S7
+  S7 --&gt;|monthly| X5</code></pre></details>
+
+
+<p>Sidewalk detection from aerial photos is a separate proof of concept, not yet part of this picture: see <a href="#sidewalk-detection-proof-of-concept">Sidewalk detection</a> below.</p>
+<h2 id="reading-the-diagram">Reading the diagram</h2>
+<p>The diagram has six layers, from the device in your hand to the data sources behind the server.</p>
+<ol type="1">
+<li><p><strong>Apple Watch app:</strong> records a workout with GPS and sends finished hikes, and the route you're following, to and from the iPhone.</p></li>
+<li><p><strong>iPhone app:</strong> a thin native shell around the web app. It adds what a web page can't do:</p>
+<ul>
+<li>GPS recording in the background with the screen locked</li>
+<li>Apple Health import and save</li>
+<li>Watch sync, off-route alerts and the Live Activity</li>
+<li>its own Activities list for uploading hikes</li>
+</ul>
+<p>The web app and the shell talk through a small message bridge.</p></li>
+<li><p><strong>Web app:</strong> where nearly everything happens: planning and editing routes, the map and 3D terrain, bookmarks and measuring, My Content, Navigate and offline maps. The same code runs in a desktop browser, a phone browser and inside the iPhone app.</p></li>
+<li><p><strong>Server:</strong> a Node API in Docker with a SQLite database.</p>
+<ul>
+<li><strong>Ways in:</strong> an access token in the single-user deployment, or verified identity from Tailscale Serve or a trusted reverse proxy.</li>
+<li><strong>Stores:</strong> your routes, tracks, bookmarks and sharing grants. A grant is view-only, or <code>edit</code> for a single route: the member then saves into the owner's route through <code>/api/collab/&lt;grant&gt;</code>, always against the version they opened. The server records who saved each route and when (<code>editedBy</code> and the <code>route_edits</code> history).</li>
+<li><strong>Fetches for you:</strong> map data, trail data, terrain and weather.</li>
+<li><strong>Sidewalks:</strong> in San Diego, <code>sidewalks.mjs</code> marks OSM streets that the City lists as missing a sidewalk, so walking routes lean away from them. Like the AI-detected sidewalks, this is applied only when a route is being calculated.</li>
+</ul></li>
+<li><p><strong>k3s cluster (Kubernetes):</strong> Worker nodes run the disk-intensive services, each keeping its own SSD copy:</p>
+<ul>
+<li><strong>lidar:</strong> elevation tiles</li>
+<li><strong>basemap:</strong> vector maps</li>
+<li><strong>trails:</strong> walking network</li>
+<li><strong>RIDB:</strong> Recreation.gov export and reservation aggregates</li>
+</ul>
+<p>The server calls these first.</p></li>
+<li><p><strong>Outside providers:</strong> the public sources behind it all: OpenStreetMap/Geofabrik, USGS lidar, aerial imagery and weather/fire feeds. The server falls back to them (dashed lines) when a cluster service can't answer.</p></li>
+</ol>
+<p><strong>How to read the arrows:</strong></p>
+<ul>
+<li><strong>Solid arrows:</strong> normal calls and data flow.</li>
+<li><strong>Dashed arrows:</strong> fallbacks.</li>
+<li><strong>Arrows with labels:</strong> say what crosses the line.</li>
+</ul>
+<p><strong>Key ideas the diagram encodes:</strong></p>
+<ul>
+<li><strong>Private data stays home:</strong> only map data comes from outside.</li>
+<li><strong>Planned and recorded stay separate:</strong> planned routes and recorded hikes are stored separately.</li>
+<li><strong>No lost hikes:</strong> a hike is never deleted because an upload failed.</li>
+<li><strong>Offline works:</strong> the app shell, maps and the walking graph are cached on the device.</li>
+</ul>
+<h2 id="sidewalk-detection-proof-of-concept">Sidewalk detection (proof of concept)</h2>
+<p>OpenStreetMap rarely records where city sidewalks are. This experiment uses AI to find them in aerial photos. The technique is called <strong>semantic segmentation of aerial imagery</strong>: a model labels every pixel, and the labels become a walkable map. It runs on an Apple-silicon Mac for one test area (Shelter Island and nearby Point Loma streets), and its filtered results are used by walking routes there.</p>
+
+<ol class="pipeline"><li><strong>1 · Choose where to look</strong><br>Areas you view often · (network.mjs download history) → POC: Shelter Island · fixed test box</li><li><strong>2 · Aerial photos</strong><br>SANDAG 2023 imagery · ≈23 cm per pixel → tiles.mjs · standard zoom-19 tiles</li><li><strong>3 · Detect · Apple-silicon GPU</strong><br>Tile2Net · HRNet segmentation model → Pixel labels · sidewalk · crosswalk · footpath · road</li><li><strong>4 · Turn pixels into a map</strong><br>Polygons · sidewalk outlines → Centrelines · joined at corners + crosswalks</li><li><strong>5 · Filter, then merge on the server</strong><br>filter.py · narrow · beside a road · not in OSM → detected-sidewalks.geojson · server data volume → detected.mjs → network.mjs · joined to the walking graph</li><li><strong>6 · Use</strong><br>Web app → iPhone app</li></ol>
+
+<details><summary>Diagram source</summary><pre><code>flowchart TB
+  subgraph Choose[&quot;1 · Choose where to look&quot;]
+    direction LR
+    C1[&quot;Areas you view often&lt;br/&gt;(network.mjs download history)&quot;]
+    C2[&quot;POC: Shelter Island&lt;br/&gt;fixed test box&quot;]
+  end
+
+  subgraph Photos[&quot;2 · Aerial photos&quot;]
+    D1[&quot;SANDAG 2023 imagery&lt;br/&gt;≈23 cm per pixel&quot;]
+    D2[&quot;tiles.mjs&lt;br/&gt;standard zoom-19 tiles&quot;]
+  end
+
+  subgraph Detect[&quot;3 · Detect · Apple-silicon GPU&quot;]
+    direction LR
+    M1[&quot;Tile2Net&lt;br/&gt;HRNet segmentation model&quot;]
+    M2[&quot;Pixel labels&lt;br/&gt;sidewalk · crosswalk · footpath · road&quot;]
+  end
+
+  subgraph Shape[&quot;4 · Turn pixels into a map&quot;]
+    direction LR
+    V1[&quot;Polygons&lt;br/&gt;sidewalk outlines&quot;]
+    V2[&quot;Centrelines&lt;br/&gt;joined at corners + crosswalks&quot;]
+  end
+
+  subgraph Merge[&quot;5 · Filter, then merge on the server&quot;]
+    direction LR
+    G1[&quot;filter.py&lt;br/&gt;narrow · beside a road · not in OSM&quot;]
+    G2[(&quot;detected-sidewalks.geojson&lt;br/&gt;server data volume&quot;)]
+    G3[&quot;detected.mjs → network.mjs&lt;br/&gt;joined to the walking graph&quot;]
+  end
+
+  subgraph Use[&quot;6 · Use&quot;]
+    direction LR
+    U1[&quot;Web app&quot;]
+    U2[&quot;iPhone app&quot;]
+  end
+
+  C1 -.-&gt;|planned| D1
+  C2 --&gt; D1
+  D1 --&gt; D2 --&gt; M1 --&gt; M2 --&gt; V1 --&gt; V2
+  V2 --&gt; G1
+  G1 --&gt;|copied to the server| G2 --&gt; G3
+  G3 --&gt;|/api/network| U1
+  G3 --&gt;|/api/network| U2</code></pre></details>
+
+
+<p><strong>Steps</strong></p>
+<ol type="1">
+<li><strong>Choose where to look:</strong> the plan is to scan only the areas you view or route in often, which the server already knows from its map-area downloads. The proof of concept uses one fixed box.</li>
+<li><strong>Aerial photos:</strong> SANDAG's 2023 regional imagery (about 23 cm per pixel) is cut into standard zoom-19 map tiles. NAIP imagery, at about 60 cm, is too coarse to show sidewalks.</li>
+<li><strong>Detect:</strong> <a href="https://github.com/VIDA-NYU/tile2net">Tile2Net</a> (BSD-3, NYU VIDA) labels each pixel. It expects an NVIDIA GPU; here a small wrapper runs it on an Apple-silicon Mac's GPU instead. The optional cluster does not need a GPU.</li>
+<li><strong>Turn pixels into a map:</strong> the sidewalk pixels become outlines, then centrelines joined at corners and crosswalks: a pedestrian network.</li>
+<li><strong>Filter, then merge:</strong> <code>filter.py</code> keeps only sidewalk-shaped results: at most 4.5 m wide, running beside and parallel to a street, and not tiny or isolated. Lines OpenStreetMap already has are dropped. The rest go to <code>detected-sidewalks.geojson</code> on the server data volume. <code>detected.mjs</code> adds them to the walking graph as footways tagged <code>rc:detected=yes</code>, joined to the map at their ends (an OSM node, or a new point on a path or street, within 15 m) and partway along, where they pass a street intersection (within 10 m) or touch a footpath or crossing (within 3 m). They never join a bridge, tunnel or other level, and they follow the router's own rules for gates and one-way footways. Lines that meet share a node, but a line's own points are always its own: it reaches the map only through joins. Between each pair of neighbouring joins along the lines (D metres apart), the plain map must link the two join points within 1.5 × D + 30 m in both directions; joins that fail are dropped, worst first, and a connected set of lines needs two join points left or it is left out. So an isolated detection is left out and a false one cannot invent a crossing through a fence, across water or between levels. In the test area 37 of 42 lines (2.95 km) join this way, with 101 joins. They cost 1.15 per metre, against 1.3 for a residential street and 1 for a mapped path: beside a residential street a route walks at most about 13% farther to use one, beside a main road (2.0) up to about 70%. If a route fails with sidewalk data, it is calculated again on the plain map. In the test area that is 3.0 km of new sidewalk from 13.4 km of raw detections.</li>
+<li><strong>Use:</strong> only route editing gets sidewalk data: <code>/api/snap</code>, and <code>/api/network</code> when the editing tools ask with <code>sidewalks: true</code> (the offline trip download). Map areas are cached without it, and other uses of map data, such as suggesting a hike's name, skip the sidewalk work.</li>
+</ol>
+<p><strong>Dashed arrows</strong> are planned steps that aren't built yet: choosing areas automatically. The detection and filter scripts live outside the repository, on an Apple-silicon Mac, while this is a proof of concept. <strong>Limits:</strong> trees, shadows and parked cars hide sidewalks. The model was trained on East Coast cities, so its accuracy in San Diego is what this proof of concept is testing. SANDAG's terms for this use of its imagery still need checking.</p>
+<p><strong>Measured accuracy (2026-11-19, test area):</strong> the raw detections cover 62% of the sidewalk length OSM has mapped there (within 5 m), and 51% after filtering. In a by-eye check of 24 random 20 m pieces of the new sidewalks against the photos, about 19 were real sidewalks (3 of them a few metres off), 2 were wrong (a parking lot, a seawall edge) and 3 were unclear: roughly 79%, with wide error bars at this sample size. About half of what the filter removes is real walkway, mostly the shoreline promenade, which isn't beside a street; the rest is roofs and Navy-yard pavement. The script and sample images are in <code>.local/sidewalk-poc</code> (<code>accuracy.py</code>).</p>
+<p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/ARCHITECTURE.md">View source on GitHub</a></p></article></main>
+</body></html>

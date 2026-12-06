@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features and limits · Route Crafter</title>
+<link rel="icon" href="../../assets/favicon.svg"><link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
+<main tabindex="-1" id="content"><article><h1 id="features-and-limits">Features and limits</h1>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Route Crafter implementation</th>
+<th>Status and limits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Snap To route builder</td>
+<td>Walking graph, edge projection, pathfinding, editable anchors, saved geometry</td>
+<td>Implemented. Uses OpenStreetMap walking access tags; no straight-line fallback on failure.</td>
+</tr>
+<tr>
+<td>Point Draw / line distance</td>
+<td>Manual route legs and independent measured lines</td>
+<td>Implemented. Can mix snapped and manual legs.</td>
+</tr>
+<tr>
+<td>Undo, reverse, edit route</td>
+<td>Anchor-level undo; reverse keeps segment geometry; drag reroutes neighboring legs</td>
+<td>Implemented. Imported long tracks expose endpoint anchors to avoid thousands of draggable markers.</td>
+</tr>
+<tr>
+<td>Save and sync routes</td>
+<td>SQLite API; browser library; iPhone cached routes</td>
+<td>Implemented. Existing routes remain compatible.</td>
+</tr>
+<tr>
+<td>Account authentication</td>
+<td>Access token sign-in for a single user (Docker default), or automatic Tailscale identity for several invited people.</td>
+<td>Implemented.</td>
+</tr>
+<tr>
+<td>Combine routes / loops</td>
+<td>Combine saved routes with snapped connections, close loop, out-and-back</td>
+<td>Implemented. Non-connecting/off-trail endpoints fail explicitly.</td>
+</tr>
+<tr>
+<td>Route names, notes, style</td>
+<td>Names, folder, notes, color, width, dashed line</td>
+<td>Implemented.</td>
+</tr>
+<tr>
+<td>Create waypoint / mark my location</td>
+<td>Independent saved waypoint or route checkpoint; live GPS location</td>
+<td>Implemented. Device permission required.</td>
+</tr>
+<tr>
+<td>Waypoint icons, photos, notes</td>
+<td>Six icons, color, resized photo, notes, folders</td>
+<td>Implemented. Photos are re-encoded to JPEG and stored on your server.</td>
+</tr>
+<tr>
+<td>Area shapes / area measurement</td>
+<td>Saved editable polygons, square meters/hectares, drag vertices during creation</td>
+<td>Implemented. Spherical surface-area estimate, not surveyed area.</td>
+</tr>
+<tr>
+<td>Web free-draw area</td>
+<td>Mouse-drawn area boundary</td>
+<td>Implemented. Finish and save from the map banner.</td>
+</tr>
+<tr>
+<td>Folders / search / map filtering</td>
+<td>Folder metadata, route search, markup search, folder filtering, rename/unfile</td>
+<td>Implemented. Filtering markups controls which saved markups are drawn.</td>
+</tr>
+<tr>
+<td>Shared items and collaborative folders</td>
+<td>Scoped view-only item/folder links; contribute-only folder links; expiry/revocation</td>
+<td>Anyone with the link and server access can view scoped content. On a Tailscale deployment, access also depends on the tailnet or authenticating proxy. Contributors can add new waypoints.</td>
+</tr>
+<tr>
+<td>Co-editing a route</td>
+<td>An owner shares one route with a member for editing (<code>level='edit'</code> grant, <code>/api/collab/&lt;grant&gt;</code>)</td>
+<td>Implemented on the web; covered by <code>tests/collab.test.mjs</code>. Single routes only (no folder, hike or bookmark editing). Live: while a saved route is open, a Server-Sent Events stream (<code>…/live</code>, <code>lib/live.mjs</code>) reports each new version and who else has it open (presence in memory only); with others present, each finished edit saves within a second. Saves are version-checked compare-and-set; a stale save is merged three-way on the client (<code>public/route-merge.js</code>, <code>tests/route-merge.test.mjs</code>): edits to different parts both survive with their own snapped legs, a joining leg is snapped, and the same spot changed by both goes to the later save with both people told (Undo restores yours). If a join would not follow a trail, or there is no common version, the editor chooses to replace or keep a copy instead. Every request and every stream event rechecks the grant, so a revoke ends access at once. The owner keeps delete, folder and sharing. Each person has a color (automatic from an 8-color palette, changeable in Settings); while a route is planned together each leg is drawn in the color of who drew it, which the server records per leg (<code>by</code>) by comparing each save with the stored route, never trusting the client. The web client's live behaviour and colors are covered by server and merge tests only, not yet by a browser test. The iPhone app does not list routes shared for editing.</td>
+</tr>
+<tr>
+<td>Nearby/file sharing</td>
+<td>GPX, KML and GeoJSON exports</td>
+<td>Files can be passed through your device’s normal sharing/AirDrop flow. A dedicated nearby-peer protocol is not implemented.</td>
+</tr>
+<tr>
+<td>Import/export</td>
+<td>GPX route editor; GPX/KML/GeoJSON content import; GPX/KML/GeoJSON export</td>
+<td>Implemented for points, continuous lines, and single-ring polygons. Multipart content is split where supported; polygon holes are rejected.</td>
+</tr>
+<tr>
+<td>GPS tracker / track library</td>
+<td>Browser foreground recording; native iOS background GPS; recovery; stable uploads</td>
+<td>Existing implementation. Physical iPhone validation remains outstanding. The browser recorder has Pause/Resume: pauses are stored as time intervals, split the drawn line, distance, profile, GPX segments and walked-trail snapping, and moving time is elapsed minus pauses. Tracks can be trimmed.</td>
+</tr>
+<tr>
+<td>Apple Health</td>
+<td>Native hiking workout/route read and write</td>
+<td>Existing implementation. Physical iPhone validation remains outstanding.</td>
+</tr>
+<tr>
+<td>Follow route / compass</td>
+<td>Native location and planned/actual track overlay, MapKit compass</td>
+<td>Existing basic navigation. No spoken turn-by-turn, automatic reroute, or browser map rotation.</td>
+</tr>
+<tr>
+<td>Driving directions</td>
+<td>Map context menu opens Apple Maps to selected coordinates</td>
+<td>Implemented as an external directions handoff.</td>
+</tr>
+<tr>
+<td>Coordinate inspection / bearing</td>
+<td>Map context menu shows coordinates, straight distance and bearing from route start</td>
+<td>Implemented.</td>
+</tr>
+<tr>
+<td>Place search</td>
+<td>Named-place geocoding, direct coordinate entry, and suggestions while typing</td>
+<td>Implemented. Named places use Open-Meteo/GeoNames and do not cover every remote trailhead. Suggestions (<code>GET /api/search/suggest</code>, <code>public/search-suggest.js</code>) merge Recreation.gov places and wilderness names on the server, Open-Meteo/GeoNames (typed text only), and trail, park, peak, water and town names from the loaded vector tiles; offline, only the tile names. Each row has a category icon; the list shows the rows that fit about 40% of the visible height (3–8). Unit-tested; not yet checked on an iPhone with the keyboard up.</td>
+</tr>
+<tr>
+<td>Topographic / satellite basemaps</td>
+<td>USGS The National Map and Esri imagery</td>
+<td>Implemented. Provider availability and coverage vary.</td>
+</tr>
+<tr>
+<td>Hybrid basemap</td>
+<td>Esri and NAIP imagery with a USGS topo overlay</td>
+<td>Implemented with adjustable topo opacity.</td>
+</tr>
+<tr>
+<td>3D terrain</td>
+<td>MapLibre terrain mesh, orbit, tilt, zoom, route overlay</td>
+<td>Implemented. Detail depends on the available elevation data.</td>
+</tr>
+<tr>
+<td>Elevation profile, gain/loss</td>
+<td>Sampled DEM profile, min/max/gain/loss, cursor distance/elevation</td>
+<td>Implemented. USGS 3DEP 1 m lidar (sampled on ~4 m tiles) where surveyed, rendered by the server cluster tiler; ~30–40 m model elsewhere. Cumulative gain is an estimate.</td>
+</tr>
+<tr>
+<td>Slope angle</td>
+<td>Raster terrain gradients with min/max slope filter and color bands</td>
+<td>Implemented. Not an avalanche forecast.</td>
+</tr>
+<tr>
+<td>Slope aspect</td>
+<td>Terrain-facing compass sector filter</td>
+<td>Implemented.</td>
+</tr>
+<tr>
+<td>Elevation band</td>
+<td>Selectable terrain elevation interval</td>
+<td>Implemented.</td>
+</tr>
+<tr>
+<td>Viewshed</td>
+<td>1.5 km terrain-only visibility model at map center, 1.7 m observer height</td>
+<td>Implemented. Coarse model excludes trees/buildings and is not an authoritative line-of-sight product.</td>
+</tr>
+<tr>
+<td>Discover trails and recreation points</td>
+<td>Downloaded OSM trails, camps/huts/viewpoints/peaks/water/facilities; save waypoint or use trail</td>
+<td>Implemented as open-data discovery, not an expert-curated guidebook.</td>
+</tr>
+<tr>
+<td>Hiking / skiing / MTB / climbing guidebooks</td>
+<td>Generic map tools and open hiking-path discovery</td>
+<td>Dedicated sports datasets, filters and curated descriptions/photos are not included. Walking snapping must not be interpreted as bicycle or ski routing.</td>
+</tr>
+<tr>
+<td>Offline trip data</td>
+<td>App shell, saved library, markups and walking graph in browser storage; local offline snapping</td>
+<td>Implemented. Explicit download before disconnecting; cache remains device/browser-specific.</td>
+</tr>
+<tr>
+<td>Offline forecast</td>
+<td>Forecast snapshot (≤64 reference cells, hourly to the forecast end) saved with each offline map pack; elevation-adjusted on the device from saved terrain</td>
+<td>Implemented. Used by the point forecast, temperature layer (2D and 3D) and waypoint temperatures only when the server cannot be reached; the connection banner alone says the forecast is saved and when. Never shows past hours as current; no monthly averages offline. Refreshed every 12 h while online.</td>
+</tr>
+<tr>
+<td>Offline basemap areas</td>
+<td>Bounded, CORS-capable XYZ download from an explicitly offline-licensed provider</td>
+<td>Implemented downloader, up to 300 tiles. No bundled offline imagery subscription. Standard OSM/OpenTopoMap/Esri bulk downloading is blocked. The separate map-pack downloader can also save terrain tiles.</td>
+</tr>
+<tr>
+<td>Weather / wind</td>
+<td>NOAA/NWS US forecasts and alerts; Open-Meteo global forecasts; hourly wind; 7-day table</td>
+<td>Implemented. Availability depends on providers; stored forecasts are explicitly labeled.</td>
+</tr>
+<tr>
+<td>Sunrise / sunset</td>
+<td>Open-Meteo values or locally calculated SunCalc times in forecast timezone</td>
+<td>Implemented. Astronomy estimates exclude local terrain horizon.</td>
+</tr>
+<tr>
+<td>Air quality</td>
+<td>Open-Meteo/CAMS US AQI and particulate model values</td>
+<td>Implemented with model/fetch times. Not a local sensor reading.</td>
+</tr>
+<tr>
+<td>Forest Service trails</td>
+<td>US Forest Service National Forest System trails merged into the California trail network where OpenStreetMap lacks them (<code>cluster/trails/conflate.py</code>), credited in the route's sources</td>
+<td>Partial: a trail is added only where it does not double a mapped one; within about 30 m of a mapped path it is taken as the same tread. <strong>Decision (2026-11-20): OpenStreetMap access restrictions win over the Forest Service's "hikers allowed"</strong> (e.g. a bike-park path tagged <code>foot=no</code>, private tracks): no walking path is added or connected across them.</td>
+</tr>
+<tr>
+<td>Recreation.gov places</td>
+<td>Trailhead, facility, recreation area and permit points from the full local RIDB export. An optional daily job validates and publishes the export and map layer. The manual refresh remains available.</td>
+<td>Points only. Scheduled deployment and freshness checks are documented in <code>cluster/ridb/README.md</code>.</td>
+</tr>
+<tr>
+<td>Waypoints guide the route</td>
+<td>A tap in Snap mode goes by the waypoints you dropped on the way (not yet on the route), nearest first (<code>viaWaypoints</code>, <code>tests/guidance.test.mjs</code>)</td>
+<td>Implemented on the web. Waypoints already on the route, at either end, or far out of the way (over twice the direct distance, or 3 km more) are left alone; Undo takes the whole tap back. A route point that is also a waypoint can be removed on its own (the waypoint stays).</td>
+</tr>
+<tr>
+<td>Unmaintained or rough trail</td>
+<td>Paths OpenStreetMap marks informal, hard to see (<code>trail_visibility</code> bad/horrible/no) or harder than mountain hiking (<code>sac_scale</code> demanding_mountain_hiking and up) cost more in routing and are drawn dotted (<code>roughness</code> in <code>public/routing.js</code>, leg <code>rough</code> ranges)</td>
+<td>Implemented on the web. Only as good as the OpenStreetMap tags; Forest Service trail condition is not used.</td>
+</tr>
+<tr>
+<td>Permit check</td>
+<td>Nearby entrance search, zones, attributes and booking links. Single-entrance RIDB refresh caches for six hours with local fallback. Nightly reservation aggregates support facility demand queries.</td>
+<td>Backend fixture-tested. The planner can display entrance notes and optional availability for supported permits. Confirm requirements with the issuing agency.</td>
+</tr>
+<tr>
+<td>Active / historic wildfire layers</td>
+<td>NIFC/WFIGS reported US perimeters with per-feature dates</td>
+<td>Partial: reported perimeter display, not complete live incident/closure intelligence or a separate historic-year browser.</td>
+</tr>
+<tr>
+<td>Public lands / private parcels / landowner records</td>
+<td>Configurable XYZ/WMS overlays</td>
+<td>Integration ready. No nationwide ownership dataset is bundled. Public datasets and licensed parcel services need a chosen provider/coverage area.</td>
+</tr>
+<tr>
+<td>Recent imagery / leaf-off / snow imagery</td>
+<td>USDA NAIP aerials (~0.6 m, lower 48, server-cached, offline-capable) over Esri; optional Mapbox Satellite; configurable XYZ/WMS overlays</td>
+<td>Partial. NAIP is re-flown every 2–3 years and is leaf-on summer imagery; no leaf-off, snow or commercial recent-imagery subscription.</td>
+</tr>
+<tr>
+<td>Avalanche forecasts / SNOTEL / snow layers</td>
+<td>Official forecast/station links and configurable map overlays</td>
+<td>Partial: authoritative handoffs and overlay support; station observations and forecast-zone ingestion are not implemented.</td>
+</tr>
+<tr>
+<td>Cell coverage</td>
+<td>Configurable licensed map overlay</td>
+<td>No carrier dataset bundled.</td>
+</tr>
+</tbody>
+</table>
+<p>Independent implementation sources: <a href="https://wiki.openstreetmap.org/wiki/API_v0.6">OSM map API</a>, <a href="https://wiki.openstreetmap.org/wiki/Overpass_API">Overpass</a>, <a href="https://maplibre.org/maplibre-gl-js/docs/examples/3d-terrain/">MapLibre terrain</a>, <a href="https://www.weather.gov/documentation/services-web-api">NWS API</a>, <a href="https://open-meteo.com/en/docs">Open-Meteo</a>, <a href="https://github.com/mourner/suncalc">SunCalc</a>, <a href="https://www.nifc.gov/fire-information/maps">NIFC maps</a>.</p>
+<h2 id="2026-11-13-reliability-pass">2026-11-13 reliability pass</h2>
+<p>Fixed and covered by tests (<code>tests/route-edit.test.mjs</code>, <code>tests/hardening.test.mjs</code>):</p>
+<ul>
+<li>Dragging an endpoint of a large imported track (one hand-drawn leg) kept only the two endpoints; hand-drawn legs now keep interior points. Editing logic lives in <code>public/route-edit.js</code>.</li>
+<li>Undo restores the state before each edit (anchor add/drag, checkpoints, reverse, re-snap), up to 30 steps; with no history it trims the last anchor as before.</li>
+<li>Opening a route, starting a new one, importing, or loading a shared/private link asks first when the current route has unsaved changes.</li>
+<li>Route and markup saves use client-chosen ids via <code>PUT</code>, so retries never duplicate. Saves send <code>baseUpdatedAt</code>; the server answers 409 with the current copy when another device changed the item, and treats an identical retry as success. The browser offers to overwrite or keep the other version (your edits become an unsaved copy).</li>
+<li>Development mode refuses non-loopback <code>Host</code> names (DNS rebinding).</li>
+<li>3D terrain tears down one map per session, survives closing while loading, throttles error toasts, shows checkpoints, resets to the opening view, and uses touch-specific help.</li>
+<li>Service worker shell includes <code>route-edit.js</code> and falls back to the cached shell when the proxy returns an error page.</li>
+<li>iOS: transient <code>locationUnknown</code> no longer alerts; revoking location stops and saves the recording; the track is saved at most every 15 s and on backgrounding; server errors show the server's message; Health save checks write permission.</li>
+</ul>
+<p>Verification limits: offline shell and 3D were checked in headless Chromium (desktop and 390×844 touch emulation), not on a physical iPhone. iOS changes compile (simulator and Release device) but recording/HealthKit were not exercised on hardware. Throttled iOS saves can lose up to 15 s of points if the system kills the app while it is recording in the background.</p>
+<p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/FEATURES.md">View source on GitHub</a></p></article></main>
+</body></html>

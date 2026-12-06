@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API reference · Route Crafter</title>
+<link rel="icon" href="../../assets/favicon.svg"><link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
+<main tabindex="-1" id="content"><article><h1 id="api">API</h1>
+<p>In token mode send <code>Authorization: Bearer &lt;token&gt;</code>. In Tailscale mode the proxy supplies the identity.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Endpoint</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>List / create planned routes</td>
+<td><code>GET /api/routes</code>, <code>POST /api/routes</code></td>
+</tr>
+<tr>
+<td>Read / update / delete route</td>
+<td><code>GET</code>, <code>PUT</code>, <code>DELETE /api/routes/:id</code></td>
+</tr>
+<tr>
+<td>List / create actual hikes</td>
+<td><code>GET /api/activities</code>, <code>POST /api/activities</code></td>
+</tr>
+<tr>
+<td>Read / idempotently upload / delete actual hike</td>
+<td><code>GET</code>, <code>PUT</code>, <code>DELETE /api/activities/:id</code></td>
+</tr>
+</tbody>
+</table>
+<p>Documents contain <code>name</code>, <code>points: [{lat,lng,altitude?,time?}]</code>, and <code>checkpoints: [{lat,lng,name}]</code>. Activities additionally require ISO-8601 <code>startedAt</code> and <code>endedAt</code>, and may include <code>routeId</code> and <code>source</code> (<code>ios</code>, <code>healthkit</code>, or <code>browser</code>). The server computes distance, assigns IDs for POST, and returns <code>id</code>, <code>distance</code>, and <code>updatedAt</code>.</p>
+<p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/API.md">View source on GitHub</a></p></article></main>
+</body></html>
