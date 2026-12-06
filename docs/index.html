@@ -199,7 +199,7 @@ main>section>.wrap{min-width:0}
 .hero-copy .replay-scene{pointer-events:auto;margin-left:8px}
 .heading .replay-scene{margin-top:7px}
 .closing{min-height:100svh;grid-template-rows:1fr auto auto 1fr auto;padding:0;justify-items:center}
-.closing h2{grid-row:2}.closing .solid-btn{grid-row:3}.closing .footer{grid-row:5;width:100%;text-align:left}
+.closing h2{grid-row:2}.closing .solid-btn{grid-row:3}.closing .site-footer{grid-row:5;width:100%;text-align:left}
 .footer .credit{line-height:1.6;color:#a1afa6}
 @media(max-width:650px){
   .hero{padding:61px 0 0}.hero-inner{height:calc(100svh - 61px);min-height:565px;padding:clamp(20px,5svh,46px) 0 45px;display:grid;grid-template-columns:1fr;grid-template-rows:auto minmax(200px,1fr)}
@@ -301,6 +301,7 @@ button,input[type=range],a{min-width:24px;min-height:24px}
 }
 </style>
 <script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('motion');setTimeout(function(){if(!window.rcReady)document.documentElement.classList.toggle('motion',false)},4000)}</script>
+<link rel="stylesheet" href="assets/site-footer.css">
 </head>
 <body id="top">
 <div class="page-progress" aria-hidden="true"><span id="pageProgress"></span></div>
@@ -417,7 +418,20 @@ button,input[type=range],a{min-width:24px;min-height:24px}
 <section id="wrist" class="section dark wrist wrist-track" data-tour="On your wrist" data-symbol="watch"><div class="wrap split reverse"><div class="copy reveal"><p class="kicker">On your wrist</p><h2>On your wrist.</h2><p class="sub">Follow the chase-view map while iPhone records your hike in the background.</p><div class="chip-row" data-chips="heart:Watch / Health hike import,activity:Live Activity"></div></div><div class="watch-stage"><div class="strap"></div><div class="watch"><div class="watch-screen"><div class="mountain-view watch-view" role="img" aria-label="Apple Watch chase view on the Vivian Creek Trail"><canvas class="surface" id="watchChase" aria-hidden="true"></canvas><canvas class="labels" aria-hidden="true"></canvas><img class="relief-poster" src="./assets/watch-relief.webp" alt="" loading="lazy" decoding="async"></div><div class="wc-top"><span id="wHeight">6,300 ft</span><b>9:41</b></div><div class="wc-pill"><span id="wpName">Vivian Creek Camp</span> · <span id="wpDist">1.2 mi</span> · <em id="wpClimb">↑0 ft</em></div><div class="wc-bottom"><span id="wToGo">7.8 mi</span><span id="wTime">0:00</span></div></div></div></div></div></section>
 <section id="relive" class="section light feature replay" data-tour="Relive" data-symbol="play"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Relive</p><h2>Relive it.</h2></div><p class="sub">Retrace your hike at real pace, or speed through every climb.</p></div><div class="laptop-fit"><div class="laptop"><div class="laptop-lid"><i class="laptop-cam"></i><div class="screen laptop-screen"><div class="screenbar"><span class="lights"><i></i><i></i><i></i></span><span><i data-icon="route"></i>Cottonwood Lakes</span><span class="chart-label">Hike replay</span></div><div class="replay-grid"><div class="map-panel replay-map"><svg viewBox="140 20 540 245" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Marker retracing the hike"><use href="#paperMap"/><g id="replayRoute"></g></svg></div><div class="replay-side"><h3 class="panel-title"><i data-icon="chart"></i>Elevation</h3><svg id="replayChart" class="profile" viewBox="0 0 450 130" role="img" aria-label="Elevation synchronized with the hiker’s position"></svg><div class="replay-controls"><button class="icon-btn" id="play" aria-label="Play hike replay"><i data-icon="play"></i></button><label for="speed">Speed</label><input id="speed" type="range" min="0" max="6" value="4"><output for="speed" id="speedValue">15×</output></div></div></div></div></div><div class="laptop-base"><i></i></div></div></div><div class="replay-under" hidden></div></div></section>
 <section id="privacy" class="section light feature privacy" data-tour="Yours. Only yours." data-symbol="lock"><div class="wrap split"><div class="copy reveal"><p class="kicker">Privacy</p><h2>Yours. Only yours.</h2><p class="sub">Private by default. You control who follows along.</p></div><div class="privacy-list"><div><i data-icon="server"></i>Your own server</div><div><i data-icon="lock"></i>No analytics</div><div><i data-icon="link"></i><span>Scoped share links you can revoke</span><button class="share-toggle" id="shareToggle" type="button" aria-label="Share link active" aria-pressed="true">Link active</button></div></div></div></section>
-<section class="section closing"><svg class="bg-contour" aria-hidden="true"><use href="#backdrop" width="100%" height="100%"/></svg><h2>Hit the trail.</h2><div class="cta-row"><a class="solid-btn" href="self-host/#quick-start">Get Route Crafter <i data-icon="right"></i></a><a class="ghost-btn" href="https://github.com/hoagsmedia/route-crafter">View on GitHub</a></div><footer class="footer"><div class="wrap"><a class="brand" href="#top"><svg aria-hidden="true"><use href="#logo"/></svg>Route Crafter</a><span class="platforms">Web · iPhone · Apple Watch</span><nav class="foot-links" aria-label="Project"><a href="self-host/">Self-host</a><a href="self-host/#quick-start">Quick start</a><a href="self-host/#privacy">Privacy</a><a href="https://github.com/hoagsmedia/route-crafter">GitHub</a></nav><span class="credit">San Gorgonio, Mt. Whitney and Mount Rainier terrain: Mapzen Terrarium (USGS) · Trail: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Mount Rainier imagery: USDA NAIP (public domain) via Microsoft Planetary Computer</span></div></footer></section></main>
+<section class="section closing"><svg class="bg-contour" aria-hidden="true"><use href="#backdrop" width="100%" height="100%"/></svg><h2>Hit the trail.</h2><div class="cta-row"><a class="solid-btn" href="self-host/#quick-start">Get Route Crafter <i data-icon="right"></i></a><a class="ghost-btn" href="https://github.com/hoagsmedia/route-crafter">View on GitHub</a></div><footer class="site-footer">
+  <div class="wrap">
+    <a class="footer-brand" href="#top"><svg aria-hidden="true"><use href="#logo"/></svg>Route Crafter</a>
+    <nav aria-label="Project links">
+      <a href="self-host/">Self-host</a>
+      <a href="self-host/#quick-start">Quick start</a>
+      <a href="https://github.com/hoagsmedia/route-crafter">GitHub</a>
+      <a href="self-host/docs/">Docs</a>
+      <a href="self-host/docs/privacy.html">Privacy</a>
+      <a href="https://github.com/hoagsmedia/route-crafter/blob/main/LICENSE">MIT License</a>
+    </nav>
+    <p class="data-credits">Trails © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Terrain from Mapzen Terrarium and USGS. Imagery from USDA NAIP via Microsoft Planetary Computer and Esri.</p>
+  </div>
+</footer></section></main>
 <script type="module">
 import {prepareTerrain,selectStyle} from "./assets/terrain.js";
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));

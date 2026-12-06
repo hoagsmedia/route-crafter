@@ -1,0 +1,9 @@
+.site-footer{padding:28px 0 32px;background:#0d1610;border-top:1px solid #354236;color:#c1cbc6;text-align:left}
+.site-footer>.wrap{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px}
+.site-footer a{display:inline-flex;align-items:center;min-height:24px;color:inherit;text-underline-offset:3px}
+.site-footer a:hover{color:#8cf3aa}
+.site-footer .footer-brand{gap:8px;color:#f0f4ed;font-size:16px;font-weight:680;letter-spacing:-.04em;text-decoration:none}
+.footer-brand svg{width:28px;height:25px;color:#4ade80}
+.site-footer nav{display:flex;flex-wrap:wrap;gap:2px 16px}
+.site-footer nav a{font-size:13px;text-decoration:none}
+.site-footer .data-credits{flex-basis:100%;max-width:none;margin:0;color:#a1afa6;font-size:12px;line-height:1.55}
