@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iPhone and Apple Watch setup · Route Crafter</title>
+<link rel="icon" href="../../assets/favicon.svg"><link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
+<main tabindex="-1" id="content"><article><h1 id="iphone-and-apple-watch-app-build-it-yourself">iPhone and Apple Watch app (build it yourself)</h1>
+<p>The companion requires Xcode, XcodeGen, your own Apple Developer team and a Tailscale-mode server. The native app uses automatic identity and does not support token sign-in. There is no App Store or TestFlight build.</p>
+<ol type="1">
+<li>In <code>ios/project.yml</code>, replace <code>YOURTEAMID</code> and the <code>com.example</code> prefix with your own team and bundle identifiers.</li>
+<li>Set <code>WKCompanionAppBundleIdentifier</code> in <code>ios/RouteCrafterWatch/Info.plist</code> to the iPhone app’s bundle ID.</li>
+<li>Put your server’s hostname in <code>WKAppBoundDomains</code> in <code>ios/RouteCrafter/Info.plist</code> to enable offline maps and recording from the web planner.</li>
+<li>Run <code>cd ios &amp;&amp; xcodegen generate &amp;&amp; open RouteCrafter.xcodeproj</code>. Select the iPhone target, enable signing and run on your device. Enable Tailscale, then enter the full HTTPS server address in Settings.</li>
+</ol>
+<p>In the app, approve Location and Apple Health permissions when prompted. Health write and read are separate permissions. iOS does not disclose whether Health read access was denied. An empty Health import can mean no accessible workouts or no GPS routes. Test GPS and background recording on a physical iPhone with iOS 17 or later. <a href="https://developer.apple.com/documentation/healthkit/creating-a-workout-route">Apple workout routes</a></p>
+<p>For permit-opening alerts, enable the live availability feed, supply your own APNs key and set <code>APNS_TOPIC</code> to the built app’s bundle ID.</p>
+<p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/IOS.md">View source on GitHub</a></p></article></main>
+</body></html>
