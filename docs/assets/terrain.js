@@ -257,7 +257,7 @@ export async function prepareTerrain(section,options={}) {
   const rib=program(gl,routeVertex,routeFragment,'matrix size width progress ahead glow chase casing');
   const sky=load?program(gl,skyVertex,skyFragment,'horizon tanHalf top low ground'):null;
   const compiling=finishPrograms(gl,sky?[terr,rib,sky]:[terr,rib]);
-  const [tiles,images]=await Promise.all([loadMountain(name,load),rain?Promise.all(['rainier-sat.jpg','skyline-sat.jpg'].map(loadImage)):[],compiling]);
+  const [tiles,images]=await Promise.all([loadMountain(name,load),rain?Promise.all(['rainier-sat.webp','skyline-sat.webp'].map(loadImage)):[],compiling]);
   const main=upload(gl,tiles[0],images[0]), detail=rain?upload(gl,tiles[1],images[1]):null;
   for(const image of images)image.close?.();
   const data=detail||main, trail=data.trail, start=trail[0], summit=trail.at(-1);
