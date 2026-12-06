@@ -1,19 +1,30 @@
+// Shared WebGL terrain renderer for the landing page and the self-host page.
+// prepareTerrain(section, {scene}) picks the scene from the option, or from the section id as the landing page does:
+//   hero (San Gorgonio), rainier (topo to satellite to the Skyline Trail), weather (Mt. Whitney climb),
+//   watch (chase view), load (Mt. Whitney: flat map, low detail, sharpening, sharp).
 const clamp01 = t => Math.max(0, Math.min(1,t));
 const mix = (a,b,t) => a+(b-a)*t;
 const smooth = t => { t=clamp01(t); return t*t*(3-2*t); };
+// Camera moves use the quintic curve: no visible start or stop.
+const ease = t => { t=clamp01(t); return t*t*t*(t*(6*t-15)+10); };
 const phase = (t,a,b) => smooth((t-a)/(b-a));
+const glide = (t,a,b) => ease((t-a)/(b-a));
 const feet = m => m*3.28084;
 const number = n => Math.round(n).toLocaleString('en-US');
+const SCENES = {hero:'hero',terrain:'rainier',conditions:'weather',wrist:'watch'};
+// Load scene, in seconds: flat map, the ground rises in low detail, tiles sharpen, then the trail and summit label.
+const LOAD = {rise:[.7,2.3],sharp:[2.7,6.3],trail:[6.3,7.5],end:7.7};
 
 const datasets = new Map();
-function loadMountain(name) {
-  if (!datasets.has(name)) datasets.set(name,new Promise((resolve,reject)=>{
+function loadMountain(name,stages) {
+  const key=name+(stages?'+stages':'');
+  if (!datasets.has(key)) datasets.set(key,new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./terrain-worker.js',import.meta.url));
     worker.onmessage=({data})=>{ worker.terminate(); data.error?reject(Error(data.error)):resolve(data.tiles); };
     worker.onerror=e=>{worker.terminate(); reject(Error(e.message));};
-    worker.postMessage(name);
+    worker.postMessage(stages?{name,stages:true}:name);
   }));
-  return datasets.get(name);
+  return datasets.get(key);
 }
 async function loadImage(file) {
   const img=new Image();
@@ -40,6 +51,10 @@ function camera(eye,center,aspect,fov,near) {
   const f=1/Math.tan(fov/2), far=30;
   return multiply([f/aspect,0,0,0,0,f,0,0,0,0,(far+near)/(near-far),-1,0,0,2*near*far/(near-far),0],view);
 }
+// Sharp on high-density screens, but never more than about 2.4 million pixels per canvas.
+function pixelRatio(w,h) {
+  return Math.max(1,Math.min(devicePixelRatio||1,2,Math.sqrt(2.4e6/Math.max(1,w*h))));
+}
 function program(gl,vertex,fragment,uniforms) {
   const p=gl.createProgram();
   for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
@@ -60,38 +75,66 @@ async function finishPrograms(gl,programs) {
     for(const name of program.uniforms.split(' '))program[name]=gl.getUniformLocation(program.p,name);
   }
 }
+// "low" is only fed in the load scene: the coarse height, the coarse slope (x, z) and the moment the tile sharpens.
 const terrainVertex=`
 layout(location=0) in vec3 pos;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 uv;
+layout(location=3) in vec4 low;
 uniform mat4 matrix;
+uniform float stages,rise,sharp;
 out vec3 n, world;
 out vec2 tex;
-void main(){n=normalize(normal);world=pos;tex=uv;gl_Position=matrix*vec4(pos,1.);}`;
+out float level;
+void main(){
+  vec3 p=pos,nn=normal;
+  level=pos.y;
+  if(stages>.5){
+    float s=smoothstep(0.,1.,(sharp*1.3-low.w)/.3);
+    level=mix(low.x,pos.y,s);
+    p.y=.05+(level-.05)*rise;
+    nn=vec3(mix(low.y,normal.x,s)*rise,max(normal.y,1e-5),mix(low.z,normal.z,s)*rise);
+  }
+  n=nn;world=p;tex=uv;gl_Position=matrix*vec4(p,1.);
+}`;
 const terrainFragment=`
 precision highp float;
 in vec3 n,world;
 in vec2 tex;
-uniform vec3 light,detailBounds;
-uniform float metres,satellite,detailMix,detail;
+in float level;
+uniform vec3 light,detailBounds,eye;
+uniform vec4 haze;
+uniform float metres,satellite,detailMix,detail,fog,contourScale;
 uniform sampler2D photo,widePhoto;
 uniform float watchFace;
 out vec4 color;
-float iso(float k){float f=fract(k);return 1.-clamp(min(f,1.-f)/max(fwidth(k),1e-4)-.25,0.,1.);}
+// A contour line a fixed number of pixels wide, fading out where lines would crowd into a solid band.
+float iso(float k,float width){
+  float f=abs(fract(k-.5)-.5),w=max(fwidth(k),1e-5);
+  return (1.-smoothstep(width*.5,width*.5+1.,f/w))*(1.-smoothstep(.34,.7,w));
+}
 void main(){
   vec3 N=normalize(n);
-  float d=max(dot(N,light),0.),h=clamp(world.y/.6,0.,1.),wall=1.-smoothstep(.15,.4,abs(N.y));
-  vec3 c=mix(vec3(.05,.075,.068),vec3(.64,.7,.61),pow(d,1.5)*(.5+.5*h));
-  float m=(world.y-.05)*metres;
-  c=mix(c,vec3(.86,.92,.84),(iso(m/mix(80.,40.,watchFace))*.32*(.35+.65*d)+iso(m/mix(400.,200.,watchFace))*.34)*(1.-wall));
-  c=mix(c,vec3(.07,.1,.09)+vec3(.05)*iso(m/100.),wall);
+  float facing=dot(N,light),d=max(facing,0.),h=clamp(level/.6,0.,1.),wall=1.-smoothstep(.15,.4,abs(N.y));
+  // Key light with a height lift, a cool fill from the sky in the shade, and a warm edge on high lit faces.
+  float key=pow(d,1.45)*(.5+.5*h);
+  vec3 c=mix(vec3(.046,.07,.064),vec3(.63,.71,.62),key);
+  c+=vec3(.035,.07,.085)*(facing*.5+.5)*(1.-key)*max(N.y,0.);
+  c+=vec3(.09,.06,.015)*pow(d,6.)*smoothstep(.5,1.,h);
+  c*=mix(1.,.86,smoothstep(.55,.2,N.y)*(1.-wall));
+  float m=(level-.05)*metres;
+  float minor=iso(m/(mix(80.,40.,watchFace)*contourScale),1.)*.3*(.35+.65*d);
+  float index=iso(m/(mix(400.,200.,watchFace)*contourScale),1.5)*.42;
+  c=mix(c,vec3(.87,.93,.85),max(minor,index)*(1.-wall));
+  c=mix(c,vec3(.07,.1,.09)+vec3(.05)*iso(m/100.,1.),wall);
   if(satellite>0.){
     vec3 imageColor=texture(photo,tex).rgb;
     if(detail>.5){
       vec2 edge=min(tex,1.-tex);
       imageColor=mix(texture(widePhoto,(world.xz+1.)*.5).rgb,imageColor,smoothstep(.012,.12,min(edge.x,edge.y)));
     }
-    c=mix(c,imageColor*(.83+.17*d),satellite*(1.-wall));
+    imageColor=imageColor*(.7+.42*d)+vec3(.02,.035,.045)*(1.-d);
+    c=mix(c,imageColor,satellite*(1.-wall));
   }
   if(watchFace>.5) c=mix(vec3(.10,.14,.13),c,.42);
   // Complementary coverage keeps both registered DEMs opaque through the hand-off.
@@ -99,7 +142,26 @@ void main(){
     float noise=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
     if((detail>.5)!=(noise<detailMix))discard;
   }
+  // Haze with distance.
+  if(fog>0.) c=mix(c,haze.rgb,(1.-exp(-distance(world,eye)*fog))*haze.a);
   color=vec4(c,1.);
+}`;
+const skyVertex=`
+out vec2 ndc;
+void main(){ndc=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(ndc,1.,1.);}`;
+const skyFragment=`
+precision highp float;
+in vec2 ndc;
+uniform float horizon,tanHalf;
+uniform vec3 top,low,ground;
+out vec4 color;
+void main(){
+  float up=atan((ndc.y-horizon)*tanHalf);
+  vec3 c=mix(low,top,pow(smoothstep(0.,.5,up),.62));
+  c=mix(ground,c,smoothstep(-.012,.012,up));
+  c+=vec3(.2,.17,.09)*exp(-abs(up)*14.)*(1.-.3*abs(ndc.x));
+  float noise=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+  color=vec4(c+(noise-.5)/255.,1.);
 }`;
 const routeVertex=`
 layout(location=0) in vec3 pos;
@@ -116,21 +178,24 @@ void main(){
   p.xy+=norm*route.y*width*2./size*p.w;
   gl_Position=p; along=route;
 }`;
+// Passes: a dark casing under the line, a soft glow, the line itself, and the dashed route still ahead.
 const routeFragment=`
 precision highp float;
 in vec2 along;
-uniform float progress, ahead, glow, chase;
+uniform float progress, ahead, glow, chase, casing;
 out vec4 color;
 void main(){
   float walked=step(along.x,progress);
   if(chase>.5)walked=1.-walked;
-  float edge=1.-smoothstep(glow>.5?0.:.55,1.,abs(along.y));
+  float side=abs(along.y);
   if(ahead>.5){
     if(walked>.5 || fract(along.x*80.)>.58)discard;
-    color=vec4(vec3(.80,.91,.80),.52*edge);
+    color=vec4(vec3(.80,.91,.80),.56*(1.-smoothstep(.55,1.,side)));
   }else{
     if(walked<.5)discard;
-    color=vec4(.40,.96,.56,edge*(glow>.5?.28:1.));
+    if(casing>.5)color=vec4(.02,.06,.04,.5*(1.-smoothstep(.6,1.,side)));
+    else if(glow>.5)color=vec4(.40,.96,.56,.3*(1.-side)*(1.-side));
+    else color=vec4(mix(vec3(.62,1.,.72),vec3(.36,.93,.53),smoothstep(0.,.7,side)),1.-smoothstep(.62,1.,side));
   }
 }`;
 
@@ -147,6 +212,10 @@ function upload(gl,tile,image) {
     return v;
   }
   const surface=vao(tile.vertices);
+  if(tile.extra){
+    buffer(gl.ARRAY_BUFFER,tile.extra);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3,4,gl.FLOAT,false,16,0);
+  }
   buffer(gl.ELEMENT_ARRAY_BUFFER,tile.indices);
   const ribbon=vao(tile.strip);
   const texture=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,texture);
@@ -155,6 +224,10 @@ function upload(gl,tile,image) {
   gl.generateMipmap(gl.TEXTURE_2D);
   for(const axis of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D,axis,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  if(image){
+    const sharper=gl.getExtension('EXT_texture_filter_anisotropic');
+    if(sharper)gl.texParameterf(gl.TEXTURE_2D,sharper.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,gl.getParameter(sharper.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  }
   return {...tile,surface,ribbon,texture};
 }
 function pointAt(trail,t) {
@@ -165,30 +238,50 @@ function pointAt(trail,t) {
 }
 
 export function selectStyle(pill,satellite) {
-  if(pill.classList.contains('satellite')===satellite)return;
+  if(!pill||pill.classList.contains('satellite')===satellite)return;
   pill.classList.toggle('satellite',satellite);
   pill.querySelectorAll('button').forEach(button=>button.setAttribute('aria-pressed',String((button.value==='satellite')===satellite)));
 }
 
-export async function prepareTerrain(section) {
-  const id=section.id,hero=id==='hero',rain=id==='terrain',watch=id==='wrist',weather=id==='conditions';
-  const name=rain?'rainier':weather?'whitney':'gorgonio';
-  const art=section.querySelector('.mountain-view');
+// options.scene: 'hero' | 'rainier' | 'weather' | 'watch' | 'load'. Without it, the section id decides (landing page).
+// options.onStage(index): load scene only; 0 flat map, 1 low detail, 2 sharpening, 3 sharp.
+export async function prepareTerrain(section,options={}) {
+  const kind=options.scene||SCENES[section.id]||'hero';
+  const hero=kind==='hero',rain=kind==='rainier',watch=kind==='watch',weather=kind==='weather',load=kind==='load';
+  const name=rain?'rainier':weather||load?'whitney':'gorgonio';
+  const art=section.matches('.mountain-view')?section:section.querySelector('.mountain-view');
   const canvas=art.querySelector('.surface'),labels=art.querySelector('.labels');
-  const gl=canvas.getContext('webgl2',{antialias:true,alpha:true,powerPreference:'low-power'});
+  const gl=canvas.getContext('webgl2',{antialias:true,alpha:!load,powerPreference:'low-power'});
   if(!gl) return null;
-  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds metres satellite detailMix detail widePhoto watchFace');
-  const rib=program(gl,routeVertex,routeFragment,'matrix size width progress ahead glow chase');
-  const compiling=finishPrograms(gl,[terr,rib]);
-  const [tiles,images]=await Promise.all([loadMountain(name),rain?Promise.all(['rainier-sat.jpg','skyline-sat.jpg'].map(loadImage)):[],compiling]);
+  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds eye haze metres satellite detailMix detail fog contourScale widePhoto watchFace stages rise sharp');
+  const rib=program(gl,routeVertex,routeFragment,'matrix size width progress ahead glow chase casing');
+  const sky=load?program(gl,skyVertex,skyFragment,'horizon tanHalf top low ground'):null;
+  const compiling=finishPrograms(gl,sky?[terr,rib,sky]:[terr,rib]);
+  const [tiles,images]=await Promise.all([loadMountain(name,load),rain?Promise.all(['rainier-sat.jpg','skyline-sat.jpg'].map(loadImage)):[],compiling]);
   const main=upload(gl,tiles[0],images[0]), detail=rain?upload(gl,tiles[1],images[1]):null;
   for(const image of images)image.close?.();
   const data=detail||main, trail=data.trail, start=trail[0], summit=trail.at(-1);
   const g=labels.getContext('2d'),rose=section.querySelector('#compassRose');
   const pill=section.querySelector('.map-style');
-  let W=0,H=0,ratio=0,visible=false,last=0,dead=false;
+  const altitude=weather?section.querySelector('#alt'):null,temperature=weather?section.querySelector('#temp'):null;
+  let plain=null,empty=null,ground=null;
+  if(load){
+    // A wide, flat apron at the lowest elevation, so the ground runs on into the haze beyond the data.
+    plain=gl.createVertexArray();gl.bindVertexArray(plain);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([[-40,-40],[40,-40],[-40,40],[40,40]].flatMap(([x,z])=>[x,.049,z,0,1,0,0,0])),gl.STATIC_DRAW);
+    [3,3,2].forEach((size,i)=>{gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,size,gl.FLOAT,false,32,i*12);});
+    empty=gl.createVertexArray();
+    const n=main.size,heights=main.heights;
+    ground=(x,z)=>{
+      const u=Math.min(n-1.0001,Math.max(0,(x+1)*(n-1)/2)),v=Math.min(n-1.0001,Math.max(0,(z+1)*(n-1)/2));
+      const i=Math.floor(u),j=Math.floor(v),a=j*n+i,f=u-i,k=v-j;
+      return (1-k)*(heights[a]*(1-f)+heights[a+1]*f)+k*(heights[a+n]*(1-f)+heights[a+n+1]*f);
+    };
+  }
+  let W=0,H=0,ratio=0,visible=false,last=0,dead=false,stage=-1;
   function resize() {
-    const w=art.clientWidth,h=art.clientHeight,d=Math.min(devicePixelRatio||1,1.5);
+    const w=art.clientWidth,h=art.clientHeight,d=pixelRatio(w,h);
     if(w===W&&h===H&&d===ratio)return false;
     W=w;H=h;ratio=d;
     for(const c of [canvas,labels]){c.width=Math.round(w*d);c.height=Math.round(h*d);}
@@ -197,14 +290,15 @@ export async function prepareTerrain(section) {
   function draw(p) {
     if(dead||!W||!H)return;
     last=p;
-    const zoom=rain?phase(p,.48,.76):0;
+    const seconds=p*LOAD.end;
+    const zoom=rain?glide(p,.48,.76):0;
     const sat=rain?phase(p,.34,.49):0;
     const handoff=rain?phase(p,.60,.68):0;
-    const t=rain?phase(p,.64,1):smooth(p), tip=pointAt(trail,t);
+    const t=load?phase(seconds,LOAD.trail[0],LOAD.trail[1]):rain?phase(p,.64,1):smooth(p), tip=pointAt(trail,t);
     const aspect=W/H;let pitch=hero?mix(.43,.59,t):rain?mix(.52,.77,zoom):.69;
-    let yaw=hero?(-80+170*t)*Math.PI/180:rain?mix(-.48+.55*smooth(p/.47),1.08,zoom):.38+.08*t;
+    let yaw=hero?(-80+170*t)*Math.PI/180:rain?mix(-.48+.55*ease(p/.47),1.08,zoom):.38+.08*t;
     const center=[0,hero?.22:.20,0];
-    let dist=(hero?3.4:3.55)*Math.max(1,1.25/aspect);
+    let dist=(hero?3.4:3.55)*Math.max(1,1.25/aspect),fov=.73,near=.012;
     if(rain) {
       center[0]=detail.dx*zoom;center[2]=detail.dz*zoom;
       center[1]=mix(.23,(start[1]+summit[1])/2,zoom);
@@ -213,7 +307,7 @@ export async function prepareTerrain(section) {
     // Whitney: start behind the Portal looking up the trail (trailhead just left of centre), turn the mountain slowly
     // counterclockwise while the camera rises, and end framing the switchbacks just below the summit.
     if(weather){
-      const e=smooth(p),th=pointAt(trail,0),ns=pointAt(trail,.9);
+      const e=ease(p),th=pointAt(trail,0),ns=pointAt(trail,.9);
       pitch=mix(.74,.98,e);yaw=mix(1.72,1.08,e);
       const rx=Math.cos(yaw),rz=-Math.sin(yaw),side=mix(.22,.02,e);
       const k=mix(.42,1,e);center[0]=mix(th[0],ns[0],k)+rx*side;center[2]=mix(th[2],ns[2],k)+rz*side;center[1]=mix(th[1],ns[1],k);
@@ -225,37 +319,72 @@ export async function prepareTerrain(section) {
       const dx=b[0]-a[0],dz=b[2]-a[2],len=Math.hypot(dx,dz)||1;
       eye.splice(0,3,tip[0]-.075*dx/len,tip[1]+.075,tip[2]-.075*dz/len);
       center.splice(0,3,tip[0]+.055*dx/len,tip[1]-.008,tip[2]+.055*dz/len);
+      fov=.99;near=.004;
     }
-    const M=camera(eye,center,aspect,watch?.99:.73,watch?.004:.012);
+    // Load scene: from the north-east above the canyon, looking up to the crest. It starts steeper over the flat
+    // map, then eases down to a low, oblique view with the horizon in frame as the ground rises.
+    const rise=load?phase(seconds,LOAD.rise[0],LOAD.rise[1]):1;
+    const sharp=load?clamp01((seconds-LOAD.sharp[0])/(LOAD.sharp[1]-LOAD.sharp[0])):1;
+    if(load){
+      const settle=glide(seconds,LOAD.rise[0],LOAD.rise[1]+1.2),tall=clamp01((1.25-aspect)/.6),push=ease(p);
+      eye.splice(0,3,mix(.5,.64,settle)-.04*push,mix(1.25,.8,settle),mix(-.75,-.94,settle)+.04*push);
+      eye[1]=Math.max(eye[1],ground(eye[0],eye[2])*rise+.08);
+      center.splice(0,3,mix(-.1,-.55,settle),mix(.05,.5,settle)+.05*tall,mix(-.05,.2,settle));
+      fov=mix(.7,.95,tall);near=.02;
+    }
+    const M=camera(eye,center,aspect,fov,near);
     gl.viewport(0,0,canvas.width,canvas.height);
-    if(watch)gl.clearColor(.17,.21,.25,1);else gl.clearColor(0,0,0,0);
-    gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    if(load){
+      const tanHalf=Math.tan(fov/2),down=Math.atan2(eye[1]-center[1],Math.hypot(eye[0]-center[0],eye[2]-center[2]));
+      gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(false);
+      gl.useProgram(sky.p);gl.bindVertexArray(empty);
+      gl.uniform1f(sky.horizon,Math.tan(down)/tanHalf);gl.uniform1f(sky.tanHalf,tanHalf);
+      gl.uniform3f(sky.top,.03,.05,.062);gl.uniform3f(sky.low,.36,.45,.39);gl.uniform3f(sky.ground,.2,.27,.235);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);
+    }else{
+      if(watch)gl.clearColor(.17,.21,.25,1);else gl.clearColor(0,0,0,0);
+      gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    }
     gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.disable(gl.BLEND);
     gl.useProgram(terr.p);gl.uniformMatrix4fv(terr.matrix,false,M);
-    gl.uniform3f(terr.light,Math.sin(yaw+.9)*.74,.67,Math.cos(yaw+.9)*.74);
+    if(load)gl.uniform3f(terr.light,.48,.6,.64);
+    else gl.uniform3f(terr.light,Math.sin(yaw+.9)*.74,.67,Math.cos(yaw+.9)*.74);
+    gl.uniform3fv(terr.eye,eye);
+    // Distance haze: toward the sky in the horizon scenes, toward the dark backdrop for the floating blocks.
+    if(load){gl.uniform1f(terr.fog,.3);gl.uniform4f(terr.haze,.2,.27,.235,.82);}
+    else if(watch){gl.uniform1f(terr.fog,.7);gl.uniform4f(terr.haze,.17,.21,.25,.85);}
+    else{gl.uniform1f(terr.fog,.16);gl.uniform4f(terr.haze,.075,.115,.1,.62);}
     gl.uniform1f(terr.metres,main.metres);gl.uniform1f(terr.satellite,sat);
+    gl.uniform1f(terr.contourScale,1);
     gl.uniform1f(terr.detailMix,handoff);gl.uniform1f(terr.watchFace,watch?1:0);
+    gl.uniform1f(terr.stages,0);gl.uniform1f(terr.rise,rise);gl.uniform1f(terr.sharp,sharp);
     gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,main.texture);gl.uniform1i(terr.widePhoto,1);
     gl.activeTexture(gl.TEXTURE0);
     if(detail)gl.uniform3f(terr.detailBounds,detail.dx,detail.dz,detail.scale);
+    if(load){
+      gl.uniform1f(terr.detail,0);gl.bindTexture(gl.TEXTURE_2D,main.texture);
+      gl.bindVertexArray(plain);gl.depthMask(false);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);gl.depthMask(true);
+      gl.uniform1f(terr.stages,1);
+    }
     function surface(tile,isDetail) {
       gl.uniform1f(terr.detail,isDetail?1:0);gl.bindTexture(gl.TEXTURE_2D,tile.texture);
       gl.bindVertexArray(tile.surface);
-      gl.drawElements(gl.TRIANGLES,isDetail?tile.surfaceCount:tile.indices.length,gl.UNSIGNED_SHORT,0);
+      gl.drawElements(gl.TRIANGLES,isDetail||load?tile.surfaceCount:tile.indices.length,gl.UNSIGNED_SHORT,0);
     }
     surface(main,false);
     if(handoff>0) surface(detail,true);
-    if(!rain||p>.64) {
+    if(load?t>0:(!rain||p>.64)) {
       gl.bindVertexArray(data.ribbon);gl.useProgram(rib.p);gl.uniformMatrix4fv(rib.matrix,false,M);
       gl.uniform2f(rib.size,W,H);gl.uniform1f(rib.progress,t);gl.uniform1f(rib.chase,watch?1:0);
       gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
-      function ribbon(width,ahead,glow) {
-        gl.uniform1f(rib.width,width);gl.uniform1f(rib.ahead,ahead);gl.uniform1f(rib.glow,glow);
+      function ribbon(width,ahead,glow,casing) {
+        gl.uniform1f(rib.width,width);gl.uniform1f(rib.ahead,ahead);gl.uniform1f(rib.glow,glow);gl.uniform1f(rib.casing,casing?1:0);
         gl.drawArrays(gl.TRIANGLE_STRIP,0,trail.length*2);
       }
-      if(weather||watch)ribbon(1.15,1,0);
-      ribbon(5,0,1);ribbon(1.7,0,0);
+      if(weather||watch)ribbon(1.2,1,0);
+      ribbon(3.6,0,0,true);ribbon(7,0,1);ribbon(1.9,0,0);
     }
     const project=([x,y,z])=>{
       const w=M[3]*x+M[7]*y+M[11]*z+M[15];
@@ -263,20 +392,25 @@ export async function prepareTerrain(section) {
     };
     g.setTransform(ratio,0,0,ratio,0,0);g.clearRect(0,0,W,H);
     function label(pos,text,above=true,accent='#a2edb7') {
-      const [x,y]=project(pos);g.font='600 10px Menlo,monospace';
-      const w=g.measureText(text).width+16;
-      const bx=Math.max(4,Math.min(W-w-4,x+(x<W/2?12:-w-12)));
-      const by=Math.max(4,Math.min(H-24,y+(above?-35:16)));
-      g.strokeStyle=accent;g.lineWidth=1;g.beginPath();g.moveTo(x,y);g.lineTo(Math.max(bx+6,Math.min(bx+w-6,x)),by+(above?20:0));g.stroke();
-      g.fillStyle='rgba(12,22,17,.9)';g.beginPath();g.roundRect(bx,by,w,20,5);g.fill();
-      g.fillStyle=accent;g.fillText(text,bx+8,by+14);
+      const [x,y]=project(pos);g.font='600 10px ui-monospace,Menlo,monospace';
+      const alpha=g.globalAlpha,w=Math.ceil(g.measureText(text).width)+18;
+      const bx=Math.round(Math.max(4,Math.min(W-w-4,x+(x<W/2?12:-w-12))));
+      const by=Math.round(Math.max(4,Math.min(H-26,y+(above?-37:16))));
+      const ax=Math.max(bx+8,Math.min(bx+w-8,x)),ay=by+(above?22:0);
+      g.strokeStyle=accent;g.lineWidth=1;g.globalAlpha=alpha*.75;g.beginPath();g.moveTo(x,y);g.lineTo(ax,ay);g.stroke();
+      g.globalAlpha=alpha;
+      g.shadowColor='rgba(0,0,0,.35)';g.shadowBlur=8;g.shadowOffsetY=2;
+      g.fillStyle='rgba(11,20,16,.92)';g.beginPath();g.roundRect(bx,by,w,22,6);g.fill();
+      g.shadowColor='transparent';g.shadowBlur=0;g.shadowOffsetY=0;
+      g.globalAlpha=alpha*.4;g.beginPath();g.roundRect(bx+.5,by+.5,w-1,21,5.5);g.stroke();
+      g.globalAlpha=alpha;g.fillStyle=accent;g.fillText(text,bx+9,by+15);
     }
     function dot(pos,r,color,stroke) {
       const [x,y]=project(pos);g.beginPath();g.arc(x,y,r,0,2*Math.PI);g.fillStyle=color;g.fill();
       if(stroke){g.strokeStyle=stroke;g.lineWidth=2;g.stroke();}
     }
     if(hero){
-      rose.style.transform='rotate('+(-yaw*180/Math.PI)+'deg)';
+      if(rose)rose.style.transform='rotate('+(-yaw*180/Math.PI)+'deg)';
       if(t<.09)label(start,'VIVIAN CREEK TRAILHEAD · 6,300 FT',false);
       for(const [name,i] of main.wp) {
         const wp=trail[i],passed=t>=wp[4];
@@ -297,9 +431,18 @@ export async function prepareTerrain(section) {
     }
     if(weather){
       const h=feet(tip[3])+mix(8330-feet(start[3]),14505-feet(summit[3]),t);
-      document.getElementById('alt').textContent=number(h)+' ft';
-      document.getElementById('temp').textContent=Math.round(68-(h-8330)*.0035)+'°F';
+      if(altitude)altitude.textContent=number(h)+' ft';
+      if(temperature)temperature.textContent=Math.round(68-(h-8330)*.0035)+'°F';
       if(t===1)label(summit,'▲ MT. WHITNEY · 14,505 FT',true,'#efcf8e');
+    }
+    if(load){
+      const shown=phase(seconds,LOAD.trail[1]-.5,LOAD.trail[1]);
+      if(shown>0){
+        g.globalAlpha=shown;dot(summit,3.5,'#f4fbf1','#d3a84f');
+        label(summit,'▲ MT. WHITNEY · 14,505 FT',true,'#efcf8e');g.globalAlpha=1;
+      }
+      const now=seconds<LOAD.rise[0]?0:seconds<LOAD.sharp[0]+.2?1:seconds<LOAD.sharp[1]?2:3;
+      if(now!==stage){stage=now;options.onStage?.(now);}
     }
     if(watch){
       const [x,y]=project(tip);g.fillStyle='white';g.strokeStyle='#263a2d';g.lineWidth=2;
@@ -308,9 +451,9 @@ export async function prepareTerrain(section) {
       const stop=next?trail[next[1]]:summit,mi=m=>(m/1609.344).toFixed(1)+' mi';
       const mins=Math.round(t*data.length/1609.344*32);
       const values={wpName:next?next[0]:'San Gorgonio',wpDist:mi((stop[4]-t)*data.length),wpClimb:'↑'+number(Math.max(0,feet(stop[3]-tip[3])))+' ft',wHeight:number(feet(tip[3]))+' ft',wTime:Math.floor(mins/60)+':'+String(mins%60).padStart(2,'0'),wToGo:mi((1-t)*data.length)};
-      for(const [id,value] of Object.entries(values))document.getElementById(id).textContent=value;
-    } else if(!rain||p>.65){
-      dot(tip,10,'rgba(107,243,148,.25)');dot(tip,4.5,'#f4fbf1',t>.998?'#d3a84f':'#399d57');
+      for(const [id,value] of Object.entries(values)){const el=document.getElementById(id);if(el)el.textContent=value;}
+    } else if(load?false:(!rain||p>.65)){
+      dot(tip,11,'rgba(107,243,148,.22)');dot(tip,4.5,'#f4fbf1',t>.998?'#d3a84f':'#399d57');
     }
     art.classList.add('rendered');
   }
