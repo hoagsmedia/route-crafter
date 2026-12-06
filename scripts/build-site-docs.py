@@ -75,6 +75,8 @@ def main():
                               input=markdown, capture_output=True, text=True, check=True).stdout
         for i, rendered in enumerate(diagrams, 1):
             html = html.replace(f"<!-- diagram-{i} -->", rendered)
+        # Wide tables scroll sideways inside their own box instead of squeezing the words in each cell.
+        html = html.replace("<table>", '<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>').replace("</table>", "</table></div>")
         write_page(name.lower() + ".html", title, re.sub(r'href="([^"]+)"', guide_link, html), name)
     links = "".join(f'<li><a href="{name.lower()}.html">{title}</a></li>\n' for name, title in GUIDES.items())
     write_page("index.html", "Documentation", f'<h1>Documentation</h1><ul class="guides">{links}</ul>')
