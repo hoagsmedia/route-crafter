@@ -927,24 +927,10 @@ footer nav{display:flex;flex-wrap:wrap;gap:8px 18px}
 }
 @media (min-width: 760px) {
   .terrain-speed-layout {
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
     gap: 20px;
   }
-}
-.terrain-stat-stack {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
-@media (min-width: 520px) and (max-width: 759px) {
-  .terrain-stat-stack {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.terrain-stat-stack .stat-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  /* Full width now that the side stat cards are gone: a wide panel rather than a tall 4:3 one. */
+  .terrain-speed-layout .terrain-grid-panel { aspect-ratio: 16 / 7; }
 }
 .terrain-grid-panel {
   position: relative;
@@ -2768,19 +2754,6 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
             <div class="terrain-timer" id="terrain-timer" aria-hidden="true">
               <span class="terrain-timer-dot"></span>
               <span class="terrain-timer-value" id="terrain-timer-value">Sharp</span>
-            </div>
-          </div>
-
-          <div class="terrain-stat-stack" aria-label="First-visit 3D terrain load times">
-            <div class="stat-card" data-reveal>
-              <p class="stat-label">Cold zoom-10 tile</p>
-              <p class="stat-value">3.4 s</p>
-              <p class="stat-was">Nothing cached yet</p>
-            </div>
-            <div class="stat-card" data-reveal data-reveal-delay="1">
-              <p class="stat-label">Typical new tile</p>
-              <p class="stat-value">2–4 s</p>
-              <p class="stat-was">First visit</p>
             </div>
           </div>
         </div>
