@@ -10,7 +10,7 @@
 <header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
 <main tabindex="-1" id="content"><article><h1 id="api">API</h1>
 <p>In token mode send <code>Authorization: Bearer &lt;token&gt;</code>. In Tailscale mode the proxy supplies the identity.</p>
-<table>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>
 <thead>
 <tr>
 <th>Operation</th>
@@ -35,7 +35,7 @@
 <td><code>GET</code>, <code>PUT</code>, <code>DELETE /api/activities/:id</code></td>
 </tr>
 </tbody>
-</table>
+</table></div>
 <p>Documents contain <code>name</code>, <code>points: [{lat,lng,altitude?,time?}]</code>, and <code>checkpoints: [{lat,lng,name}]</code>. Activities additionally require ISO-8601 <code>startedAt</code> and <code>endedAt</code>, and may include <code>routeId</code> and <code>source</code> (<code>ios</code>, <code>healthkit</code>, or <code>browser</code>). The server computes distance, assigns IDs for POST, and returns <code>id</code>, <code>distance</code>, and <code>updatedAt</code>.</p>
 <p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/API.md">View source on GitHub</a></p></article></main>
 </body></html>

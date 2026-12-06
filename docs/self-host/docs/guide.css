@@ -8,14 +8,19 @@ a{color:#245938;text-underline-offset:3px}
 a:focus-visible,summary:focus-visible{outline:3px solid #bd8112;outline-offset:3px}
 nav a{display:inline-flex;align-items:center;min-height:36px;color:inherit;text-decoration:none}
 .brand{gap:8px;margin-right:auto;font-weight:700;letter-spacing:-.03em}
-main{padding:clamp(32px,6vw,72px) 0;overflow-wrap:anywhere}
+main{padding:clamp(32px,6vw,72px) 0;overflow-wrap:break-word}
 h1,h2,h3{line-height:1.1;letter-spacing:-.04em;text-wrap:balance}
 h1{font-size:clamp(36px,6vw,64px);margin:0 0 28px}
 h2{font-size:clamp(23px,4vw,34px);margin:1.6em 0 .5em}
 code{font-size:.9em}
 pre{padding:16px;background:#e7ece4;white-space:pre-wrap}
-table{width:100%;border-collapse:collapse;font-size:.93rem}
-th,td{text-align:left;vertical-align:top;border-bottom:1px solid #cbd2c8;padding:8px}
+.table-scroll{overflow-x:auto;margin:1em 0}
+.table-scroll:focus-visible{outline:3px solid #bd8112;outline-offset:3px}
+table{width:100%;min-width:34rem;border-collapse:collapse;font-size:.93rem}
+th,td{text-align:left;vertical-align:top;border-bottom:1px solid #cbd2c8;padding:8px;overflow-wrap:normal}
+td:first-child{min-width:9em}
+th{white-space:nowrap}
+td code{overflow-wrap:anywhere}
 th{background:#e7ece4}
 li{margin:.35em 0}
 .guides{list-style:none;padding:0}

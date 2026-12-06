@@ -20,7 +20,7 @@
 <p>Serve in front of the default Compose deployment still uses token sign-in. For separate libraries and automatic sign-in for invited people, use the <a href="https://github.com/hoagsmedia/route-crafter/blob/main/examples/tailscale/README.md">Tailscale identity example</a>.</p>
 <h2 id="all-settings">All settings</h2>
 <p>Compose reads substitutions from the shell or a local <code>.env</code>. Run <code>docker compose up -d</code> after changing them. The optional RIDB mount and APNs settings require the corresponding mounts and environment entries in Compose.</p>
-<table>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>
 <thead>
 <tr>
 <th>Variable or mount</th>
@@ -127,7 +127,7 @@
 <td>The bare server defaults to 1024 MiB and 16 GiB.</td>
 </tr>
 </tbody>
-</table>
+</table></div>
 <h2 id="backups">Backups</h2>
 <p>The library is <code>/data/routes.sqlite</code> inside the <code>route-crafter-data</code> volume. Compose normally prefixes the volume name with its project name. The volume also holds the generated token and <code>map-cache.sqlite</code>. Stop the container before copying the volume, or use SQLite’s online backup for a consistent live database copy. Keep the generated token with the backup if you want it to survive a restore. Run <code>docker compose down -v</code> only if you intend to delete the volume and its contents.</p>
 <p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/CONFIGURATION.md">View source on GitHub</a></p></article></main>
