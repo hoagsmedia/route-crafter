@@ -292,10 +292,12 @@ button,input[type=range],a{min-width:24px;min-height:24px}
 @media(pointer:coarse){button,.chip,.snap-step,.map-tools span{min-height:32px}.basemap-picker button{min-width:24px}}
 @media(max-width:650px){
   .laptop .laptop-lid{padding:12px 7px 8px}
-  .laptop .laptop-screen{aspect-ratio:auto}
-  .laptop .replay-map{height:155px}
-  .laptop .replay-side{display:block;padding:6px 10px}
-  .laptop .replay-side svg.profile{width:100%;height:80px}
+  .laptop .laptop-screen{aspect-ratio:3024/1964}
+  .laptop .replay-grid{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
+  .laptop .replay-map{height:auto;min-height:0}
+  .laptop .replay-side{display:block;padding:2px 8px 4px;border-left:0;border-top:1px solid #c7d2c2}
+  .laptop .replay-side .panel-title{display:none}
+  .laptop .replay-side svg.profile{width:100%;height:52px}
   .laptop .screenbar{padding:0 8px;gap:4px}
   .laptop .screenbar .lights{display:none}
 }
