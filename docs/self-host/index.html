@@ -2254,10 +2254,13 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
   .privacy{min-height:0}
 }
 @media(max-width:600px) and (prefers-reduced-motion:reduce){.scrub-track{padding-bottom:0}}
+.skip-link{position:fixed;top:8px;left:8px;z-index:1000;transform:translateY(-160%);padding:9px 16px;border-radius:8px;background:#f5f6f0;color:#17231f;font-size:14px;font-weight:650}
+.skip-link:focus{transform:none}
 </style>
 <link rel="stylesheet" href="../assets/site-footer.css">
 </head>
 <body>
+<a class="skip-link" href="#content">Skip to content</a>
 <script>document.documentElement.classList.add('js');if(!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('motion');setTimeout(function(){if(!window.rcReady)document.documentElement.classList.remove('motion')},4000)}</script>
 
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -2329,7 +2332,7 @@ footer .credit{flex-basis:100%;margin:0;font-size:11px;line-height:1.6;color:#a1
   </div>
 </header>
 
-<main>
+<main id="content" tabindex="-1">
 <section id="screens" aria-labelledby="screens-h">
   <div class="wrap">
     <div class="head reveal">
@@ -3473,7 +3476,7 @@ tourObserver.observe($('how'));
       window.addEventListener('keydown', function (e) { if (!e.target.closest || !e.target.closest('a[href^="#"]')) cancelJump(); });
       document.addEventListener('click', function (e) {
         var a = e.target.closest && e.target.closest('a[href^="#"]');
-        if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (!a || a.classList.contains('skip-link') || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         var target = document.getElementById(a.getAttribute('href').slice(1));
         if (!target) return;
         e.preventDefault();
@@ -3482,7 +3485,7 @@ tourObserver.observe($('how'));
       });
       function fromHash() {
         var target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-        if (target) jumpTo(target, false);
+        if (target && target.id !== 'content') jumpTo(target, false);
       }
       window.addEventListener('hashchange', fromHash);
       window.addEventListener('load', fromHash);
