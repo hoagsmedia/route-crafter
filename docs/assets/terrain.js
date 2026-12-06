@@ -299,7 +299,7 @@ export async function prepareTerrain(section,options={}) {
     const t=load?phase(seconds,LOAD.trail[0],LOAD.trail[1]):rain?phase(p,.64,1):smooth(p), tip=pointAt(trail,t);
     const aspect=W/H;let pitch=hero?mix(.43,.59,t):rain?mix(.52,.77,zoom):.69;
     let yaw=hero?(-80+170*t)*Math.PI/180:rain?mix(-.48+.55*ease(p/.47),1.08,zoom):.38+.08*t;
-    if(orbitable){yaw+=orbit.yaw;pitch=Math.min(1.35,Math.max(.12,pitch+orbit.pitch));}
+    if(orbitable){yaw+=orbit.yaw;pitch=Math.min(.95,Math.max(.3,pitch+orbit.pitch));}// turn freely, tilt only slightly
     const center=[0,hero?.22:.20,0];
     let dist=(hero?3.4:3.55)*Math.max(1,1.25/aspect),fov=.73,near=.012;
     if(rain) {
@@ -418,7 +418,8 @@ export async function prepareTerrain(section,options={}) {
       for(const [name,i] of main.wp) {
         const wp=trail[i],passed=t>=wp[4];
         dot(wp,3.5,passed?'#65e58a':'#1b2c20','#d2e3d3');
-        const a=1-smooth(Math.abs(t-wp[4])/.085);
+        // Each name holds fully while the hiker is near it, then fades slowly (it flashed by before).
+        const a=1-smooth(Math.min(1,Math.max(0,(Math.abs(t-wp[4])-.05)/.09)));
         if(a>.01){g.globalAlpha=a;label(wp,name.toUpperCase()+' · '+number(Math.round(feet(wp[3])/10)*10)+' FT');g.globalAlpha=1;}
       }
       if(t>.92)label(summit,'▲ SAN GORGONIO · 11,503 FT',true,'#efcf8e');
@@ -468,7 +469,7 @@ export async function prepareTerrain(section,options={}) {
   if(orbitable){
     art.addEventListener('pointerdown',e=>{if(!dragOn||e.button>0)return;drag={x:e.clientX,y:e.clientY,id:e.pointerId};art.setPointerCapture(e.pointerId);art.classList.add('dragging');hint?.classList.add('used');});
     art.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;
-      orbit.yaw-=(e.clientX-drag.x)*.006;orbit.pitch=Math.min(.8,Math.max(-.5,orbit.pitch+(e.clientY-drag.y)*.004));drag.x=e.clientX;drag.y=e.clientY;redraw();});
+      orbit.yaw-=(e.clientX-drag.x)*.006;orbit.pitch=Math.min(.14,Math.max(-.1,orbit.pitch+(e.clientY-drag.y)*.002));drag.x=e.clientX;drag.y=e.clientY;redraw();});
     const end=e=>{if(drag&&e.pointerId===drag.id){drag=null;art.classList.remove('dragging');}};
     art.addEventListener('pointerup',end);art.addEventListener('pointercancel',end);
   }
