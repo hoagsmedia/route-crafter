@@ -280,6 +280,8 @@ export async function prepareTerrain(section,options={}) {
     };
   }
   let W=0,H=0,ratio=0,visible=false,last=0,dead=false,stage=-1;
+  // After its animation, the hero and the Rainier scene can be turned by dragging: offsets on the scripted camera.
+  const orbitable=hero||rain,orbit={yaw:0,pitch:0};let dragOn=false,drag=null,queued=0;
   function resize() {
     const w=art.clientWidth,h=art.clientHeight,d=pixelRatio(w,h);
     if(w===W&&h===H&&d===ratio)return false;
@@ -297,6 +299,7 @@ export async function prepareTerrain(section,options={}) {
     const t=load?phase(seconds,LOAD.trail[0],LOAD.trail[1]):rain?phase(p,.64,1):smooth(p), tip=pointAt(trail,t);
     const aspect=W/H;let pitch=hero?mix(.43,.59,t):rain?mix(.52,.77,zoom):.69;
     let yaw=hero?(-80+170*t)*Math.PI/180:rain?mix(-.48+.55*ease(p/.47),1.08,zoom):.38+.08*t;
+    if(orbitable){yaw+=orbit.yaw;pitch=Math.min(1.35,Math.max(.12,pitch+orbit.pitch));}
     const center=[0,hero?.22:.20,0];
     let dist=(hero?3.4:3.55)*Math.max(1,1.25/aspect),fov=.73,near=.012;
     if(rain) {
@@ -459,5 +462,18 @@ export async function prepareTerrain(section,options={}) {
   }
   new ResizeObserver(()=>{if(visible&&resize())draw(last);}).observe(art);
   canvas.addEventListener('webglcontextlost',()=>{dead=true;art.classList.remove('rendered');});
-  return {draw,show(value){visible=value;if(value)resize();}};
+  const hint=orbitable?Object.assign(document.createElement('span'),{className:'drag-hint',textContent:'Drag to look around'}):null;
+  if(hint){hint.setAttribute('aria-hidden','true');art.append(hint);}
+  const redraw=()=>{if(!queued)queued=requestAnimationFrame(()=>{queued=0;draw(last);});};
+  if(orbitable){
+    art.addEventListener('pointerdown',e=>{if(!dragOn||e.button>0)return;drag={x:e.clientX,y:e.clientY,id:e.pointerId};art.setPointerCapture(e.pointerId);art.classList.add('dragging');hint?.classList.add('used');});
+    art.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;
+      orbit.yaw-=(e.clientX-drag.x)*.006;orbit.pitch=Math.min(.8,Math.max(-.5,orbit.pitch+(e.clientY-drag.y)*.004));drag.x=e.clientX;drag.y=e.clientY;redraw();});
+    const end=e=>{if(drag&&e.pointerId===drag.id){drag=null;art.classList.remove('dragging');}};
+    art.addEventListener('pointerup',end);art.addEventListener('pointercancel',end);
+  }
+  // On: the finished scene can be dragged. Off (a replay): the scripted camera again.
+  function interactive(on){on=!!on&&orbitable;if(on===dragOn)return;dragOn=on;art.classList.toggle('draggable',on);
+    if(!on){orbit.yaw=orbit.pitch=0;drag=null;art.classList.remove('dragging');}}
+  return {draw,interactive,show(value){visible=value;if(value)resize();}};
 }
