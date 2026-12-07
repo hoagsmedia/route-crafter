@@ -107,6 +107,9 @@ uniform vec4 haze;
 uniform float metres,satellite,detailMix,detail,fog,contourScale;
 uniform sampler2D photo,widePhoto;
 uniform float watchFace;
+// Trail temperature: feet = tempA*level + tempB, then the same lapse as the readout, coloured with the app's ramp
+// (blue 32°F, teal 46°F, tan 62°F, red 80°F) stretched over the range in view, as the app's Auto scale does.
+uniform float tempOn,tempA,tempB,tempLo,tempHi;
 out vec4 color;
 // A contour line a fixed number of pixels wide, fading out where lines would crowd into a solid band.
 float iso(float k,float width){
@@ -122,6 +125,12 @@ void main(){
   c+=vec3(.035,.07,.085)*(facing*.5+.5)*(1.-key)*max(N.y,0.);
   c+=vec3(.09,.06,.015)*pow(d,6.)*smoothstep(.5,1.,h);
   c*=mix(1.,.86,smoothstep(.55,.2,N.y)*(1.-wall));
+  if(tempOn>0.){
+    float T=68.-(tempA*level+tempB-8330.)*.0035,k=clamp((T-tempLo)/max(tempHi-tempLo,1.),0.,1.);
+    vec3 blue=vec3(107.,174.,214.)/255.,teal=vec3(166.,216.,232.)/255.,tan=vec3(246.,214.,184.)/255.,red=vec3(230.,126.,102.)/255.;
+    vec3 r=k<1./3.?mix(blue,teal,k*3.):k<2./3.?mix(teal,tan,k*3.-1.):mix(tan,red,k*3.-2.);
+    c=mix(c,(c*1.25+.06)*r*1.55,.82*tempOn*(1.-wall));
+  }
   float m=(level-.05)*metres;
   float minor=iso(m/(mix(80.,40.,watchFace)*contourScale),1.)*.3*(.35+.65*d);
   float index=iso(m/(mix(400.,200.,watchFace)*contourScale),1.5)*.42;
@@ -253,7 +262,7 @@ export async function prepareTerrain(section,options={}) {
   const canvas=art.querySelector('.surface'),labels=art.querySelector('.labels');
   const gl=canvas.getContext('webgl2',{antialias:true,alpha:!load,powerPreference:'low-power'});
   if(!gl) return null;
-  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds eye haze metres satellite detailMix detail fog contourScale widePhoto watchFace stages rise sharp');
+  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds eye haze metres satellite detailMix detail fog contourScale widePhoto watchFace stages rise sharp tempOn tempA tempB tempLo tempHi');
   const rib=program(gl,routeVertex,routeFragment,'matrix size width progress ahead glow chase casing');
   const sky=load?program(gl,skyVertex,skyFragment,'horizon tanHalf top low ground'):null;
   const compiling=finishPrograms(gl,sky?[terr,rib,sky]:[terr,rib]);
@@ -280,6 +289,10 @@ export async function prepareTerrain(section,options={}) {
     };
   }
   let W=0,H=0,ratio=0,visible=false,last=0,dead=false,stage=-1;
+  // After its animation, the hero and the Rainier scene can be turned by dragging: offsets on the scripted camera.
+  const orbitable=hero||rain,orbit={yaw:0,pitch:0};let dragOn=false,drag=null,queued=0;
+  // Once it can be dragged, a click on a waypoint (or the trailhead) pins its label; another click unpins it.
+  let spots=[];const pinned=new Set();const sides=new Map();
   function resize() {
     const w=art.clientWidth,h=art.clientHeight,d=pixelRatio(w,h);
     if(w===W&&h===H&&d===ratio)return false;
@@ -297,6 +310,7 @@ export async function prepareTerrain(section,options={}) {
     const t=load?phase(seconds,LOAD.trail[0],LOAD.trail[1]):rain?phase(p,.64,1):smooth(p), tip=pointAt(trail,t);
     const aspect=W/H;let pitch=hero?mix(.43,.59,t):rain?mix(.52,.77,zoom):.69;
     let yaw=hero?(-80+170*t)*Math.PI/180:rain?mix(-.48+.55*ease(p/.47),1.08,zoom):.38+.08*t;
+    if(orbitable){yaw+=orbit.yaw;pitch=Math.min(.95,Math.max(.3,pitch+orbit.pitch));}// turn freely, tilt only slightly
     const center=[0,hero?.22:.20,0];
     let dist=(hero?3.4:3.55)*Math.max(1,1.25/aspect),fov=.73,near=.012;
     if(rain) {
@@ -356,6 +370,9 @@ export async function prepareTerrain(section,options={}) {
     else if(watch){gl.uniform1f(terr.fog,.7);gl.uniform4f(terr.haze,.17,.21,.25,.85);}
     else{gl.uniform1f(terr.fog,.16);gl.uniform4f(terr.haze,.075,.115,.1,.62);}
     gl.uniform1f(terr.metres,main.metres);gl.uniform1f(terr.satellite,sat);
+    // The Whitney scene's terrain carries its temperature (portal 8,330 ft, summit 14,505 ft, as the readout).
+    if(weather){const a=(14505-8330)/((summit[1]-start[1])||1);gl.uniform1f(terr.tempOn,phase(p,0,.12));gl.uniform1f(terr.tempA,a);gl.uniform1f(terr.tempB,8330-a*start[1]);gl.uniform1f(terr.tempLo,46);gl.uniform1f(terr.tempHi,68);}
+    else gl.uniform1f(terr.tempOn,0);
     gl.uniform1f(terr.contourScale,1);
     gl.uniform1f(terr.detailMix,handoff);gl.uniform1f(terr.watchFace,watch?1:0);
     gl.uniform1f(terr.stages,0);gl.uniform1f(terr.rise,rise);gl.uniform1f(terr.sharp,sharp);
@@ -394,7 +411,10 @@ export async function prepareTerrain(section,options={}) {
     function label(pos,text,above=true,accent='#a2edb7') {
       const [x,y]=project(pos);g.font='600 10px ui-monospace,Menlo,monospace';
       const alpha=g.globalAlpha,w=Math.ceil(g.measureText(text).width)+18;
-      const bx=Math.round(Math.max(4,Math.min(W-w-4,x+(x<W/2?12:-w-12))));
+      // Each label keeps its side of the point and moves only once the point is well past the middle: near the middle
+      // it jumped sides back and forth as the camera turned, which read as a flash.
+      let right=sides.get(text);if(right===undefined||(right&&x>W*.62)||(!right&&x<W*.38))sides.set(text,right=x<W/2);
+      const bx=Math.round(Math.max(4,Math.min(W-w-4,x+(right?12:-w-12))));
       const by=Math.round(Math.max(4,Math.min(H-26,y+(above?-37:16))));
       const ax=Math.max(bx+8,Math.min(bx+w-8,x)),ay=by+(above?22:0);
       g.strokeStyle=accent;g.lineWidth=1;g.globalAlpha=alpha*.75;g.beginPath();g.moveTo(x,y);g.lineTo(ax,ay);g.stroke();
@@ -411,11 +431,14 @@ export async function prepareTerrain(section,options={}) {
     }
     if(hero){
       if(rose)rose.style.transform='rotate('+(-yaw*180/Math.PI)+'deg)';
-      if(t<.09)label(start,'VIVIAN CREEK TRAILHEAD · 6,300 FT',false);
+      spots=[];const [sx,sy]=project(start);spots.push({x:sx,y:sy,k:'start'});
+      if(t<.09||pinned.has('start'))label(start,'VIVIAN CREEK TRAILHEAD · 6,300 FT',false);
       for(const [name,i] of main.wp) {
         const wp=trail[i],passed=t>=wp[4];
         dot(wp,3.5,passed?'#65e58a':'#1b2c20','#d2e3d3');
-        const a=1-smooth(Math.abs(t-wp[4])/.085);
+        // Each name holds fully while the hiker is near it, then fades slowly (it flashed by before).
+        const [px,py]=project(wp);spots.push({x:px,y:py,k:i});
+        const a=dragOn&&pinned.has(i)?1:1-smooth(Math.min(1,Math.max(0,(Math.abs(t-wp[4])-.05)/.09)));
         if(a>.01){g.globalAlpha=a;label(wp,name.toUpperCase()+' · '+number(Math.round(feet(wp[3])/10)*10)+' FT');g.globalAlpha=1;}
       }
       if(t>.92)label(summit,'▲ SAN GORGONIO · 11,503 FT',true,'#efcf8e');
@@ -459,5 +482,20 @@ export async function prepareTerrain(section,options={}) {
   }
   new ResizeObserver(()=>{if(visible&&resize())draw(last);}).observe(art);
   canvas.addEventListener('webglcontextlost',()=>{dead=true;art.classList.remove('rendered');});
-  return {draw,show(value){visible=value;if(value)resize();}};
+  const hint=orbitable?Object.assign(document.createElement('span'),{className:'drag-hint',textContent:'Drag to turn · tap a waypoint'}):null;
+  if(hint){hint.setAttribute('aria-hidden','true');art.append(hint);}
+  const redraw=()=>{if(!queued)queued=requestAnimationFrame(()=>{queued=0;draw(last);});};
+  if(orbitable){
+    const spotAt=e=>{const r=art.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;let best=null,d=16;for(const s of spots){const k=Math.hypot(s.x-x,s.y-y);if(k<d){d=k;best=s;}}return best;};
+    art.addEventListener('pointerdown',e=>{if(!dragOn||e.button>0)return;drag={x:e.clientX,y:e.clientY,id:e.pointerId,moved:0};art.setPointerCapture(e.pointerId);art.classList.add('dragging');hint?.classList.add('used');});
+    art.addEventListener('pointermove',e=>{if(!drag){if(dragOn&&e.pointerType==='mouse')art.style.cursor=spotAt(e)?'pointer':'';return;}if(e.pointerId!==drag.id)return;drag.moved+=Math.hypot(e.clientX-drag.x,e.clientY-drag.y);
+      orbit.yaw-=(e.clientX-drag.x)*.006;orbit.pitch=Math.min(.14,Math.max(-.1,orbit.pitch+(e.clientY-drag.y)*.002));drag.x=e.clientX;drag.y=e.clientY;redraw();});
+    const end=e=>{if(drag&&e.pointerId===drag.id){const click=e.type==='pointerup'&&drag.moved<5;drag=null;art.classList.remove('dragging');
+      if(click){const s=spotAt(e);if(s){pinned.has(s.k)?pinned.delete(s.k):pinned.add(s.k);redraw();}}}};
+    art.addEventListener('pointerup',end);art.addEventListener('pointercancel',end);
+  }
+  // On: the finished scene can be dragged. Off (a replay): the scripted camera again.
+  function interactive(on){on=!!on&&orbitable;if(on===dragOn)return;dragOn=on;art.classList.toggle('draggable',on);
+    if(!on){orbit.yaw=orbit.pitch=0;drag=null;pinned.clear();art.style.cursor='';art.classList.remove('dragging');}}
+  return {draw,interactive,show(value){visible=value;if(value)resize();}};
 }
