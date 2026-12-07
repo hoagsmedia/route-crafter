@@ -153,6 +153,9 @@ main>section>.wrap{min-width:0}
 .hero-compass{display:block;position:absolute;width:44px;right:6%;top:16%;z-index:2}
 .hero-terrain{height:min(75svh,730px);margin-right:-4vw;min-width:0}
 .mountain-view{position:relative;isolation:isolate}
+.mountain-view.draggable{cursor:grab;touch-action:pan-y;user-select:none}.mountain-view.draggable.dragging{cursor:grabbing}
+.drag-hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:3;padding:6px 12px;border-radius:999px;background:rgba(11,15,20,.72);color:#e9f5ec;font:600 12px/1 system-ui,sans-serif;letter-spacing:.02em;opacity:0;transition:opacity .4s;pointer-events:none;white-space:nowrap}
+.mountain-view.draggable .drag-hint{opacity:1}.mountain-view.draggable .drag-hint.used{opacity:0}
 .mountain-view canvas,.relief-poster{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 .mountain-view canvas{visibility:hidden}
 .mountain-view.rendered canvas{visibility:visible}
@@ -327,6 +330,9 @@ button,input[type=range],a{min-width:24px;min-height:24px}
 .skip-link{position:fixed;top:8px;left:8px;z-index:1000;transform:translateY(-160%);padding:9px 16px;border-radius:8px;background:#f5f6f0;color:#17231f;font-size:14px;font-weight:650}
 .skip-link:focus{transform:none}
 section[tabindex="-1"]:focus{outline:none}
+.alpha-tag{display:inline-block;margin-left:8px;padding:2px 7px 3px;border-radius:6px;background:#fbbf24;color:#1a1405;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;line-height:1.3;vertical-align:middle;transform:translateY(-1px)}
+.fix-map{display:block;width:100%;height:clamp(170px,22vw,280px);margin:14px 0 12px;border-radius:12px;border:1px solid var(--line);background:#e3e8d9}.fix-row{display:grid;grid-template-columns:44px 1fr;align-items:center;gap:10px;font-size:12px;color:#435248;margin:4px 0}.fix-row input{width:100%;accent-color:#2d7ff9}.fix-info{font-size:12px;color:#59675e;min-height:2.6em;margin:8px 0 10px;line-height:1.35}.fix-actions{display:flex;gap:8px;flex-wrap:wrap}.fix-btn{padding:8px 13px;border-radius:8px;font-size:12px;font-weight:620;background:#274e35;color:#fff}.fix-btn.ghost{background:transparent;color:#274e35;border:1px solid #9fb2a1}.fix-btn:disabled{opacity:.55}.fix-card h4{font-size:14px;font-weight:640;letter-spacing:-.01em}.fix-card .fix-info{margin-top:4px}
+@media(max-width:650px){.fix-map{height:clamp(120px,17svh,180px);margin:10px 0 8px}.fix-info{margin:5px 0 7px}#fix .two-panels .panel{padding:14px}}
 </style>
 <script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches){document.documentElement.classList.add('motion');setTimeout(function(){if(!window.rcReady)document.documentElement.classList.toggle('motion',false)},4000)}</script>
 <link rel="stylesheet" href="assets/site-footer.css">
@@ -343,7 +349,7 @@ section[tabindex="-1"]:focus{outline:none}
 <mask id="contourInk" maskUnits="userSpaceOnUse" x="0" y="-35" width="800" height="370" style="mask-type:alpha"><image href="./assets/map-contours.webp" x="0" y="-35" width="800" height="370" preserveAspectRatio="none"/></mask><g id="iso"><rect x="0" y="-35" width="800" height="370" fill="currentColor" mask="url(#contourInk)"/></g><symbol id="backdrop" viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice"><use href="#iso" color="#78947e" opacity=".52"/></symbol>
 <symbol id="logo" viewBox="0 0 44 36"><path d="m2 29 13-23 7 12 4-7 15 24H29l-7-12-4 7-5-8-4 7Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" transform="translate(0 -2)"/><path d="m12 13 4 2 3-2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
 </defs></svg>
-<header class="top"><div class="nav wrap"><a class="brand" href="#top" aria-label="Route Crafter home"><svg aria-hidden="true"><use href="#logo"/></svg>Route Crafter</a><div class="nav-right"><nav class="nav-links" aria-label="Primary"><a href="#planner">Plan</a><a href="#offline">Offline</a><a href="#relive">Relive</a><a href="self-host/">Self-host</a></nav><button class="index-button" id="menuButton" aria-expanded="false" aria-controls="indexMenu">Feature index <i data-icon="index"></i></button></div><nav class="menu" id="indexMenu" aria-label="Feature index" hidden></nav></div></header>
+<header class="top"><div class="nav wrap"><a class="brand" href="#top" aria-label="Route Crafter home"><svg aria-hidden="true"><use href="#logo"/></svg>Route Crafter<span class="alpha-tag">Alpha</span></a><div class="nav-right"><nav class="nav-links" aria-label="Primary"><a href="#planner">Plan</a><a href="#offline">Offline</a><a href="#relive">Relive</a><a href="self-host/">Self-host</a></nav><button class="index-button" id="menuButton" aria-expanded="false" aria-controls="indexMenu">Feature index <i data-icon="index"></i></button></div><nav class="menu" id="indexMenu" aria-label="Feature index" hidden></nav></div></header>
 <main id="content" tabindex="-1">
 <section id="hero" class="hero" aria-labelledby="hero-title"><svg class="bg-contour" aria-hidden="true"><use href="#backdrop" width="100%" height="100%"/></svg><svg class="hero-compass" viewBox="-30 -42 60 72" aria-hidden="true"><g id="compassRose" fill="none" stroke="#a5b5a5"><circle r="18" opacity=".42"/><path d="M-24 0h6m36 0h6M0 18v6" opacity=".55"/><path d="m0-14 5 21-5-4-5 4Z" fill="#c1cdbf" stroke="none"/><path d="M0-14v17l-5 4Z" fill="#657569" stroke="none"/></g><text text-anchor="middle" y="-28" class="map-text">N</text></svg><div class="wrap hero-inner"><div class="hero-copy"><p class="kicker">Open source · self-hosted</p><h1 id="hero-title"><span>Plan it.</span><span>Hike it.</span><span>Relive it.</span></h1><div class="platforms"><span><i data-icon="web"></i>Web</span><b>·</b><span><i data-icon="phone"></i>iPhone</span><b>·</b><span><i data-icon="watch"></i>Apple Watch</span></div><p class="install-note">iPhone and Watch · <a href="self-host/docs/ios.html">Build from source with Xcode</a></p><a class="solid-btn" href="#planner">Explore the planner <i data-icon="down"></i></a></div>
 <figure class="mountain-view hero-terrain" role="img" aria-label="San Gorgonio and the Vivian Creek Trail"><canvas class="surface" id="hero3d" aria-hidden="true"></canvas><canvas class="labels" aria-hidden="true"></canvas><img class="relief-poster" src="./assets/gorgonio-relief.webp" alt="" fetchpriority="high" decoding="async"></figure>
@@ -446,6 +452,13 @@ section[tabindex="-1"]:focus{outline:none}
 <section id="offline" class="section dark feature offline" data-tour="Offline" data-symbol="download"><div class="wrap split"><div class="copy reveal"><p class="kicker">Offline</p><h2>Out of signal.<br><em>Still on trail.</em></h2><p class="sub">Download topo, terrain, imagery, and a forecast snapshot. Trail snapping works offline.</p></div><div class="phone-stage night-stage"><figure class="app-shot"><img src="assets/captures/offline-panel.webp" width="800" height="1166" loading="lazy" decoding="async" alt="The Offline maps panel in Route Crafter: a new offline map with switches for Topo and Terrain maps, satellite imagery, and 3D terrain and slope, about 29 MB for the framed area, and Cancel, To phone and Download buttons"></figure></div></div></section>
 <section id="wrist" class="section dark wrist wrist-track" data-tour="On your wrist" data-symbol="watch"><div class="wrap split reverse"><div class="copy reveal"><p class="kicker">On your wrist</p><h2>On your wrist.</h2><p class="sub">Your route over the ground ahead, with heading, distance to go, elevation and climb left at a glance.</p><div class="chip-row" data-chips="heart:Watch / Health hike import,activity:Live Activity"></div></div><div class="watch-stage"><div class="watch"><i class="strap"></i><i class="watch-guard"><i class="watch-crown"></i><i class="watch-button"></i></i><i class="watch-action"></i><div class="watch-case"><div class="watch-screen"><video id="watchClip" class="clip" muted playsinline loop preload="none" poster="assets/captures/watch-ultra-poster.webp" data-src="assets/captures/watch-ultra" width="422" height="514" aria-label="Recording of the Route Crafter Apple Watch app on a hike: the route glows over contour lines of the ground ahead, with a dot and heading beam for you, compass heading, elevation, and distance to go and climb left counting down to zero at the top of the climb"></video></div></div></div></div></section>
 <section id="relive" class="section light feature replay" data-tour="Relive" data-symbol="play"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Relive</p><h2>Relive it.</h2></div><p class="sub">Retrace your hike at real pace, or speed through every climb.</p></div><div class="laptop-fit"><div class="laptop"><div class="laptop-lid"><i class="laptop-cam"></i><div class="screen laptop-screen"><video id="reliveClip" class="clip" muted playsinline loop preload="none" poster="assets/captures/relive-mac-poster.webp" data-src="assets/captures/relive-mac" data-tablet="assets/captures/relive-ipad" width="1008" height="654" aria-label="Screen recording of Route Crafter replaying a recorded hike to Cottonwood Lakes: a marker retraces the trail on the topo map while the playback bar shows time, distance, elevation and a 600× speed"></video></div></div><div class="laptop-base"><i></i></div></div></div></div></section>
+<section id="fix" class="section light feature" data-tour="Fix the track" data-symbol="route"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Clean up</p><h2>Fix the track.</h2></div><p class="sub">Trim off the drive to the trailhead. Fill in the stretch you forgot to resume.</p></div><div class="two-panels">
+<div class="panel"><h3 class="panel-title"><i data-icon="route"></i>Trim hike</h3><svg class="fix-map" id="trimMap" viewBox="20 30 680 290" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A recorded hike with the drive to the trailhead and a walk after it"><use href="#paperMap"/><g id="trimLines"></g></svg>
+<label class="fix-row"><span>Start</span><input type="range" id="trimStart" aria-label="First point to keep"></label><label class="fix-row"><span>End</span><input type="range" id="trimEnd" aria-label="Last point to keep"></label>
+<p class="fix-info" id="trimInfo" aria-live="polite"></p><div class="fix-actions"><button class="fix-btn" id="trimSave" type="button">Save trim</button><button class="fix-btn ghost" id="trimReset" type="button" hidden>Start over</button></div></div>
+<div class="panel"><h3 class="panel-title"><i data-icon="pause"></i>Fill a gap</h3><svg class="fix-map" id="gapMap" viewBox="140 20 540 245" preserveAspectRatio="xMidYMid slice" role="img" aria-label="A hike with a gap where it stayed paused"><use href="#paperMap"/><g id="gapLines"></g></svg>
+<div class="fix-card"><h4>Forgot to resume?</h4><p class="fix-info" id="gapInfo" aria-live="polite"></p><div class="fix-actions" id="gapActions"></div></div></div>
+</div></div></section>
 <section id="privacy" class="section light feature privacy" data-tour="Yours. Only yours." data-symbol="lock"><div class="wrap split"><div class="copy reveal"><p class="kicker">Privacy</p><h2>Yours. Only yours.</h2><p class="sub">Private by default. You control who follows along.</p></div><div class="privacy-list"><div><i data-icon="server"></i>Your own server</div><div><i data-icon="lock"></i>No analytics</div><div><i data-icon="link"></i><span>Scoped share links you can revoke</span><button class="share-toggle" id="shareToggle" type="button" aria-label="Share link active" aria-pressed="true">Link active</button></div></div></div></section>
 <section class="section closing"><svg class="bg-contour" aria-hidden="true"><use href="#backdrop" width="100%" height="100%"/></svg><h2>Hit the trail.</h2><div class="cta-row"><a class="solid-btn" href="self-host/#quick-start">Get Route Crafter <i data-icon="right"></i></a><a class="ghost-btn" href="https://github.com/hoagsmedia/route-crafter">View on GitHub</a></div><footer class="site-footer">
   <div class="wrap">
@@ -703,7 +716,7 @@ function render(scene){
    const elapsed=p*durations.land;
    selectBasemap(still?0:Math.min(basemaps.length-1,Math.floor(elapsed/1200)));
  }
- if(scene.renderer)scene.renderer.draw(p);
+ if(scene.renderer){scene.renderer.interactive?.(p===1);scene.renderer.draw(p);}
  else if(paint[scene.id])paint[scene.id](p*p*(3-2*p));
 }
 function run(scene){
@@ -766,6 +779,56 @@ mapStyle.onclick=async event=>{
  scene.manual=true;scene.paused=still;
  if(scene.active){render(scene);run(scene);}
 };
+// Fix the track: trim the drive and the walk after; fill a forgotten-Resume gap along the trail (both as in the app).
+{
+ const mi=6.2/regularTrail.slice(1).reduce((n,p,i)=>n+Math.hypot(p[0]-regularTrail[i][0],p[1]-regularTrail[i][1]),0);
+ const drive=catmull([[44,306],[96,286],[150,266],[192,242],[220,219]]),tail=catmull([[580,75],[606,62],[634,80],[662,68]]);
+ const full=[...drive,...regularTrail.slice(1),...tail.slice(1)],cut=[drive.length-1,drive.length+regularTrail.length-2],last=full.length-1;
+ const cum=[0];for(let i=1;i<full.length;i++)cum.push(cum[i-1]+Math.hypot(full[i][0]-full[i-1][0],full[i][1]-full[i-1][1]));
+ // Clock: the drive 7:40–8:05, the hike 8:05–12:35, the walk to the car 12:35–12:58.
+ const clock=i=>{const seg=i<=cut[0]?[0,cut[0],460,485]:i<=cut[1]?[cut[0],cut[1],485,755]:[cut[1],last,755,778];const m=Math.round(mix(seg[2],seg[3],(cum[i]-cum[seg[0]])/Math.max(1e-6,cum[seg[1]]-cum[seg[0]])));const h=Math.floor(m/60),mm=String(m%60).padStart(2,'0');return (h%12||12)+':'+mm+(h<12?' AM':' PM');};
+ const miles=d=>(d*mi).toFixed(1)+' mi';
+ const tl=$('#trimLines'),start=$('#trimStart'),end=$('#trimEnd'),info=$('#trimInfo'),save=$('#trimSave'),reset=$('#trimReset');
+ for(const r of [start,end]){r.min=0;r.max=last;r.step=1;}start.value=0;end.value=last;
+ let trimmed=false;
+ function drawTrim(moved){
+   let a=+start.value,b=+end.value;
+   if(b-a<1){if(moved===start){a=Math.max(0,b-1);b=a+1;}else{b=Math.min(last,a+1);a=b-1;}start.value=a;end.value=b;}
+   const kept=full.slice(a,b+1);
+   tl.innerHTML=(trimmed?'':trackStroke(line(full),'#8f9b8a',2.4,'stroke-dasharray="4 5"'))+trackStroke(line(kept),'#2d7ff9',4.6)+
+     '<circle cx="'+kept[0][0]+'" cy="'+kept[0][1]+'" r="6" fill="#2e9e5b" stroke="#fff" stroke-width="2"/><circle cx="'+kept.at(-1)[0]+'" cy="'+kept.at(-1)[1]+'" r="6" fill="#c0392b" stroke="#fff" stroke-width="2"/>';
+   info.textContent=trimmed?'Trimmed to '+miles(cum[b]-cum[a])+', '+clock(a)+'–'+clock(b)+'. The removed parts are deleted from your server.':
+     a===0&&b===last?'Drag Start and End to cut the drive and the walk after. Keeps all '+miles(cum[last])+'.':'Keeps '+miles(cum[b]-cum[a])+' of '+miles(cum[last])+', '+clock(a)+'–'+clock(b)+'.';
+   save.disabled=trimmed||(a===0&&b===last);
+ }
+ start.oninput=()=>drawTrim(start);end.oninput=()=>drawTrim(end);
+ save.onclick=()=>{trimmed=true;start.disabled=end.disabled=true;save.hidden=true;reset.hidden=false;drawTrim();};
+ reset.onclick=()=>{trimmed=false;start.disabled=end.disabled=false;save.hidden=false;reset.hidden=true;start.value=0;end.value=last;drawTrim();};
+ drawTrim();
+ // The first time it shows: the ends glide in to the trailhead and the end of the trail.
+ const glide=new IntersectionObserver(es=>{if(!es.some(e=>e.isIntersecting))return;glide.disconnect();
+   if(matchMedia('(prefers-reduced-motion: reduce)').matches){start.value=cut[0];end.value=cut[1];drawTrim();return;}
+   const t0=performance.now()+500,step=now=>{if(trimmed||+start.value>cut[0])return;const t=clamp((now-t0)/1600),e=t*t*(3-2*t);start.value=Math.round(cut[0]*e);end.value=Math.round(last-(last-cut[1])*e);drawTrim();if(t<1)requestAnimationFrame(step);};requestAnimationFrame(step);
+ },{threshold:.5});glide.observe($('#trimMap'));
+ // The gap: paused at 38% of the trail, the next fix at 68%. The iPhone's step counter saw the walk in between.
+ const gl=$('#gapLines'),gi=$('#gapInfo'),ga=$('#gapActions'),i1=Math.round(regularTrail.length*.38),i2=Math.round(regularTrail.length*.68);
+ const before=regularTrail.slice(0,i1+1),gap=regularTrail.slice(i1,i2+1),after=regularTrail.slice(i2);
+ const gapLen=gap.slice(1).reduce((n,p,i)=>n+Math.hypot(p[0]-gap[i][0],p[1]-gap[i][1]),0),apart=Math.hypot(gap.at(-1)[0]-gap[0][0],gap.at(-1)[1]-gap[0][1]);
+ const ends='<circle cx="'+gap[0][0]+'" cy="'+gap[0][1]+'" r="5" fill="#f4fbf1" stroke="#2d7ff9" stroke-width="2.5"/><circle cx="'+gap.at(-1)[0]+'" cy="'+gap.at(-1)[1]+'" r="5" fill="#f4fbf1" stroke="#2d7ff9" stroke-width="2.5"/>';
+ const button=(text,cls,fn)=>{const b=document.createElement('button');b.type='button';b.className='fix-btn'+(cls?' '+cls:'');b.textContent=text;b.onclick=fn;return b;};
+ function gapState(state){
+   const recorded=trackStroke(line(before),'#2d7ff9',4.2)+trackStroke(line(after),'#2d7ff9',4.2);
+   // Assumed, not recorded: dotted, as the app draws a filled gap.
+   const dotted=state==='ask'?'':'<path class="gap-fill" d="'+line(gap)+'" fill="none" stroke="#2d7ff9" stroke-width="4" stroke-linecap="round" stroke-dasharray="0.1 9"/>';
+   gl.innerHTML=trackStroke(line(regularTrail),'#7f957a',1.6,'stroke-dasharray="3 4"')+recorded+dotted+ends;
+   if(state==='preview'&&!matchMedia('(prefers-reduced-motion: reduce)').matches)gl.querySelector('.gap-fill').animate([{opacity:0},{opacity:1}],{duration:500});
+   ga.replaceChildren();
+   if(state==='ask'){gi.textContent='10:12–10:58 AM · '+miles(apart)+' apart · iPhone counted '+miles(gapLen*1.04)+' walked. Fill the paused gap with the likely path?';ga.append(button('Fill in the gap','',()=>gapState('preview')));}
+   else if(state==='preview'){gi.textContent='Dotted on the map: '+miles(gapLen)+' from the trail network.';ga.append(button('Keep it','',()=>gapState('kept')),button('Cancel','ghost',()=>gapState('ask')));}
+   else{gi.textContent='Gap filled. Dotted section is estimated: it stays marked as assumed, not recorded.';ga.append(button('Start over','ghost',()=>gapState('ask')));}
+ }
+ gapState('ask');
+}
 const warm=new IntersectionObserver(entries=>{
  for(const e of entries)if(e.isIntersecting){
    if(e.target.id==='land'){
