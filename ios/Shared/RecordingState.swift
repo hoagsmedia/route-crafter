@@ -31,6 +31,12 @@ struct RecordingState: Codable, Equatable {
     var watchHealth: WatchHealth?
     var phase: Phase
     var routeId: String?, routeName: String?
+    var turnaround: TurnaroundPoint?
+    func turnaround(for local: RecordingState) -> TurnaroundPoint? {
+        guard matches(local), routeId != nil, routeId == local.routeId, turnaround != local.turnaround,
+              local.turnaround == nil || device == .watch else { return nil }
+        return turnaround
+    }
     let started: TimeInterval
     var elapsed: TimeInterval, distance: Double, gain: Double
     var updated = Date().timeIntervalSince1970
@@ -45,6 +51,7 @@ struct RecordingState: Codable, Equatable {
     /// The other device discarded the hike with this session: throw this device's copy away too.
     var discardSession: ((UUID) -> Void)?
     var applyControl: ((RecordingState.Phase) -> Void)?
+    var applyTurnaround: ((TurnaroundPoint) -> Void)?
     private var lastControl: RecordingState.Control? {
         UserDefaults.standard.data(forKey: controlKey).flatMap { try? JSONDecoder().decode(RecordingState.Control.self, from: $0) }
     }
@@ -133,6 +140,7 @@ struct RecordingState: Codable, Equatable {
     private func reconcile(_ state: RecordingState) {
         guard !applyTerminal(), let local = snapshot?(), local.phase != .ended, state.phase != .ended,
               local.matches(state), let applyControl else { return }
+        if let point = state.turnaround(for: local) { applyTurnaround?(point) }
         let previous = lastControl.flatMap { local.sessions.contains($0.session) ? $0 : nil }
         guard let command = state.control, state.sessions.contains(command.session) else {
             // Older recordings can have an open pause without a control. Preserve that pause

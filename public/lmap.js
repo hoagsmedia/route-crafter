@@ -30,6 +30,17 @@ export function chevron(ml){const make=()=>{if(ml.hasImage('rc-chevron'))return;
   g.lineWidth=4;g.strokeStyle='#ffffff';g.beginPath();g.moveTo(5.5,2.5);g.lineTo(11,8);g.lineTo(5.5,13.5);g.stroke();
   ml.addImage('rc-chevron',g.getImageData(0,0,16,16),{pixelRatio:2});};
   make();if(!ml._rcChevron){ml._rcChevron=true;ml.on('styleimagemissing',e=>{if(e.id==='rc-chevron')make();});}}
+// The parking icon, drawn on first use in each map (and again if a new style drops it): an 8 px disk with a white
+// ring and a bold white P, at twice the pixel density.
+export function parkingImage(ml){const make=()=>{if(ml.hasImage('rc-parking'))return;const s=2,r=8*s,w=Math.ceil((r+1.5*s)*2),c=document.createElement('canvas');c.width=c.height=w;
+  const g=c.getContext('2d'),m=w/2;g.beginPath();g.arc(m,m,r,0,Math.PI*2);g.fillStyle='#2f6fb3';g.fill();g.lineWidth=1.5*s;g.strokeStyle='#fff';g.stroke();
+  g.fillStyle='#fff';g.font=`600 ${13*s}px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText('P',m,m+.5*s);
+  ml.addImage('rc-parking',g.getImageData(0,0,w,w),{pixelRatio:s});};
+  // Added up front and again after every style change: tiles laid out before a missing-image request is answered
+  // kept no icon until something forced a redraw.
+  const ensure=()=>{try{make();}catch{}};
+  if(!ml._rcParking){ml._rcParking=true;ml.on('styleimagemissing',e=>{if(e.id==='rc-parking')ensure();});ml.on('styledata',ensure);}
+  ensure();}
 const point=(x,y)=>x instanceof Point?x:Array.isArray(x)?new Point(x[0],x[1]):x&&typeof x==='object'?new Point(x.x,x.y):new Point(x,y);
 class LatLng{constructor(lat,lng){this.lat=+lat;this.lng=+lng;}
   equals(o){o=latLng(o);return !!o&&Math.abs(o.lat-this.lat)<1e-9&&Math.abs(o.lng-this.lng)<1e-9;}
@@ -266,7 +277,7 @@ class LMap extends Evented{
     this._ml=new gl.Map({container:this._container,style:{version:8,sources:{},layers:[{id:'rc-background',type:'background',paint:{'background-color':'#eef0ea'}}],
         glyphs:`${location.origin}/api/basemap-assets/fonts/{fontstack}/{range}.pbf`,sprite:`${location.origin}/api/basemap-assets/sprites/v4/light`},
       center:[options.center?.[1]??0,options.center?.[0]??0],zoom:Math.max(0,(options.zoom??3)-1),bearing:options.bearing??0,maxZoom:19,minZoom:1,dragRotate:false,pitchWithRotate:false,touchPitch:false,maxPitch:0,attributionControl:{compact:true},fadeDuration:150,
-      doubleClickZoom:options.doubleClickZoom!==false,cooperativeGestures:false});
+      doubleClickZoom:options.doubleClickZoom!==false,cooperativeGestures:false});parkingImage(this._ml);
     // A two-finger twist turns the map (the compass appears and faces north again: tools.js); pinch still zooms.
     this._ml.keyboard.disableRotation();
     this._container.classList.add('leaflet-container','rc-map');

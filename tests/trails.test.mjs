@@ -44,7 +44,7 @@ test('outside homelab coverage it falls back to OpenStreetMap, and a refused den
   const realFetch=globalThis.fetch;t.after(()=>{globalThis.fetch=realFetch;});
   globalThis.fetch=async(url,opts)=>String(url).startsWith('https://api.openstreetmap.org/')?new Response('You requested too many nodes (limit is 50000).',{status:400}):realFetch(url,opts);
   const n=new Networks(new DatabaseSync(':memory:'),{trails:`http://127.0.0.1:${s.address().port}`});
-  await assert.rejects(n.get([{lat:32.72,lng:-117.23}]),/too much map data.*Point draw/);
+  await assert.rejects(n.get([{lat:32.72,lng:-117.23}]),/too much map data.*Straight line/);
 });
 
 test('an invalid trail service address is ignored',()=>{

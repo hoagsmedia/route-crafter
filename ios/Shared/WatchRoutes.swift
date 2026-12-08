@@ -28,7 +28,7 @@ struct WatchRoute: Codable, Identifiable, Hashable {
         id == other.id && points == other.points && outAndBack == other.outAndBack && turnaround == other.turnaround
     }
 
-    private static func coordinate(_ pair: [Double]) -> CLLocationCoordinate2D? {
+    static func coordinate(_ pair: [Double]) -> CLLocationCoordinate2D? {
         guard pair.count == 2 else { return nil }
         let c = CLLocationCoordinate2D(latitude: pair[0], longitude: pair[1])
         return CLLocationCoordinate2DIsValid(c) ? c : nil
@@ -54,12 +54,50 @@ extension WatchRoute {
     }
 }
 
+/// The weather where a hike started (your server's forecast: NWS or Open-Meteo), for the workout in Apple Health,
+/// which Fitness shows as Weather and Humidity. Asked once near the start; nil when it could not be had.
+struct HikeWeather: Codable, Equatable {
+    var celsius: Double
+    /// Relative humidity, 0–100 %.
+    var humidity: Double?
+    /// From /api/weather's `current` block.
+    init?(current: [String: Any]?) {
+        guard let t = current?["temperature_2m"] as? Double, t.isFinite, (-80...70).contains(t) else { return nil }
+        celsius = t
+        humidity = (current?["relative_humidity_2m"] as? Double).flatMap { (0...100).contains($0) ? $0 : nil }
+    }
+}
+
 /// Workout metadata keys the Watch sets, so the iPhone's Apple Health import can name the hike after its route.
 enum WatchMetadata {
+    static let elevationSource = "RouteCrafterElevationSource"
     static let fixCount = "RouteCrafterFixCount"
     static let watchTrack = "RouteCrafterWatchTrackID", recoveredRoute = "RouteCrafterRecoveredRoute"
     static let session = "RouteCrafterWorkoutSessionUUID", phoneSession = "RouteCrafterPhoneSessionUUID"
     static let routeId = "RouteCrafterRouteID", routeName = "RouteCrafterRouteName"
+}
+
+/// The wire format is an array. Grid copies share its immutable geometry and its precomputed hash.
+final class TerrainPaths: Codable, Hashable {
+    struct Way: Codable, Hashable { let k: Int, p: [Double] }
+    let ways: [Way]
+    private let fingerprint: Int
+    init(from decoder: Decoder) throws {
+        var list = try decoder.unkeyedContainer(), ways: [Way] = [], remaining = 40_000
+        while !list.isAtEnd {
+            let way = try list.decode(Way.self)
+            guard (0...1).contains(way.k), way.p.count >= 4, way.p.count.isMultiple(of: 2), way.p.count / 2 <= remaining else {
+                throw DecodingError.dataCorruptedError(in: list, debugDescription: "Invalid terrain path")
+            }
+            remaining -= way.p.count / 2
+            ways.append(way)
+        }
+        self.ways = ways
+        fingerprint = ways.hashValue
+    }
+    func encode(to encoder: Encoder) throws { try ways.encode(to: encoder) }
+    static func == (a: TerrainPaths, b: TerrainPaths) -> Bool { a === b || (a.fingerprint == b.fingerprint && a.ways == b.ways) }
+    func hash(into hasher: inout Hasher) { hasher.combine(fingerprint) }
 }
 
 /// Heights (metres) on a rows×cols grid over a box, north row first (the server's /api/terrain-grid): coarse ground
@@ -69,6 +107,8 @@ struct TerrainGrid: Codable, Hashable {
     var west: Double, south: Double, east: Double, north: Double
     var cols: Int, rows: Int
     var heights: [Int]
+    var paths: TerrainPaths?
+    var pathsPending: Bool?
     var exceedsLegacySize: Bool { max(cols, rows) > 64 }
     var valid: Bool {
         (2...Self.maxSide).contains(cols) && (2...Self.maxSide).contains(rows) && heights.count == cols * rows
@@ -109,6 +149,8 @@ extension TerrainGrid {
             throw DecodingError.dataCorruptedError(forKey: .heights, in: fields, debugDescription: "Invalid terrain dimensions")
         }
         heights = try fields.decode([Int].self, forKey: .heights)
+        paths = try? fields.decode(TerrainPaths.self, forKey: .paths)
+        pathsPending = try? fields.decode(Bool.self, forKey: .pathsPending)
         guard valid, heights.allSatisfy({ (-12_000...10_000).contains($0) }) else {
             throw DecodingError.dataCorruptedError(forKey: .heights, in: fields, debugDescription: "Invalid terrain grid")
         }

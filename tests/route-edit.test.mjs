@@ -102,7 +102,7 @@ test('lenient snap: a tap near the trail moves onto it; a tap off it stays put a
 test('no mapped trail nearby: a dashed straight leg, reported; other routing failures still throw',async()=>{
   const a={lat:37.7,lng:-119.6},b={lat:37.71,lng:-119.58},events=[];
   const r={anchors:[a,b],legs:[{mode:'snap',points:[a,b]}]};
-  await calculate(r,[0],async()=>{throw Error('No walkable path within 1500 m. Move the point closer to a trail or use Point draw.');},null,{onOffTrail:e=>events.push(e)});
+  await calculate(r,[0],async()=>{throw Error('No walkable path within 1500 m. Move the point closer to a trail or use Straight line.');},null,{onOffTrail:e=>events.push(e)});
   assert.deepEqual(r.legs[0].points,[a,b]);assert.deepEqual(r.legs[0].offTrail,[[0,1]]);assert.equal(r.legs[0].mode,'snap','later drags still try the trail');assert.equal(events[0].none,true);
   await assert.rejects(calculate({anchors:[a,b],legs:[{mode:'snap',points:[a,b]}]},[0],async()=>{throw Error('These paths are disconnected in the walking graph.');}),/disconnected/);
 });
@@ -230,4 +230,47 @@ test('imported legs can be selected without changing the route; snapping a selec
   const route=routingOf({points:line(4)}),neighbour=structuredClone(route.legs[2]);route.legs[1].mode='snap';
   await calculate(route,[1],trailSnap,null,{pinned:new Set([1,2]),insist:new Set([1])});
   assert.deepEqual(route.legs[2],neighbour);assert.deepEqual(route.legs[1].points.at(-1),neighbour.points[0]);
+});
+
+test('deleting selected segments trims ends and reconnects both boundary anchors of an interior stretch',async()=>{
+  const {deleteLegs}=await import('../public/route-edit.js');
+  const points=line(6);
+  for(const [removed,kept,reconnect] of [
+    [[0,1],[2,3,4,5],[]],[[3,4],[0,1,2,3],[]],[[1,2],[0,1,3,4,5],[1]],
+    [[0,4],[1,2,3,4],[]],[[0,1,2,3,4],[0],[]]
+  ]){
+    const r=routingOf({points});
+    assert.deepEqual(deleteLegs(r,removed),reconnect);
+    assert.deepEqual(r.anchors,kept.map(i=>points[i]));
+    assert.deepEqual(flatten(r),r.anchors);
+    for(const [i,leg] of r.legs.entries())assert.deepEqual(leg.points,[r.anchors[i],r.anchors[i+1]]);
+  }
+});
+
+test('an interior deletion leaves the following snapped or traced leg intact',async()=>{
+  const {deleteLegs}=await import('../public/route-edit.js');
+  for(const [mode,nextMode] of [['point','snap'],['snap','point']]){
+    const r=routingOf({points:line(6)}),next=r.legs[3];
+    r.legs[1].mode=mode;
+    Object.assign(next,{mode:nextMode,rough:[[0,1]],offTrail:[[1,2]]});
+    next.points.splice(1,0,{lat:next.points[0].lat+.001,lng:next.points[0].lng});
+    next.points[0]={...next.points[0],altitude:100};
+    const expected=structuredClone(next),end=r.anchors[3];
+    const changed=deleteLegs(r,[1,2]);
+    assert.equal(r.anchors[2],end);
+    assert.equal(r.legs[2],next);
+    assert.equal(r.legs[1].mode,mode);
+    await calculate(r,changed,trailSnap,null,{pinned:new Set([1,2])});
+    assert.deepEqual(next,expected);
+  }
+});
+
+test('Delete is offered only when it changes the route: not for a lone interior leg',async()=>{
+  const {deleteKeepsShape}=await import('../public/route-edit.js');
+  const r={legs:[0,1,2,3].map(()=>({mode:'snap',points:[]}))};
+  assert.equal(deleteKeepsShape(r,[1]),true);   // rebuilt between the same two points
+  assert.equal(deleteKeepsShape(r,[1,3]),false); // the last leg is trimmed
+  assert.equal(deleteKeepsShape(r,[1,2]),false); // a run of two drops the point between
+  assert.equal(deleteKeepsShape(r,[0]),false);   // the first leg is trimmed
+  assert.equal(deleteKeepsShape({legs:[{}]},[0]),false);
 });

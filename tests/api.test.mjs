@@ -72,9 +72,18 @@ test('route edits persist through a server restart, and recorded tracks stay sep
   assert.equal((await request('activities/stable-ios-id','PUT',activity)).status,200);
   assert.equal((await request('activities/stable-ios-id','PUT',activity)).status,200);
   assert.equal((await (await request('activities')).json()).length,1);
-  server.kill();await once(server,'exit');await start();
+  const original=await (await request('activities/stable-ios-id')).json();
+  server.kill();await once(server,'exit');
+  const legacy=new DatabaseSync(join(dir,'routes.sqlite'));
+  legacy.exec("UPDATE documents SET body=json_set(body,'$.distance',42) WHERE id='stable-ios-id'; PRAGMA user_version=0");
+  legacy.exec("DROP INDEX documents_activity_times; DROP INDEX documents_folder");
+  legacy.prepare("INSERT INTO documents VALUES (?,?,'activities',?,?)").run('owner','unreadable','{',original.updatedAt);
+  legacy.close();
+  await start();
   assert.equal((await (await request('routes/'+saved.id)).json()).name,'Renamed ridge');
-  assert.equal((await (await request('activities/stable-ios-id')).json()).routeId,saved.id);
+  assert.deepEqual(await (await request('activities/stable-ios-id')).json(),original);
+  assert.ok(!(await (await request('activities?index=1')).json()).some(row=>row.id==='unreadable'));
+  assert.deepEqual(await (await request('activities/stable-ios-id','PUT',activity)).json(),original);
   assert.equal((await request('activities/'+saved.id,'PUT',activity)).status,409);
   assert.equal((await request('routes/'+saved.id,'DELETE')).status,200);
   assert.equal((await request('routes/'+saved.id)).status,404);
@@ -168,7 +177,7 @@ test('waypoints keep "hide on map", and the point-elevation endpoint rejects bad
 test('terrain rejects malformed modes, empty coordinates and oversized or wrapped boxes',async()=>{
   for(const query of ['','bbox=1,2,3','bbox=,0,0.1,0.1','bbox=0,0,Infinity,0.1','bbox=-118,32,-117,33',
     'bbox=-179.99,0,179.99,0.1','bbox=179.99,0,-179.99,0.1','bbox=0,85,0.1,86',
-    'bbox=0,0,0.1,0.1&adaptive=97','bbox=0,0,0.1,0.1&adaptive=1&adaptive=1','bbox=0,0,0.1,0.1&bbox=0,0,0.1,0.1'])
+    'bbox=0,0,0.1,0.1&paths=0','bbox=0,0,0.1,0.1&paths=1&paths=1','bbox=0,0,0.1,0.1&adaptive=97','bbox=0,0,0.1,0.1&adaptive=1&adaptive=1','bbox=0,0,0.1,0.1&bbox=0,0,0.1,0.1'])
     assert.equal((await request('terrain-grid?'+query)).status,400,query);
 });
 
@@ -188,7 +197,19 @@ test('legacy and mountain requests for the same box keep separate cached grids',
   assert.deepEqual([mountain.cols,mountain.rows,mountain.adaptive],[96,96,true]);
   assert.ok(mountain.west<legacy.west&&mountain.north>legacy.north);
   assert.equal(mountain.heights.length,96*96);
-  assert.deepEqual(mountain,duplicate);assert.deepEqual(await get(''),legacy);
+  assert.deepEqual(mountain,duplicate);
+  assert.deepEqual(await get('&adaptive=1&paths=1'),{...mountain,paths:[]}); // OSM fixture is outside the grid.
+  assert.deepEqual(await get('&adaptive=1'),mountain);assert.deepEqual(await get(''),legacy);
+});
+test('an opted-in Watch grid carries the walking fixture across its real bbox',async()=>{
+  const png=new PNG({width:256,height:256});png.data.fill(128);
+  const x=Math.floor(61/360*4096),y=Math.floor((1-Math.asinh(Math.tan(37*Math.PI/180))/Math.PI)*2048);
+  const db=new DatabaseSync(join(dir,'map-cache.sqlite'));
+  try{db.prepare('INSERT OR REPLACE INTO terrain_tiles(key,body,fetched) VALUES(?,?,?)').run(`12/${x}/${y}`,PNG.sync.write(png),Date.now());}finally{db.close();}
+  const url='terrain-grid?bbox=-119.001,36.999,-118.998,37.002';
+  const res=await request(url+'&paths=1');assert.equal(res.status,200);
+  const enriched=await res.json(),legacy=await (await request(url)).json();
+  assert.deepEqual(enriched,{...legacy,paths:[{k:1,p:[37,-119,37.001,-119,37.001,-118.999,37,-118.999]}]});
 });
 test('an edit made from an older copy of a trimmed track is a conflict, not silently dropped',async()=>{
   const points=Array.from({length:6},(_,i)=>({lat:37.7+i*0.001,lng:-119.6,time:new Date(Date.parse('2026-11-14T08:00:00Z')+i*60000).toISOString()}));

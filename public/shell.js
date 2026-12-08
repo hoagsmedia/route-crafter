@@ -1,31 +1,31 @@
+import {listDate} from './content-list.js';
 import {renderPoi} from './poi-info.js';
 import {routeLines,routeStyle,routeTheme} from './route-display.js';
 import {say,sayPage} from './device.js';
 import {crossingsOf,crossingsOfSegments,underPaths,drawUnder,deckPaths,throughPassages,coverBridges,coveredUnder} from '/crossings.js';
-import {availability,onNextFrame} from './control-state.js';
+import {availability,closeMapPopovers,installThemeChoices,installToolRoller,onNextFrame} from './control-state.js';
 import {packStatus,packAction,packOutcome,downloadPack,listPacks,routeDownloads,runRouteDownload,PACK_LAYERS,packTiles,estimateBytes,MAX_TILES} from '/packs.js';
 import {deepLinkFit,offlineDatabase} from '/account.js';
 import {savedForecast,unreachable,serverDown} from '/offline-forecast.js';
 import {elevationAt} from '/dem.js';
-import {deviceMenu,PHONE} from '/devices.js';
+import {deviceMenu,deviceSettings,PHONE} from '/devices.js';
 import {ask,askDelete} from '/ask.js';
-import {onHold} from '/hold.js';
 import {exportKML} from './interchange.js';
 import {permitsAccordion,permitPoints,permitQuery,tripOf} from '/permits.js';
 // Map-first shell: full-screen map, floating controls, one bottom sheet, bottom tab bar.
 // app.js owns route state; this module only arranges and drives the existing panels.
-import {distance,decimate,trackSegments,trackDistance,pausedMs,activityStats,laneRuns,smoothTrack,watchTwin,withTwinTrack} from '/geo.js';
-import {geometryKey,routeIndex,sameRoute,matchRoute} from '/nav.js';
+import {distance,decimate,walkedSegments,trackSegments,trackDistance,recordedProfile,pausedMs,activityStats,laneRuns,smoothTrack,watchTwin,withTwinTrack} from '/geo.js';
+import {geometryKey,routeIndex,sameRoute,matchRoute,returnLegIndex,nativeRouteId} from '/nav.js';
 import {trimActivity,trimRange} from '/trim.js';
 import {playbackTimeline,positionAt,playable,SPEEDS,clock} from '/playback.js';
 import {installKeys} from '/keys.js';
 import {tipsOn,setTips} from '/tips.js';
 import {describeTrack} from '/routing.js';
-import {forgottenResumes,assumedLines} from '/bridge.js';
+import {forgottenResumes,gpsBlips,assumedLines} from '/bridge.js';
 import {composeName,hasAutomaticName,destinationOf,pathLength,routeShape,routingFromTrail,flatten,unshare} from '/route-edit.js';
 // A computer (wide screen, mouse or trackpad): no hike recording there, unless one from this browser awaits recovery.
 const noRecording=()=>matchMedia('(min-width:700px) and (hover:hover) and (pointer:fine)').matches&&!document.body.matches('.recording,.pending-recording');
-import {units,unitsChoice,setUnits,formatTemperature,formatDistance,formatElevation,elevationValue,elevationUnit} from '/units.js';
+import {units,unitsChoice,setUnits,formatTemperature,formatDistance,formatLength,formatElevation,elevationValue,elevationUnit} from '/units.js';
 import {suggestRows,rankSuggestions,tileSuggestions,iconSVG as suggestIcon,ICONS as SUGGEST_ICONS,CATEGORIES as SUGGEST_LABELS,ZOOM as SUGGEST_ZOOM,metres as suggestMetres,parseCoordinates,isLakeQuery,nearestFirst} from '/search-suggest.js';
 
 const $=id=>document.getElementById(id);
@@ -80,7 +80,7 @@ export function pointForecast(api,p,time,setStart,setLabel='Set as hike start ti
     let z;
     // With no server, the height comes from saved terrain tiles and the weather from the forecast saved with the map.
     try{z=await pointElevation(api,p);if(!Number.isFinite(z))throw Error();
-      const ft=Math.round(z*3.28084).toLocaleString()+' ft',m=Math.round(z).toLocaleString()+' m';
+      const ft=Math.round(z/0.3048).toLocaleString()+' ft',m=Math.round(z).toLocaleString()+' m';
       height.replaceChildren(el('strong',{textContent:units()==='metric'?m:ft}));
     }catch{if(box.isConnected){height.textContent='Elevation unavailable';failed('Weather needs the elevation.');}return;}
     if(!box.isConnected)return;
@@ -228,7 +228,15 @@ export function installShell(ctx){
   // On a phone, going between a list and a route's page morphs the tab bar into that page's row of actions and back
   // (the browser animates one into the other: see view-transition-name in style.css).
   const stillMotion=matchMedia('(prefers-reduced-motion: reduce)'),barPages=['detail','routes','offline','settings'];
+  // This phone's id for sending it routes: the iPhone app's own (plannerBoot.deviceId), else one kept by the planner.
+  const DEVICE_KEY='route-crafter-device';
+  function deviceId(){if(!/RouteCrafterApp\//.test(navigator.userAgent))return null;const own=window.plannerBoot?.deviceId;if(own&&/^[a-zA-Z0-9_-]{8,64}$/.test(own))return own;
+    try{let id=localStorage.getItem(DEVICE_KEY);if(!id){id=crypto.randomUUID().replaceAll('-','');localStorage.setItem(DEVICE_KEY,id);}return id;}catch{return null;}}
   function open(name,opts={}){
+    // In the iPhone app, Record opens the app's own Record screen: the start pane (a nearby route or a free hike, then
+    // Start), or the hike already recording there or on the Watch. The browser's Record page is only for the browser.
+    const app=/RouteCrafterApp\//.test(navigator.userAgent)&&window.webkit?.messageHandlers?.routecrafter;
+    if(app&&name==='activities'){try{app.postMessage({type:'tab',tab:'record'});}catch{}return;}
     const generation=navigateAway(),apply=()=>{if(generation===navigation)openNow(name,opts);};
     if(!desktop.matches&&document.startViewTransition&&!stillMotion.matches&&(page==='detail')!==(name==='detail')&&barPages.includes(name)&&barPages.includes(page)){
       document.documentElement.dataset.vt=name==='detail'?'in':'out';// the page slides in from the right, and back out to the left
@@ -245,7 +253,7 @@ export function installShell(ctx){
     if(name==='activities')requestAnimationFrame(()=>requestAnimationFrame(measureCard));
     if(name==='activities')updateNav();
     if(name==='routes')loadShared();
-    if(name==='settings')loadGroupSettings();
+    if(name==='settings'){loadGroupSettings();deviceSettings($('device-list'),{api:ctx.api,toast,ask,current:deviceId()});}
     if(name==='select')renderSelect(true);
   }
   $('tips-toggle').checked=tipsOn();$('tips-toggle').onchange=e=>setTips(e.target.checked);
@@ -273,11 +281,11 @@ export function installShell(ctx){
   // app.js switches panels itself (new route, GPX import, opening a route); keep the sheet in step.
   window.addEventListener('tabchange',e=>{const name=e.detail;if(!switching&&['plan','routes','activities'].includes(name)){navigateAway();title.textContent={plan:'Edit route',routes:'My Content',activities:'Record'}[name];show(name);}});
   window.addEventListener('close-detail',()=>{if(page==='detail')close();});
-  window.addEventListener('open-detail',e=>{if(page==='plan'){e.stopImmediatePropagation();toast('You’re editing a route. Tap × to finish, then open it.');return;}// editing ends only with ×
+  window.addEventListener('open-detail',e=>{if(page==='plan'){e.stopImmediatePropagation();toast('Close the planner with × first.');return;}// editing ends only with ×
     const {item,activity,fit}=e.detail;open('detail',{from:page,size:'half',present:()=>{if(!desktop.matches)setState('half');renderDetail(item,activity,fit);}});});
   function openPoi({poi,data,forecast,control},back){
     if(page==='plan'||ctx.getDoc()?._editing){
-      control?.abort();toast('You’re editing a route. Tap × to finish, then open it.');return;
+      control?.abort();toast('Close the planner with × first.');return;
     }
     if(!back){
       const origin=page,detail=detailItem;
@@ -330,7 +338,7 @@ export function installShell(ctx){
     if(page==='plan'){const d=ctx.getDoc(),item=d.updatedAt&&!d.draft&&ctx.getRoutes().find(r=>r.id===d.id);
       if(item){close();return window.dispatchEvent(new CustomEvent('open-detail',{detail:{item,activity:false}}));}return open('routes');}
     open(previous||'routes');};
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){if(!closePopovers()&&state!=='closed'&&page!=='plan')close();}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){if(closePopovers({restoreFocus:true}))e.preventDefault();else if(state!=='closed'&&page!=='plan')close();}});
 
   // Drag the grip or header between peek, half and full (phones only).
   let drag=null;
@@ -403,18 +411,9 @@ export function installShell(ctx){
           tools.setAttribute('aria-label',`${name}. Swipe or use the arrow keys for ${other}`);tools.setAttribute('aria-roledescription','tool switcher');tools.title=`${name} (swipe for ${other})`;
           if(dir){tools.classList.remove('jiggle');void tools.offsetWidth;tools.classList.add('jiggle');}};
         const busy=()=>bar.classList.contains('merging')||bar.classList.contains('splitting')||bar.classList.contains('fading');tools.addEventListener('animationend',()=>tools.classList.remove('jiggle'));
-        // Flipping to a face starts it once the flipping stops: no second tap. Work in progress (points already placed
-        // with another tool) is never thrown away by a flip; then the face waits for a tap as before.
-        let settle=null;const KIND={measure:'line',area:'area',waypoint:'waypoint'};
-        const startFace=()=>{settle=null;if(busy()||y0!==null)return;const d=ctx.tools.drawing?.(),k=ROLL[at][0];if(d?.type===KIND[k]||d?.points)return;createActions[k]();};
-        const roll=dir=>{if(busy())return;at=(at+dir+ROLL.length)%ROLL.length;try{localStorage.setItem('route-crafter-roll',ROLL[at][0]);}catch{}show(dir);clearTimeout(settle);settle=setTimeout(startFace,450);};
-        show();let y0=null,rolled=false;
-        tools.addEventListener('pointerdown',e=>{y0=e.clientY;rolled=false;tools.setPointerCapture?.(e.pointerId);});
-        tools.addEventListener('pointermove',e=>{if(y0===null||rolled)return;const dy=e.clientY-y0;if(Math.abs(dy)>=18){roll(dy<0?1:-1);rolled=true;}});
-        const end=()=>{y0=null;setTimeout(()=>{rolled=false;},0);if(rolled&&!settle)settle=setTimeout(startFace,250);};tools.addEventListener('pointerup',end);tools.addEventListener('pointercancel',end);
-        tools.addEventListener('wheel',e=>{e.preventDefault();if(Math.abs(e.deltaY)>4)roll(e.deltaY>0?1:-1);},{passive:false});
-        tools.addEventListener('keydown',e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();roll(e.key==='ArrowUp'?1:-1);}});
-        tools.onclick=e=>{if(rolled||busy()){rolled=false;e.preventDefault();return;}createActions[ROLL[at][0]]();};}
+        const roll=dir=>{if(busy())return;at=(at+dir+ROLL.length)%ROLL.length;try{localStorage.setItem('route-crafter-roll',ROLL[at][0]);}catch{}show(dir);};
+        show();
+        installToolRoller(tools,roll,()=>{if(!busy())createActions[ROLL[at][0]]();});}
       // Panning the map while viewing folds it again (a tool in use, or planning, keeps it open).
       map.on('dragstart',()=>{if(page!=='plan')fold(false);});window.addEventListener('map-focus',()=>{if(page!=='plan')fold(false);});// 3D: map-focus on a user's move
       // The planner always shows the whole bar: open it there (whichever way the planner opened), so closing it folds
@@ -424,9 +423,23 @@ export function installShell(ctx){
   // Phones: the planner's tools in a dock under the pane's body (index.html #plan-dock), so they stay put while the pane
   // is dragged and everything else is revealed above them; on wider screens they go back into the planner.
   {const dock=$('plan-dock'),actions=document.querySelector('#editor .route-actions'),save=$('save');
-    if(dock&&actions&&save){const home=document.createComment('route tools'),homeSave=document.createComment('save');actions.before(home);save.before(homeSave);
-      const place=()=>{if(desktop.matches){home.after(actions);homeSave.after(save);}else dock.append(actions,save);};
-      place();desktop.addEventListener('change',place);}}
+    if(dock&&actions&&save){
+      const home=document.createComment('route tools'),homeSave=document.createComment('save');
+      const menu=$('dock-options'),extra=[$('reverse'),$('out-back'),$('fit')];
+      actions.before(home);save.before(homeSave);
+      const closeMenu=()=>{menu.hidden=true;$('dock-more').setAttribute('aria-expanded','false');};
+      const place=()=>{
+        closeMenu();
+        if(desktop.matches){
+          $('clear-route').before(...extra);home.after(actions);homeSave.after(save);
+        }else{
+          dock.prepend(actions);menu.append(...extra);dock.append(save);
+        }
+      };
+      menu.addEventListener('click',e=>{if(e.target.closest('button')){closeMenu();$('dock-more').focus({preventScroll:true});}});
+      window.addEventListener('sheetstate',closeMenu);
+      place();desktop.addEventListener('change',place);
+    }}
   addEventListener('resize',()=>{if(state!=='closed')setState(state);});
 
   // ---- Tab bar ----
@@ -435,6 +448,7 @@ export function installShell(ctx){
   // While a hike records, the folded button is the red Navigate button: it opens the active hike.
   function paintTabHandle(){
     const openMenu=document.body.classList.contains('tabs-open'),recording=document.body.classList.contains('recording')&&state==='closed';
+    $('tab-handle').title=openMenu?'Close menu':recording?'Open recording':'Menu';
     $('tab-handle').setAttribute('aria-label',openMenu?'Hide the main menu':recording?'Open recording':'Show the main menu');
   }
   function foldTabs(){document.body.classList.remove('tabs-open');paintTabHandle();}
@@ -442,20 +456,24 @@ export function installShell(ctx){
   window.addEventListener('pagechange',foldTabs);window.addEventListener('sheetstate',paintTabHandle);
   document.addEventListener('pointerdown',e=>{if(document.body.classList.contains('tabs-open')&&!e.target.closest('.tabbar'))foldTabs();},true);
   document.querySelectorAll('.tabbar [data-tab]').forEach(b=>b.onclick=()=>{const name=b.dataset.tab;if(page===name&&state!=='closed'&&state!=='peek')return close();open(name);});
-  document.querySelectorAll('[data-open-page]').forEach(b=>b.onclick=()=>{open(b.dataset.openPage,{size:'full'});const section=b.dataset.section&&document.querySelector(`[data-section="${b.dataset.section}"]:not([data-open-page])`);section?.scrollIntoView({block:'start'});});
-  document.querySelectorAll('[data-content-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-content-tab]').forEach(t=>{t.classList.toggle('selected',t===b);t.setAttribute('aria-selected',String(t===b));});document.querySelectorAll('[data-content-pane]').forEach(p=>p.hidden=p.dataset.contentPane!==b.dataset.contentTab);if(b.dataset.contentTab==='markups')tools.refresh().catch(()=>{});if(b.dataset.contentTab==='shared')loadShared();});
+  window.addEventListener('open-devices',()=>{closePopovers();open('settings',{size:'full'});requestAnimationFrame(()=>$('device-list').previousElementSibling?.scrollIntoView({block:'start'}));});
+  document.querySelectorAll('[data-open-page]').forEach(b=>b.onclick=()=>{closePopovers();open(b.dataset.openPage,{size:'full'});const section=b.dataset.section&&document.querySelector(`[data-section="${b.dataset.section}"]:not([data-open-page])`);section?.scrollIntoView({block:'start'});});
+  document.querySelectorAll('[data-content-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-content-tab]').forEach(t=>{t.classList.toggle('selected',t===b);t.setAttribute('aria-selected',String(t===b));});document.querySelectorAll('[data-content-pane]').forEach(p=>p.hidden=p.dataset.contentPane!==b.dataset.contentTab);$('library-actions').hidden=b.dataset.contentTab==='shared';if(b.dataset.contentTab==='markups')tools.refresh().catch(()=>{});if(b.dataset.contentTab==='shared')loadShared();});
 
   // ---- Popovers: mode chip, create menu, layers ----
-  const popovers=[['mode-tool','mode-menu'],['layers-button','layers-popover']];
-  function closePopovers(except){let closed=false;for(const [b,p] of popovers){if(p===except)continue;if(!$(p).hidden)closed=true;$(p).hidden=true;$(b).setAttribute('aria-expanded','false');}return closed;}
-  window.addEventListener('dismiss-map-popover',e=>{if(popovers.some(([,p])=>!$(p).hidden&&$(p).getClientRects().length)&&closePopovers())e.preventDefault();});
-  for(const [b,p] of popovers)$(b).onclick=e=>{e.stopPropagation();const opening=$(p).hidden;closePopovers(p);$(p).hidden=!opening;$(b).setAttribute('aria-expanded',String(opening));if(opening)$(p).querySelector('button,label')?.focus();};
+  const popovers=[[$('mode-tool'),$('mode-menu')],[$('layers-button'),$('layers-popover')],[$('dock-more'),$('dock-options')]];
+  const closePopovers=options=>closeMapPopovers(popovers,options);
+  window.addEventListener('dismiss-map-popover',e=>{if(popovers.some(([,panel])=>!panel.hidden&&panel.getClientRects().length)&&closePopovers())e.preventDefault();});
+  for(const [button,panel] of popovers)button.onclick=e=>{e.stopPropagation();const opening=panel.hidden;closePopovers({except:panel});panel.hidden=!opening;button.setAttribute('aria-expanded',String(opening));if(opening)panel.querySelector('button,label')?.focus();};
   document.addEventListener('click',e=>{if(e.target.closest('.popover,[aria-haspopup]'))return;if(closePopovers()&&e.target.closest('#map,#map3d')){e.stopPropagation();e.preventDefault();}},true);
 
   const snap=$('snap-mode');
   // The toolbar's draw-mode button shows the current mode's icon; its menu lists all three.
-  const syncMode=()=>{const item=document.querySelector(`#mode-menu [data-snap="${snap.value}"]`);if(item){$('mode-tool-icon').innerHTML=item.querySelector('svg').outerHTML;$('mode-tool').setAttribute('aria-label','Drawing: '+item.querySelector('b').textContent);}document.querySelectorAll('#mode-menu [data-snap]').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.snap===snap.value)));};
-  document.querySelectorAll('#mode-menu [data-snap]').forEach(b=>b.onclick=()=>{const quiet=!!document.body.dataset.legSelected;snap.value=b.dataset.snap;snap.dispatchEvent(new CustomEvent('change',{detail:{apply:true}}));syncMode();closePopovers();if(!quiet)toast({snap:'New segments follow mapped trails and trails you have hiked.',point:'New segments are straight lines.',trace:matchMedia('(pointer: coarse)').matches?'Trace: drag along the trail you see. Two fingers move the map.':'Trace: drag along the trail. Hold Space to move the map.'}[snap.value]);});
+  const shortMode={snap:'Snap',point:'Straight',trace:'Trace'};
+  const syncMode=()=>{const item=document.querySelector(`#mode-menu [data-snap="${snap.value}"]`);if(item){$('mode-tool-label').textContent=shortMode[snap.value];$('mode-tool-icon').innerHTML=item.querySelector('svg').outerHTML;$('mode-tool').setAttribute('aria-label',item.querySelector('b').textContent+' drawing mode');$('mode-tool').dataset.tip=item.querySelector('b').textContent;}document.querySelectorAll('#mode-menu [data-snap]').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.snap===snap.value)));};
+  document.querySelectorAll('#mode-menu [data-snap]').forEach(b=>b.onclick=()=>{snap.value=b.dataset.snap;snap.dispatchEvent(new Event('change'));closePopovers();$('mode-tool').focus({preventScroll:true});});
+  // Toolbar tools show their name as a tooltip on hover (style.css), not the browser's delayed title box.
+  document.querySelectorAll('.tools-bar button[title]').forEach(b=>{b.dataset.tip??=b.title;b.removeAttribute('title');});
   syncMode();snap.addEventListener('change',syncMode);// any change (the + button, keys) shows on the mode button
 
   // Record a hike: one tap starts recording. In the app the iPhone records (background GPS, route alerts for the open,
@@ -464,11 +482,12 @@ export function installShell(ctx){
   async function recordHike(){
     if(!embedded&&$('record').disabled)return;
     if(!embedded&&document.body.matches('.recording,.pending-recording'))return open('activities');
-    if(embedded&&phoneRecording)return native({type:'tab',tab:'record'});
+    // A hike already recording (on this phone or the Watch): show it, never start another.
+    if(embedded&&(phoneRecording||watchRecording))return native({type:'tab',tab:'record'});
     const d=ctx.recordingRoute(),far=!!d&&navMatch(d)?.offRoute>5000;
     if(embedded){
       // No saved route chosen (an unsaved draft too): a free hike.
-      const routeId=(watchRecording?watchRecording.routeId:d?.id)??null;
+      const routeId=(watchRecording?watchRecording.routeId:nativeRouteId(d))??null;
       return native({type:'tab',tab:'record',routeId,start:true,confirmWatch:!!watchRecording,farRoute:!watchRecording&&far&&!!d?.id});
     }
     if(far&&!await ask({title:'Follow this distant route?',message:'The route is over 5 km away. Choose Free hike or pick a nearby route in Record.',confirm:'Follow anyway',cancel:'Choose a hike'})){
@@ -651,6 +670,7 @@ export function installShell(ctx){
   }
   // Red-light night mode is for hiking after dark: available only while a hike is recording, off when it ends.
   let phoneRecording=!!window.plannerBoot?.recording,watchRecording=window.plannerBoot?.watch||null;
+  let returnLeg=window.plannerBoot?.returnLeg;
   let recordingNow=phoneRecording||!!watchRecording;
   $('record').onclick=e=>/Recover|Retry|Stop|Finish/.test($('record').textContent)?browserRecord?.(e):recordHike();
   $('native-record').onclick=recordHike;
@@ -674,35 +694,25 @@ export function installShell(ctx){
   const THEME_KEY='route-crafter-theme',darkQuery=matchMedia('(prefers-color-scheme: dark)');
   const themePref=()=>{try{return localStorage.getItem(THEME_KEY)||window.plannerBoot?.appearance||'auto';}catch{return window.plannerBoot?.appearance||'auto';}};
   let lastAppearance=routeTheme();
+  const paintThemeChoices=installThemeChoices(document.querySelectorAll('[data-theme-choice]'),choice=>{
+    try{localStorage.setItem(THEME_KEY,choice);}catch{}
+    applyTheme();
+  });
   function applyTheme(){const pref=themePref(),dark=pref==='dark'||(pref==='auto'&&darkQuery.matches),night=document.body.classList.contains('night');
     document.body.classList.toggle('dark',dark&&!night);
     const appearance=routeTheme();
     if(appearance!==lastAppearance){lastAppearance=appearance;window.dispatchEvent(new CustomEvent('themechange'));}if(embedded)native({type:'appearance',choice:pref});if(!night)theme?.setAttribute('content',dark?'#0f1311':'#173e36');
-    document.querySelectorAll('[data-theme-choice] [data-theme]').forEach(b=>{const on=b.dataset.theme===pref;b.classList.toggle('selected',on);b.setAttribute('aria-checked',String(on));});}
-  document.querySelectorAll('[data-theme-choice] [data-theme]').forEach(b=>b.onclick=()=>{try{localStorage.setItem(THEME_KEY,b.dataset.theme);}catch{}applyTheme();});
+    paintThemeChoices(pref);}
   darkQuery.addEventListener('change',applyTheme);
-  // The map layers popover's one Appearance button: its icon shows the choice (sun, moon, or half and half for the
-  // device's own setting). A tap goes on to the next; a hold (or right-click) lists all three.
-  {const ICONS={auto:'<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',light:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',dark:'<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'};
-    const NAMES={auto:'System',light:'Light',dark:'Dark'},ORDER=['auto','light','dark'],svg=t=>`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[t]}</svg>`;
-    const button=$('theme-cycle'),menu=$('theme-menu');
-    const choose=t=>{try{localStorage.setItem(THEME_KEY,t);}catch{}applyTheme();show();};
-    const closeMenu=()=>{menu.hidden=true;button.setAttribute('aria-expanded','false');};
-    function show(){const t=themePref();button.innerHTML=svg(t);button.setAttribute('aria-label',say(`Appearance: ${NAMES[t]}. Tap to change, hold for all options`));$('theme-name').textContent=NAMES[t];
-      menu.querySelectorAll('[data-theme]').forEach(b=>{b.innerHTML=svg(b.dataset.theme)+NAMES[b.dataset.theme];b.setAttribute('aria-checked',String(b.dataset.theme===t));});}
-    button.onclick=()=>{if(!menu.hidden)return closeMenu();choose(ORDER[(ORDER.indexOf(themePref())+1)%ORDER.length]);};
-    onHold(button,()=>{menu.hidden=false;button.setAttribute('aria-expanded','true');menu.querySelector('[aria-checked="true"]')?.focus();});
-    menu.querySelectorAll('[data-theme]').forEach(b=>b.onclick=()=>{choose(b.dataset.theme);closeMenu();button.focus();});
-    menu.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();closeMenu();button.focus();}});
-    document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!menu.contains(e.target)&&e.target!==button&&!button.contains(e.target))closeMenu();},true);
-    // Settings › Appearance changes it too.
-    document.querySelectorAll('#theme-choice [data-theme]').forEach(b=>b.addEventListener('click',show));darkQuery.addEventListener('change',show);show();}
   function setNight(on,announce,tellApp=false){on=on&&recordingNow;if(embedded&&tellApp)native({type:'night',on});document.documentElement.classList.remove('night-boot');document.body.classList.toggle('night',on);if(on)theme?.setAttribute('content','#000000');applyTheme();$('night-toggle').setAttribute('aria-pressed',String(on));if(announce)toast(on?'Night mode on: red light only.':'Night mode off.');}
   applyTheme();
   $('night-toggle').onclick=()=>setNight(!document.body.classList.contains('night'),true,true);
   try{localStorage.removeItem(nightKey);}catch{}setNight(!!window.plannerBoot?.night);
   if(embedded){document.body.classList.toggle('recording',recordingNow);paintTabHandle();$('night-toggle').hidden=!recordingNow;showPairedRecording();}
-  window.addEventListener('recordingchange',e=>{if(embedded&&'phone' in e.detail){phoneRecording=e.detail.phone;watchRecording=e.detail.watch;showPairedRecording();updateNav();}
+  // The app's floating hike chip shows only over the bare map: not while the menu bar or a pane is open.
+  if(embedded){let clear=null;const tell=()=>{const now=document.body.dataset.sheet==='closed'&&!document.body.classList.contains('tabs-open');if(now!==clear){clear=now;native({type:'mapClear',clear:now});}};
+    new MutationObserver(tell).observe(document.body,{attributes:true,attributeFilter:['class','data-sheet']});tell();}
+  window.addEventListener('recordingchange',e=>{if(embedded&&'phone' in e.detail){phoneRecording=e.detail.phone;watchRecording=e.detail.watch;returnLeg=e.detail.returnLeg;showPairedRecording();updateNav();}
     recordingNow=!!e.detail.active||phoneRecording||!!watchRecording;document.body.classList.toggle('recording',recordingNow);paintTabHandle();$('night-toggle').hidden=!recordingNow;
     if(!recordingNow&&document.body.classList.contains('night')){setNight(false);toast('Recording ended. Night mode off.');}});
   // Inside the iPhone app the hike records natively: the app sends recordingchange, and nightchange when night mode is
@@ -723,7 +733,7 @@ export function installShell(ctx){
   document.querySelectorAll('[data-units]').forEach(b=>b.onclick=()=>{setUnits(b.dataset.units);syncUnits();});
   if(embedded)document.querySelectorAll('[data-units="device"]').forEach(b=>{b.textContent='iPhone';b.title='Same as this iPhone';});
   syncUnits();window.addEventListener('unitschoicechange',syncUnits);
-  window.addEventListener('unitschange',()=>{if(page==='detail'&&detailItem){if(detailItem.activity==='poi')detailItem.draw();else if(detailItem.activity==='markups')renderWaypoint(detailItem.item);else renderDetail(detailItem.item,detailItem.activity);}updateNav();});
+  window.addEventListener('unitschange',()=>{if(page==='detail'&&detailItem){if(detailItem.activity==='poi')detailItem.draw();else if(detailItem.activity==='markups')renderWaypoint(detailItem.item);else renderDetail(detailItem.item,detailItem.activity,false);}updateNav();});
   // Suggestions came or were decided while one of your routes' pages is open: its note follows.
   // Only when that route's own activity changed (the page keeps its scroll otherwise).
   let shownActivity='';window.addEventListener('activitychange',()=>{if(page==='detail'&&detailItem)paintChip(detailItem.item,detailItem.activity);if(page!=='detail'||!detailItem||detailItem.activity||detailItem.item.sharedBy)return;
@@ -801,9 +811,23 @@ export function installShell(ctx){
     title.replaceChildren(input);
   }
   // Where it starts, to read out or paste elsewhere.
-  function coordsRow(item){const label=b=>{b.setAttribute('aria-label','Copy coordinates');return b;};const p=item.points?.[0];if(!p)return null;const text=`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
-    return el('div',{className:'fact-row'},el('span',{className:'fact-label',textContent:item.startedAt?'Start':'Coordinates'}),el('span',{className:'fact-value',textContent:text}),
-      label(Object.assign(el('button',{type:'button',className:'icon-button copy-button',title:'Copy coordinates',onclick:async()=>{try{await navigator.clipboard.writeText(text);toast('Coordinates copied');}catch{toast(text);}}}),{innerHTML:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>'})));}
+  function coordsRow(item){
+    const p=item.points?.[0];if(!p)return null;
+    const text=`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`,value=el('b',{textContent:text});
+    const copy=el('button',{type:'button',className:'icon copy-icon',ariaLabel:'Copy coordinates, '+text,innerHTML:actionIcon(ICONS.copy)});
+    const status=el('span',{className:'sr-only',role:'status'});status.setAttribute('aria-live','polite');
+    const row=el('div',{className:'waypoint-fact coordinates'},el('span',{textContent:item.startedAt?'Start':'Coordinates'}),value,copy,status);
+    row.onclick=async()=>{
+      status.textContent='';
+      try{await navigator.clipboard.writeText(text);copy.innerHTML=actionIcon(ICONS.done);status.textContent='Copied';}
+      catch{
+        copy.innerHTML=actionIcon(ICONS.copy);
+        const range=document.createRange();range.selectNodeContents(value);
+        const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+      }
+    };
+    return row;
+  }
   // The map frames the route once the panel has reached its new height, gliding there in one move; framing it first
   // and then sliding the panel made the view jump and the panel jitter.
   function fitWhenSettled(){cancelFit?.();const origin=navigation,doc=ctx.getDoc();
@@ -816,6 +840,7 @@ export function installShell(ctx){
   // Downloads run on even if the page closes; a page opened later shows the same progress.
   // A shared route is keyed by its owner too: two people's routes may carry the same id. Own routes keep their bare id.
   const packKey=item=>item.sharedBy?`shared:${item.sharedBy}:${item.id}`:item.id;
+  const offlineSaveFailure=name=>name?`Couldn’t save “${name}” offline`:"Couldn’t save map offline";
   async function saveOffline(item){
     const controller=new AbortController(),key=packKey(item);
     return runRouteDownload(key,item.name,controller,async progress=>{
@@ -825,7 +850,7 @@ export function installShell(ctx){
       const area={route:item.points,buffer:800};let layers=Object.keys(PACK_LAYERS);for(const drop of ['imagery','terrain'])if(packTiles(area,layers).length>MAX_TILES)layers=layers.filter(l=>l!==drop);
       if(packTiles(area,layers).length>MAX_TILES)throw Error('Too long for one offline map. Save it in parts.');
       const est=await navigator.storage?.estimate?.().catch(()=>null);if(!old?.urls?.length&&est&&est.quota-est.usage<estimateBytes(packTiles(area,layers))*1.2)throw Error('Not enough storage on this device for this map.');
-      if(layers.length<3)toast(`Long route: saving ${layers.map(l=>PACK_LAYERS[l].label).join(' and ')} only.`);
+      if(layers.length<3)toast(`Saving ${layers.map(l=>PACK_LAYERS[l].label).join(' + ')} only.`);
       return downloadPack({name:old?.name||item.name,area,layers,routeId:key,routeUpdatedAt:item.updatedAt,id:old?.id||'route:'+key,previous:old,notes:old?.notes||''},{signal:controller.signal,progress});});
   }
   async function offlineButton(b,item,ICONS){
@@ -844,7 +869,7 @@ export function installShell(ctx){
     b.onclick=async()=>{const job=routeDownloads.get(key);if(job){if(performance.now()-job.started>=800)job.controller.abort();return;}
       if(b.classList.contains('saved'))return open('offline');
       saveOffline(item).then(pack=>toast(packOutcome(pack)),
-        e=>toast(e.name==='AbortError'?'Download stopped.':e.message));};
+        e=>toast(e.name==='AbortError'?'Download stopped.':e instanceof TypeError?offlineSaveFailure(item.name):e.message));};
     // A page reopened while its download runs follows the same progress. The button is mounted after this runs.
     b.dataset.routePack=key;b.addEventListener('pack-refresh',show);requestAnimationFrame(show);}
   window.addEventListener('route-pack-progress',({detail:{id}})=>{
@@ -859,29 +884,31 @@ export function installShell(ctx){
       send:async d=>{await ctx.api(`devices/${d.id}/send`,'POST',{route:item.id});return `Sent to your ${d.name}`;}});}
   // In the iPhone app: routes sent from a computer are saved offline whenever the app opens or comes back to the front.
   if(/RouteCrafterApp\//.test(navigator.userAgent)){
-    const KEY='route-crafter-device';let id=null;try{id=localStorage.getItem(KEY);if(!id){id=crypto.randomUUID().replaceAll('-','');localStorage.setItem(KEY,id);}}catch{}
+    // The app's own id for this phone (stable across reinstalls and server addresses); the planner's older stored id is
+    // handed over once, so the server folds that entry into this one.
+    let id=deviceId(),replaces=null;try{const kept=localStorage.getItem(DEVICE_KEY);if(window.plannerBoot?.deviceId&&kept&&kept!==id)replaces=kept;localStorage.setItem(DEVICE_KEY,id);}catch{}
     // A route already saved since its last edit is not downloaded again. A failure is told once per launch and retried
     // the next time the app opens or reconnects.
     let syncing=false;const told=new Set(),done=(route,sent)=>ctx.api(`devices/${id}/done`,'POST',{route,sent}).catch(()=>{});
     const fail=(route,text)=>{if(!told.has(route)){told.add(route);toast(text);}};
     const sync=async()=>{if(!id||syncing||navigator.onLine===false)return;syncing=true;
-      try{const {pending}=await ctx.api('devices','POST',{id,name:/iPad/.test(navigator.userAgent)?'iPad':'iPhone'});let saved=false;
+      try{const {pending}=await ctx.api('devices','POST',{id,name:/iPad/.test(navigator.userAgent)?'iPad':'iPhone',...(replaces?{replaces}:{})});replaces=null;let saved=false;
         for(const {route,area,sent} of pending){if(routeDownloads.has(route))continue;
           // A map area on its own: saved under the id it was sent with, once.
           if(area){const old=(await listPacks().catch(()=>[])).find(p=>p.id===route);
-            if(packStatus(old)!=='complete'){toast(`Saving “${area.name}” for offline use…`);let pack;
-              try{pack=await runRouteDownload(route,area.name,new AbortController(),progress=>downloadPack({name:area.name,area:{bounds:area.bounds},layers:area.layers,id:route,previous:old},{progress}));}catch(e){fail(route,`“${area.name}” could not be saved offline: ${e.message}`);continue;}
-              if(packStatus(pack)!=='complete'){fail(route,`“${area.name}” could not be saved offline: ${pack.failed} of ${pack.tiles} map tiles failed. It will try again next time.`);continue;}
-              toast(`“${area.name}” is now available offline. It is in Offline maps.`);}
+            if(packStatus(old)!=='complete'){let pack;
+              try{pack=await runRouteDownload(route,area.name,new AbortController(),progress=>downloadPack({name:area.name,area:{bounds:area.bounds},layers:area.layers,id:route,previous:old},{progress}));}catch{fail(route,offlineSaveFailure(area.name));continue;}
+              if(packStatus(pack)!=='complete'){fail(route,`${pack.failed}/${pack.tiles} tiles missing. Will retry.`);continue;}
+              toast(packOutcome(pack));}
             await done(route,sent);continue;}
           let item;try{item=await ctx.api('routes/'+route);}catch(e){if(e.status===404)await done(route,sent);continue;}
           const old=(await listPacks().catch(()=>[])).find(p=>p.routeId===route);
           if(packStatus(old,item.updatedAt)!=='complete'){
-            toast(`Saving “${item.name}” for offline use…`);let pack;
-            try{pack=await saveOffline(item);}catch(e){fail(route,`“${item.name}” could not be saved offline: ${e.message}`);continue;}
-            if(packStatus(pack)!=='complete'){fail(route,`“${item.name}” could not be saved offline: ${pack.failed} of ${pack.tiles} map tiles failed. It will try again next time.`);continue;}
+            let pack;
+            try{pack=await saveOffline(item);}catch{fail(route,offlineSaveFailure(item.name));continue;}
+            if(packStatus(pack)!=='complete'){fail(route,`${pack.failed}/${pack.tiles} tiles missing. Will retry.`);continue;}
             markNew(route,'sent');
-            toast(pack.failed?`“${item.name}” is available offline; ${pack.failed} map tiles could not be downloaded.`:`“${item.name}” is now available offline.`);saved=true;}
+            toast(packOutcome(pack));saved=true;}
           await done(route,sent);}
         // The route itself joins the library kept on the phone, so it opens with no signal too.
         if(saved)await ctx.refresh().catch(()=>{});}
@@ -893,11 +920,47 @@ export function installShell(ctx){
     // Just a people icon (the green dot when planned live together); the words are for VoiceOver and the tooltip.
     chip.hidden=!label;chip.innerHTML=label?'<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="9" cy="8" r="3.6"/><path d="M2 19.5c0-3.9 3.1-6.5 7-6.5s7 2.6 7 6.5z"/><circle cx="16.8" cy="9" r="2.9" opacity=".6"/><path d="M17.5 19.5h4.5c0-3.2-2.2-5.4-5.2-5.6 1.4 1.4 2.4 3.4 2.4 5.6z" opacity=".6" transform="translate(-1.7 0)"/></svg>':'';
     chip.setAttribute('aria-label',label);chip.title=label;chip.setAttribute('role','img');chip.classList.toggle('live',together);}
+  // Route, hike and bookmark detail panes share the same action bar.
+  const ICONS={track:'<circle cx="6" cy="18" r="2"/><path d="M8 18h5a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h4"/><path d="M16 3.5v5l4-2.5z" fill="currentColor"/>',play:'<path d="M8 5.5v13l10-6.5z"/>',trim:'<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5 20 17M8 16.5 20 7"/>',edit:'<path d="M15 4.5a2.1 2.1 0 0 1 3 3L8 17.5 4 19l1.5-4z"/><path d="M13.5 6l3 3"/>',
+    share:'<circle cx="17" cy="5" r="2.5"/><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="19" r="2.5"/><path d="m9.2 10.8 5.6-3.4M9.2 13.2l5.6 3.4"/>',gpx:'<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>',
+    copy:'<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/>',delete:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+    map:'<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/>',offline:'<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>',done:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',save:'<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',more:'<circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/>',directions:'<path d="m12 2 10 10-10 10L2 12zM8 15v-4h8m-3-3 3 3-3 3"/>',phone:PHONE};
+  const roundAction=(label,icon,fn,{primary=false,danger=false}={})=>{const b=el('button',{className:'round-action'+(primary?' primary':'')+(danger?' danger':''),title:label,onclick:fn});b.type='button';
+    b.innerHTML=`<span class="ring">${actionIcon(ICONS[icon])}</span><span class="label"></span>`;b.querySelector('.label').textContent=label;return b;};
+  document.addEventListener('pointerdown',e=>{
+    const menu=document.querySelector('.detail-actions > .detail-more:not([hidden])');
+    if(menu&&!menu.parentElement.contains(e.target)){
+      menu.hidden=true;
+      menu.previousElementSibling.setAttribute('aria-expanded','false');
+    }
+  },true);
+  function detailActions(list){
+    const actions=el('div',{className:'detail-actions'});
+    const shown=list.length>4||list.some(a=>a.danger)?list.filter(a=>!a.danger).slice(0,3):list;
+    const more=list.filter(a=>!shown.includes(a));
+    function bindAction(b,a){
+      if(!a.reason)return;
+      const paint=()=>{const reason=a.reason();availability(b,reason,a.label);b.classList.toggle('primary',!!a.primary&&!reason);};
+      if(a.icon==='track'){b.dataset.trackAction='';b.addEventListener('track-state',paint);}
+      paint();
+    }
+    for(const a of shown){const b=roundAction(a.label,a.icon,a.fn,a),extra=a.setup?.(b);bindAction(b,a);actions.append(b);if(extra instanceof Node)actions.append(extra);}
+    if(more.length){
+      const menu=el('div',{className:'more-menu detail-more',role:'menu',hidden:true});
+      for(const a of more){const b=el('button',{type:'button',role:'menuitem',className:a.danger?'danger':'',onclick:e=>{menu.hidden=true;toggle.setAttribute('aria-expanded','false');a.fn(e);}});
+        b.innerHTML=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[a.icon]}</svg><span></span>`;b.querySelector('span').textContent=a.label;bindAction(b,a);menu.append(b);}
+      const toggle=roundAction('More','more',()=>{menu.hidden=!menu.hidden;toggle.setAttribute('aria-expanded',String(!menu.hidden));});
+      toggle.setAttribute('aria-haspopup','menu');toggle.setAttribute('aria-expanded','false');
+      actions.append(toggle,menu);
+    }
+    return actions;
+  }
   function renderDetail(item,activity,fit=true){
     trimMode(false);// a redrawn hike has no trim controls
     if(page==='detail')detailTitle(item,activity);
     if(pb.item&&pb.item!==item)stopPlayback();
     clearProfileDot();
+    const permitsOpen=detailItem?.item===item&&$('detail-permits')?.querySelector('.permits')?.open;
     detailItem={item,activity};sheet.dataset.detail=activity?'hike':'route';// a recorded hike's pane has its own accent (style.css)
     const origin=navigation,target=$('detail-body');
     const draft=!activity&&!item.sharedBy&&(item.draft||!item.updatedAt),date=new Date(activity?item.startedAt:item.updatedAt),paused=activity&&pausedMs(item)>0;
@@ -911,22 +974,21 @@ export function installShell(ctx){
     const addTile=(label,icon,value,id,wide)=>{const t=tile(label,icon,value,id,wide);const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','20');svg.setAttribute('height','20');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','2');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');svg.innerHTML=TILE_ICONS[icon];t.querySelector('strong').prepend(svg);tiles.append(t);};
     // Average speed uses moving time: elapsed time minus Pause/Resume intervals.
     const hours=(Date.parse(item.endedAt)-Date.parse(item.startedAt)-(activity?pausedMs(item):0))/3600000;
-    addTile('Distance','distance',formatDistance(item.distance),null,true);
+    const detailMetres=activity?trackDistance(item.points,item.pauses):item.distance;
+    if(Number.isFinite(detailMetres))addTile('Distance','distance',formatDistance(detailMetres),null,true);
     addTile('Climb','up','…','detail-gain');addTile('Descent','down','…','detail-loss');
-    if(activity){addTile(paused?'Moving time':'Total time','time',elapsed(item),'detail-time');
-      addTile('Avg speed','speed',hours>0?(units()==='metric'?`${(item.distance/1000/hours).toFixed(1)} km/h`:`${(item.distance/1609.344/hours).toFixed(1)} mph`):'—');
+    if(activity){
+      if(hours>0){
+        addTile(paused?'Moving time':'Total time','time',elapsed(item),'detail-time');
+        if(Number.isFinite(item.distance)){
+          const metric=units()==='metric',speed=detailMetres/(metric?1000:1609.344)/hours;
+          addTile('Avg speed','speed',speed.toFixed(1)+(metric?' km/h':' mph'));
+        }
+      }
       addTile('High point','peak','…','detail-high',true);}
-    else{addTile('Est. time','time','','detail-time');addTile('High point','peak','…','detail-high');}
+    else{addTile('Est. time','time','…','detail-time');addTile('High point','peak','…','detail-high');}
     // Until the elevation arrives: a placeholder the size of the chart (and of each figure below), so nothing jumps.
     const chart=el('div',{className:'profile',id:'detail-profile'},el('div',{className:'skeleton skeleton-chart','aria-label':'Loading elevation profile…',role:'img'}));
-    const actions=el('div',{className:'detail-actions'});
-    // Round labelled actions (the main one filled), all in view under the title.
-    const ICONS={track:'<circle cx="6" cy="18" r="2"/><path d="M8 18h5a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h4"/><path d="M16 3.5v5l4-2.5z" fill="currentColor"/>',play:'<path d="M8 5.5v13l10-6.5z"/>',trim:'<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5 20 17M8 16.5 20 7"/>',edit:'<path d="M15 4.5a2.1 2.1 0 0 1 3 3L8 17.5 4 19l1.5-4z"/><path d="M13.5 6l3 3"/>',
-      share:'<circle cx="17" cy="5" r="2.5"/><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="19" r="2.5"/><path d="m9.2 10.8 5.6-3.4M9.2 13.2l5.6 3.4"/>',gpx:'<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>',
-      copy:'<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/>',delete:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
-      map:'<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/>',offline:'<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19h14"/>',done:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',save:'<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',more:'<circle cx="6" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18" cy="12" r="1.4" fill="currentColor"/>',phone:PHONE};
-    const roundAction=(label,icon,fn,{primary=false,danger=false}={})=>{const b=el('button',{className:'round-action'+(primary?' primary':'')+(danger?' danger':''),title:label,onclick:fn});b.type='button';
-      b.innerHTML=`<span class="ring">${actionIcon(ICONS[icon])}</span><span class="label"></span>`;b.querySelector('.label').textContent=label;return b;};
     const shared=!!item.sharedBy;
     paintChip(item,activity);
     // A draft (never saved) can be saved or discarded; it has no server copy to share or delete.
@@ -950,35 +1012,17 @@ export function installShell(ctx){
     else if(!activity&&!draft)add('Download','offline',()=>{},{setup:b=>offlineButton(b,item,ICONS)});
     // A route shared with you for editing opens in the editor at its latest version; Save writes to the owner's route.
     if(shared&&(item.canEdit||item.canSuggest)&&!activity)add(item.canEdit?'Edit':'Suggest','edit',async()=>{try{const fresh=await ctx.api('collab/'+item.grantId);
-      if(await ctx.openItem(fresh,false,{fit:false})){open('plan');setState('peek');fitIfOffscreen();}}catch(e){toast(e.status===404?'This route is no longer shared with you for editing.':e.message);}});
+      if(await ctx.openItem(fresh,false,{fit:false})){open('plan');setState('peek');fitIfOffscreen();}}catch(e){toast(e.status===404?'Route editing access ended.':e.message);}});
     if(shared){add('Save copy','copy',e=>createOnce(e.currentTarget,'copy',item,id=>saveCopy(item,activity,id)));if(activity&&!desk)add('Track','track',navigate(true),{reason:trackReason});}
     else if(draft){add('Save','save',async()=>{if(await ctx.openItem(item,false,{fit:false})){open('plan');setState('peek');document.getElementById('save')?.click();}},{});add('Edit','edit',async()=>{if(await ctx.openItem(item,false,{fit:false})){open('plan');setState('peek');fitIfOffscreen();}});}
     else{if(!activity)add('Edit','edit',async()=>{if(await ctx.openItem(item,false,{fit:false})){open('plan');setState('peek');fitIfOffscreen();}});add('Share','share',()=>sharePanel(item,activity));
       if(activity&&item.points.length>2)add('Trim','trim',()=>trimPanel(item));}
     add('GPX','gpx',()=>{if(!pointReason())ctx.exportGPX(item);},{reason:pointReason});
     if(!shared)add(draft?'Discard draft':'Delete','delete',async()=>{if(await ctx.deleteItem(item,activity)&&currentDetail(item,origin))open('routes');},{danger:true});
-    const shown=list.length>4?list.slice(0,3):list,more=list.slice(shown.length);
-    function bindAction(b,a){
-      if(!a.reason)return;
-      const paint=()=>{const reason=a.reason();availability(b,reason,a.label);b.classList.toggle('primary',!!a.primary&&!reason);};
-      if(a.icon==='track'){b.dataset.trackAction='';b.addEventListener('track-state',paint);}
-      paint();
-    }
-    for(const a of shown){const b=roundAction(a.label,a.icon,a.fn,a),extra=a.setup?.(b);bindAction(b,a);actions.append(b);if(extra instanceof Node)actions.append(extra);}
-    if(more.length){
-      const menu=el('div',{className:'more-menu',role:'menu',hidden:true});
-      for(const a of more){const b=el('button',{type:'button',role:'menuitem',className:a.danger?'danger':'',onclick:e=>{menu.hidden=true;toggle.setAttribute('aria-expanded','false');a.fn(e);}});
-        b.innerHTML=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[a.icon]}</svg><span></span>`;b.querySelector('span').textContent=a.label;bindAction(b,a);menu.append(b);}
-      const toggle=roundAction('More','more',()=>{menu.hidden=!menu.hidden;toggle.setAttribute('aria-expanded',String(!menu.hidden));});
-      toggle.setAttribute('aria-haspopup','menu');toggle.setAttribute('aria-expanded','false');
-      // A tap anywhere else closes it.
-      const away=e=>{if(!actions.isConnected)return document.removeEventListener('pointerdown',away,true);if(!menu.hidden&&!actions.contains(e.target)){menu.hidden=true;toggle.setAttribute('aria-expanded','false');}};
-      document.addEventListener('pointerdown',away,true);
-      actions.append(toggle,menu);
-    }
-    for(const v of tiles.querySelectorAll('#detail-gain,#detail-loss,#detail-high'))if(v.textContent==='…')v.replaceChildren(el('span',{className:'skeleton skeleton-text','aria-hidden':'true'}),el('span',{className:'sr-only',textContent:'Loading'}));
+    const actions=detailActions(list);
+    for(const v of tiles.querySelectorAll('#detail-gain,#detail-loss,#detail-high,#detail-time'))if(v.textContent==='…')v.replaceChildren(el('span',{className:'skeleton skeleton-text','aria-hidden':'true'}),el('span',{className:'sr-only',textContent:'Loading'}));
     target.replaceChildren(...[
-      el('p',{className:'detail-date',textContent:draft?(item.updatedAt?`Draft · saved automatically ${date.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})}`:'Not saved yet'):date.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})+(item.outAndBack?' · Out & back':'')+(item.folder?` · ${item.folder}`:'')}),
+      el('p',{className:'detail-date',textContent:draft?(item.updatedAt?`Draft · saved automatically ${date.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})}`:'Not saved yet'):date.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})+(activity?(item.elevationSource==='barometer'?' · Barometric elevation':' · Terrain elevation'):'')+(item.outAndBack?' · Out & back':'')+(item.folder?` · ${item.folder}`:'')}),
       activity&&!shared?el('p',{id:'detail-companions',className:'helper',hidden:true}):null,
       // Your route with suggestions waiting: who, how many, and straight to reviewing them.
       !shared&&!activity&&ctx.getActivity?.(item.id)?(()=>{const a=ctx.getActivity(item.id),review=el('button',{type:'button',className:'primary',textContent:'Review'}),c=a.people[0]?.color;review.onclick=()=>window.dispatchEvent(new CustomEvent('edit-route',{detail:{item}}));
@@ -994,15 +1038,24 @@ export function installShell(ctx){
     if(paused)target.append(el('p',{className:'helper',textContent:`Elapsed ${elapsed(item,false)}, including ${duration(pausedMs(item))} paused in ${item.pauses.length} pause${item.pauses.length===1?'':'s'}.`}));
     if(activity&&item.source)target.append(el('p',{className:'helper',textContent:`Recorded with ${{healthkit:'Apple Health',ios:'the iPhone app',browser:'a browser',import:'a GPX import'}[item.source]||item.source}.`}));
     target.append(actions);
-    if(!activity&&item.points?.length>1)showPermits(item);
-    refreshDetailPace();loadProfile(item);showPreview(item,activity,fit);if(!shared)showGrants(item,activity);if(!activity&&!draft)showEdited(item);
+    if(!activity&&item.points?.length>1)showPermits(item,permitsOpen);
+    loadProfile(item);showPreview(item,activity,fit);if(!shared)showGrants(item,activity);if(!activity&&!draft)showEdited(item);
     if(activity&&!shared&&hasAutomaticName(item.name))suggestHikeName(item);
     if(activity){showAssumed(item,shared);if(!shared)showWatchTwin(item);}
     if(activity&&Date.now()-Date.parse(item.endedAt)<6*3600000)finishWeather(item);
   }
-  // The route's permits (public/permits.js): the same accordion as in the editor, read-only here.
-  async function showPermits(item){const box=$('detail-permits');if(!box)return;const trip=tripOf(item,distance(item.points));
-    const paint=st=>{if(detailItem?.item===item)box.replaceChildren(permitsAccordion(st,{trip,route:item,api:ctx.api,onEdit:!item.sharedBy||item.canEdit?()=>window.dispatchEvent(new CustomEvent('edit-route',{detail:{item}})):null}));};
+  // The route's permits (public/permits.js): the same accordion as in the editor. On a route you can change, the trip
+  // length, entry date and entrance are set here too, saved at once (with the version check renames use).
+  async function showPermits(item,open){const box=$('detail-permits');if(!box)return;const trip=tripOf(item,distance(item.points));
+    const editable=!item.sharedBy||item.canEdit;let saving=false;
+    const onChange=editable?async(field,v)=>{if(saving||item[field]===v||(!v&&!(field in item)))return;saving=true;
+      const next={...item};if(v)next[field]=v;else delete next[field];
+      try{const saved=await ctx.api('routes/'+item.id,'PUT',{...next,baseUpdatedAt:item.updatedAt});
+        for(const k of Object.keys(item))if(!(k in saved))delete item[k];Object.assign(item,saved);
+        if(detailItem?.item===item)showPermits(item,true);}
+      catch(e){toast(e.conflict?'This route changed meanwhile. Reopen it to see the latest.':e.message);}
+      finally{saving=false;}}:null;
+    const paint=st=>{if(detailItem?.item===item)box.replaceChildren(permitsAccordion(st,{formatLength,open:box.firstElementChild?.open??open,trip,route:item,api:ctx.api,onChange}));};
     paint({loading:true,items:[]});
     try{const r=await ctx.api('permit-check','POST',permitQuery(item,permitPoints(item.points,item.outAndBack),trip));
       paint(r);}catch{paint({failed:true,items:[]});}}
@@ -1014,20 +1067,33 @@ export function installShell(ctx){
   const hhmm=t=>new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
   // Filled-in stretches are explained, and pauses that look like a forgotten Resume offer to fill the gap: a preview is
   // drawn first (dotted), and only Keep saves it.
-  let activeFill=null;
+  let activeFill=null;const blipping=new Set();
   function showAssumed(item,shared){
     const body=$('detail-body'),filled=item.assumed||[];
     if(filled.length)body.querySelector('.stat-tiles')?.after(el('p',{className:'helper assumed-note'},`Dotted: ${filled.length===1?'a stretch':filled.length+' stretches'} filled in from ${[...new Set(filled.map(r=>ASSUMED_FROM[r.source]||r.source))].join(', ')} — assumed, not recorded.`));
-    if(shared)return;const gaps=forgottenResumes(item);if(!gaps.length)return;
-    const card=el('div',{className:'gap-card'},el('h3',{className:'group-title',textContent:'Forgot to resume?'}),
-      el('p',{className:'helper',textContent:'Fill the paused gap with the likely path?'}));
+    if(shared)return;
+    // A Watch or Health hike's brief GPS drop-outs are filled in quietly (older hikes the first time they open); only
+    // long drops are told, so you know the area has weak signal.
+    if(item.source!=='ios'&&gpsBlips(item).length&&!blipping.has(item.id)){blipping.add(item.id);ctx.api('activities/'+item.id+'/fill-blips','POST',{}).then(async saved=>{await ctx.refresh().catch(()=>{});if(detailItem?.item===item&&page==='detail')renderDetail(saved,true);}).catch(()=>{});}
+    const blips=new Set(item.source!=='ios'?gpsBlips(item).map(g=>g.i):[]),gaps=forgottenResumes(item).filter(g=>!blips.has(g.i));if(!gaps.length)return;
+    // Only gaps you can see on the map are mentioned (over 30 m, bridge.js). A Watch or Health hike's gaps are lost GPS
+    // (its pauses come from Health, not a tap); an iPhone recording's are pauses, maybe a forgotten Resume.
+    const gps=item.source!=='ios',many=gaps.length>1;
+    const card=el('div',{className:'gap-card'},el('h3',{className:'group-title',textContent:gps?(many?`GPS was weak in ${gaps.length} places`:'GPS was weak here'):(many?`${gaps.length} gaps in the track`:'Forgot to resume?')}),
+      el('p',{className:'helper',textContent:gps?`The track has ${many?'gaps':'a gap'} where GPS dropped. Fill ${many?'them':'it'} with the likely path?`:(many?'Fill each gap with the likely path?':'Fill the paused gap with the likely path?')}));
+    // Several gaps: fill them all at once, each with its likely path, saved one after another (each fill changes the hike).
+    if(gaps.length>1){const all=el('button',{className:'primary',textContent:`Fill all ${gaps.length} gaps`,onclick:async()=>{all.disabled=true;activeFill=null;
+      let current=item,count=0;try{for(let guard=0;guard<50;guard++){const next=forgottenResumes(current)[0];if(!next)break;
+        const r=await ctx.api('activities/'+item.id+'/fill-gap','POST',{pause:next.i});current=await ctx.api('activities/'+item.id,'PUT',{...r.doc,baseUpdatedAt:current.updatedAt});count++;}
+        toast(`${count} ${count===1?'gap':'gaps'} filled. Dotted sections are estimated.`);}catch(e){toast(e.message);}
+      await ctx.refresh().catch(()=>{});if(detailItem?.item===item&&page==='detail')renderDetail(current,true);}});card.append(all);}
     for(const g of gaps){const row=el('div',{className:'grant-row'}),label=el('span',{textContent:`${hhmm(g.pause.from)}–${hhmm(g.pause.to)} · ${formatDistance(g.straight)} apart${Number.isFinite(g.walked)?` · iPhone counted ${formatDistance(g.walked)} walked`:''}`});
       const fill=el('button',{className:'secondary',textContent:'Fill in the gap',onclick:async()=>{fill.disabled=true;
         // One preview at a time: starting another puts the earlier row back, so Keep always saves what the map shows.
         const token=activeFill=Symbol();card.querySelectorAll('.grant-row').forEach(other=>{if(other!==row)other.reset?.();});
         try{const r=await ctx.api('activities/'+item.id+'/fill-gap','POST',{pause:g.i});if(detailItem?.item!==item||page!=='detail'||activeFill!==token){fill.disabled=false;return;}
           showPreview(r.doc,true);
-          const keep=el('button',{textContent:'Keep it',onclick:async()=>{if(activeFill!==token)return;keep.disabled=true;try{const saved=await ctx.api('activities/'+item.id,'PUT',{...r.doc,baseUpdatedAt:item.updatedAt});toast('Gap filled. The dotted part is assumed.');await ctx.refresh().catch(()=>{});if(detailItem?.item===item&&page==='detail')renderDetail(saved,true);}catch(e){keep.disabled=false;toast(e.message);}}});
+          const keep=el('button',{textContent:'Keep it',onclick:async()=>{if(activeFill!==token)return;keep.disabled=true;try{const saved=await ctx.api('activities/'+item.id,'PUT',{...r.doc,baseUpdatedAt:item.updatedAt});toast('Gap filled. Dotted section is estimated.');await ctx.refresh().catch(()=>{});if(detailItem?.item===item&&page==='detail')renderDetail(saved,true);}catch(e){keep.disabled=false;toast(e.message);}}});
           const cancel=el('button',{className:'secondary',textContent:'Cancel',onclick:()=>{activeFill=null;showPreview(item,true);row.reset();}});
           row.replaceChildren(el('span',{textContent:`Dotted on the map: ${formatDistance(r.metres)} from ${ASSUMED_FROM[r.source]||r.source}${Number.isFinite(r.walked)?` (iPhone counted ${formatDistance(r.walked)})`:''}.${r.trailsUnavailable?' The trail map could not be reached, so trails were not tried; try again later for a better guess.':''}`}),keep,cancel);}
         catch(e){fill.disabled=false;toast(e.message);}}});
@@ -1044,7 +1110,7 @@ export function installShell(ctx){
       try{const saved=await ctx.api('activities/'+item.id,'PUT',{...withTwinTrack(item,twin),baseUpdatedAt:item.updatedAt});
         // A Watch copy someone can see (shared with people or by link) stays: removing it would end their access unseen.
         const shared=await Promise.all([ctx.api('grants'),ctx.api('shares')].map(p=>p.catch(()=>null))).then(([g,l])=>!g||!l||g.some(x=>x.scope.kind==='activities'&&x.scope.id===twin.id)||l.some(x=>x.scope?.kind==='activities'&&x.scope?.id===twin.id));
-        if(!shared){await ctx.api('activities/'+twin.id,'DELETE').catch(()=>toast('The Watch copy could not be removed; delete it from My Content.'));}await ctx.refresh().catch(()=>{});
+        if(!shared){await ctx.api('activities/'+twin.id,'DELETE').catch(()=>toast('Delete Watch copy in My Content.'));}await ctx.refresh().catch(()=>{});
         if(detailItem?.item===item&&page==='detail')window.dispatchEvent(new CustomEvent('open-detail',{detail:{item:ctx.getActivities().find(a=>a.id===item.id)||saved,activity:true}}));
       }catch(e){use.disabled=false;toast(e.message);}}});
     $('detail-body').querySelector('.stat-tiles')?.after(el('div',{className:'grant-row watch-twin'},el('span',{textContent:'Your Apple Watch recorded this hike too, with more precise GPS.'}),use));
@@ -1071,7 +1137,7 @@ export function installShell(ctx){
         // Resolve through Shared, including the owner: ids can collide across libraries.
         const items=await ctx.api('shared-with-me?kind=activities'),item=items.find(d=>d.sharedBy===c.login&&d.id===c.shared.id);
         if(detailItem!==shown)return;
-        if(!item){toast('This hike is no longer shared with you.');loadCompanions(shown,mine);return;}
+        if(!item){toast('Hike no longer shared.');loadCompanions(shown,mine);return;}
         window.dispatchEvent(new CustomEvent('open-detail',{detail:{item,activity:true}}));
       }catch(e){toast(e.message);}};
       const row=c=>{const {name,stats:s}=c;return el('tr',{},el('th',{scope:'row'},document.createTextNode(name),c.shared?el('button',{className:'secondary',textContent:'View hike',onclick:()=>view(c)}):null),
@@ -1087,7 +1153,7 @@ export function installShell(ctx){
         if(detailItem===shown)await showGrants(shown.item,true);
       }catch(e){toast(e.message);}finally{share.disabled=false;}}});
       const sharing=allShared?el('div',{className:'grant-row'},el('span',{textContent:'Shared with the group'}),el('button',{className:'secondary',textContent:'Manage sharing',onclick:async()=>{await showGrants(shown.item,true);if(detailItem===shown)$('detail-sharing').scrollIntoView({block:'nearest'});}})):share;
-      box.replaceChildren(el('div',{className:'group-stats-scroll'},table),el('p',{className:'helper',textContent:'Climb uses recorded elevations; — means unavailable.'}),sharing);box.hidden=false;
+      box.replaceChildren(el('div',{className:'group-stats-scroll'},table),el('p',{className:'helper',textContent:'Climb uses barometric heights when recorded, or terrain along the hike.'}),sharing);box.hidden=false;
     }catch{} // Offline or unavailable: the rest of the hike stays usable.
   }
   // A hike still carrying its automatic name ("Hike Nov 16…", "Apple Watch hike · …") gets a suggestion from the
@@ -1115,8 +1181,8 @@ export function installShell(ctx){
   // ---- Playback: a marker retraces the hike at its real pace or faster (pauses skipped) ----
   const pb={item:null,line:null,t:0,playing:false,last:0,raf:0,layer:L.layerGroup().addTo(map),dot:null,walked:null,drawn:0,segOf:null,thin:null};
   const pbSpeed=()=>SPEEDS[+$('pb-speed').value]||60;
-  function startPlayback(item){stopPlayback();pb.line=playbackTimeline(item.points,item.pauses);pb.t=0;
-    if(!(pb.line.total>0))return toast('This hike has no usable timestamps to play.');
+  function startPlayback(item){stopPlayback();pb.line=playbackTimeline(item.points,item.pauses,item.startedAt,item.endedAt);pb.t=0;
+    if(!(pb.line.total>0))return toast('Playback needs hike timestamps.');
     pb.item=item;
     // Segment of each point, and a thinned set of points (≤ ~3000, segment ends kept) for the walked-so-far line, so a
     // 100,000-point track redraws as cheaply as a short one.
@@ -1240,8 +1306,8 @@ export function installShell(ctx){
   function renderWaypoint(item){
     clearProfileDot();clearPreview();sheet.dataset.detail='';detailItem={item,activity:'markups',back:waypointPage?.back};
     if(state!=='closed'&&page==='detail')tools.selectBookmark(item.id);
-    const origin=navigation,p=item.points[0],target=$('detail-body'),coordText=`${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
-    const save=async patch=>{if(item.pending)return toast('Still saving this bookmark. Try again in a moment.');
+    const origin=navigation,p=item.points[0],target=$('detail-body');
+    const save=async patch=>{if(item.pending)return toast('Saving bookmark. Try again shortly.');
       try{const saved=await tools.saveMarkup(item,patch);if(currentDetail(item,origin)){
         // Replacing the inputs here can swallow the tap that just blurred the name.
         item=detailItem.item=waypointPage.item=saved;showDate();}}catch(e){toast(e.message);}};
@@ -1252,30 +1318,33 @@ export function installShell(ctx){
     const hide=el('input',{type:'checkbox',checked:!!item.hidden,onchange:e=>save({hidden:e.target.checked})});
     const fact=(label,value,extra)=>el('div',{className:'waypoint-fact'},el('span',{textContent:label}),value,extra||null);
     const elevation=el('b',{textContent:'…'}),wind=el('b',{textContent:'…'}),arrow=el('span',{className:'wind-arrow',textContent:'↑',hidden:true});
-    const copy=el('button',{className:'text-button',textContent:'Copy',onclick:async()=>{try{await navigator.clipboard.writeText(coordText);toast('Coordinates copied.');}catch{toast(coordText);}}});
-    const act=(icon,label,fn,cls='')=>el('button',{className:'waypoint-action '+cls,onclick:fn},el('span',{className:'waypoint-action-icon',innerHTML:icon,ariaHidden:'true'}),el('span',{textContent:label}));
+    const actions=detailActions([
+      {label:'Share',icon:'share',fn:()=>sharePanel(item,'markups')},
+      {label:'Edit',icon:'edit',fn:()=>tools.openMarkup(item)},
+      {label:'Directions',icon:'directions',fn:()=>window.open(`https://maps.apple.com/?daddr=${p.lat},${p.lng}`,'_blank','noopener')},
+      {label:'Delete',icon:'delete',danger:true,fn:async()=>{
+        if(!await askDelete(item.name))return;
+        try{await tools.deleteMarkup(item.id);if(shownWaypoint()?.id===item.id&&currentDetail(shownWaypoint(),origin))close();}
+        catch(e){toast(e.message);}
+      }}
+    ]);
     const date=el('p',{className:'detail-date'}),showDate=()=>{date.textContent=item.pending?'Saving…':item.queued?'Saved on this device · waiting to sync':`Saved ${new Date(item.updatedAt).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})}${item.folder?` · ${item.folder}`:''}`;};showDate();
     if(page==='detail')$('panel-title').replaceChildren(nameInput);
     target.replaceChildren(...[
       date,
       el('label',{className:'toggle-row waypoint-hide'},el('span',{textContent:'Hide on map'}),hide),
-      el('div',{className:'waypoint-facts'},fact('Coordinates',el('b',{textContent:coordText}),copy),fact('Elevation',elevation),fact('Wind now',wind,arrow)),
+      el('div',{className:'waypoint-facts'},coordsRow(item),fact('Elevation',elevation),fact('Wind now',wind,arrow)),
       item.notes?el('p',{className:'detail-notes',textContent:item.notes}):null,
       item.photo?el('img',{className:'waypoint-photo',src:item.photo,alt:item.name}):null,
-      el('div',{className:'waypoint-actions'},
-        act('↗','Share',()=>sharePanel(item,'markups')),
-        act('✎','Edit',()=>tools.openMarkup(item)),
-        act('➜','Directions',()=>window.open(`https://maps.apple.com/?daddr=${p.lat},${p.lng}`,'_blank','noopener')),
-        act(actionIcon(SELECT_ICONS.delete),'Delete',async()=>{if(!await askDelete(item.name))return;try{await tools.deleteMarkup(item.id);if(shownWaypoint()?.id===item.id&&currentDetail(shownWaypoint(),origin))close();}catch(e){toast(e.message);}},'danger')),
-      el('div',{id:'detail-sharing'})].filter(Boolean));
+      el('div',{id:'detail-sharing'}),actions].filter(Boolean));
     nameInput.disabled=hide.disabled=!!item.pending;
-    // Elevation and current wind fill in when they arrive; a provider failure shows a dash, never a made-up value.
-    ctx.api(`elevation-point?lat=${p.lat}&lng=${p.lng}`).then(v=>{if(shownWaypoint()===item)elevation.textContent=formatElevation(v.elevation)+(v.lidar?' · lidar':'');}).catch(()=>{elevation.textContent='—';});
+    // Elevation and current wind fill in when they arrive; a missing reading hides its row.
+    ctx.api(`elevation-point?lat=${p.lat}&lng=${p.lng}`).then(v=>{if(shownWaypoint()!==item)return;if(Number.isFinite(v.elevation))elevation.textContent=formatElevation(v.elevation);else elevation.parentElement.hidden=true;}).catch(()=>{elevation.parentElement.hidden=true;});
     ctx.api(`weather?lat=${p.lat.toFixed(3)}&lng=${p.lng.toFixed(3)}`).then(w=>{if(shownWaypoint()!==item)return;const c=w.current||{},kmh=c.wind_speed_10m,dir=c.wind_direction_10m;
-      if(!Number.isFinite(kmh)){wind.textContent='—';return;}const speed=v=>units()==='metric'?`${Math.round(v)} km/h`:`${Math.round(v/1.609344)} mph`;
+      if(!Number.isFinite(kmh)){wind.parentElement.hidden=true;return;}const speed=v=>units()==='metric'?`${Math.round(v)} km/h`:`${Math.round(v/1.609344)} mph`;
       wind.textContent=`${speed(kmh)}${Number.isFinite(dir)?` from ${compass(dir)}`:''}${Number.isFinite(c.wind_gusts_10m)?` · gusts ${speed(c.wind_gusts_10m)}`:''}`;
       // The arrow points where the wind is blowing to.
-      if(Number.isFinite(dir)){arrow.hidden=false;arrow.style.transform=`rotate(${dir+180}deg)`;}}).catch(()=>{wind.textContent='—';});
+      if(Number.isFinite(dir)){arrow.hidden=false;arrow.style.transform=`rotate(${dir+180}deg)`;}}).catch(()=>{wind.parentElement.hidden=true;});
     if(!item.pending)showGrants(item,'markups');
   }
   let waypointPage=null;
@@ -1326,7 +1395,7 @@ export function installShell(ctx){
     const box=$('detail-sharing');if(!box)return;
     try{const kind=kindOf(activity),mine=(await ctx.api('grants')).filter(g=>(g.scope.kind===kind&&g.scope.id===item.id)||(item.folder&&g.scope.folder===item.folder));
       // A single route shared on its own can be switched between view-only and editing.
-      const level=g=>{const who=g.granteeName||g.grantee;return g.scope.kind==='routes'?levelPicker(g.level,who,async to=>{try{await ctx.api('grants','POST',{grantee:g.grantee,scope:g.scope,level:to});toast(LEVELS.find(l=>l[0]===to)[2](who)+'.');await showGrants(item,activity);}catch(e){toast(e.message);}}):null;};
+      const level=g=>{const who=g.granteeName||g.grantee;return g.scope.kind==='routes'?levelPicker(g.level,who,async to=>{try{await ctx.api('grants','POST',{grantee:g.grantee,scope:g.scope,level:to});await showGrants(item,activity);}catch(e){toast(e.message);}}):null;};
       if(detailItem?.item!==item)return;box.replaceChildren(...(mine.length?[el('h3',{className:'group-title',textContent:'Shared with'}),...mine.map(g=>el('div',{className:'grant-row'},el('span',{textContent:`${g.granteeName||g.grantee} · ${scopeLabel(g.scope)}${g.level==='edit'?' · can edit':''}`,title:g.grantee}),level(g),el('button',{className:'secondary',textContent:'Stop sharing',onclick:async()=>{try{await ctx.api('grants/'+g.id,'DELETE');showGrants(item,activity);}catch(e){toast(e.message);}}})))]:[]));
       if(activity===true&&!item.sharedBy)await loadCompanions(detailItem,mine);}
     catch{if(detailItem?.item===item)box.replaceChildren();}
@@ -1339,7 +1408,7 @@ export function installShell(ctx){
     closeShare?.();let people;try{people=await getMembers();}catch(e){if(current())toast(e.message);return;}if(!current())return;
     // The editor's Share also holds the route's links, so it opens with nobody else on the server too.
     const routeLinks=editor?ctx.tools.routeLinks:null;
-    if(!people.length&&!routeLinks)return toast('No one else is on this server yet');
+    if(!people.length&&!routeLinks)return toast('No other members yet');
     const kind=kindOf(activity),SHARE=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="17" cy="5" r="2.5"/><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="19" r="2.5"/><path d="m9.2 10.8 5.6-3.4M9.2 13.2l5.6 3.4"/></svg>`,
       TICK='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
     let folder=false,grants=[];
@@ -1348,18 +1417,22 @@ export function installShell(ctx){
     const esc=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();shut();}};document.addEventListener('keydown',esc,true);backdrop.onclick=shut;
     const scope=()=>folder?{folder:item.folder}:{kind,id:item.id};
     const grantFor=login=>grants.find(g=>g.grantee===login&&(folder?g.scope.folder===item.folder:g.scope.kind===kind&&g.scope.id===item.id));
-    const list=el('div',{className:'share-people'});
+    const list=el('div',{className:'share-people'}),hint=el('p',{className:'helper'});
     const initials=n=>String(n).split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('');
-    function draw(){list.replaceChildren(...people.map(p=>{const who=p.name||p.login,g=grantFor(p.login);
+    function draw(){
+      hint.textContent=kind==='routes'&&!folder
+        ? (editor?'Shares with edit access.':'Shares with view access.')+' You can change access after sharing.'
+        :'They can view it and save their own copy.';
+      list.replaceChildren(...people.map(p=>{const who=p.name||p.login,g=grantFor(p.login);
       const b=el('button',{type:'button',className:'share-go'+(g?' done':''),title:g?`Stop sharing with ${who}`:`Share with ${who}`});b.setAttribute('aria-label',b.title);b.innerHTML=g?TICK:SHARE;
       b.onclick=async()=>{b.disabled=true;try{
         if(g){await ctx.api('grants/'+g.id,'DELETE');}
         else{if(folder&&!await ask({title:`Share “${item.folder}” with ${who}?`,message:'Shares everything in this folder, now and later.',confirm:'Share'})){b.disabled=false;return;}
-          await ctx.api('grants','POST',{grantee:p.login,scope:scope(),...(editor&&!folder?{level:'edit'}:{})});toast(editor&&!folder?`${who} can now plan this route with you, live.`:`Shared ${scopeLabel(scope())} with ${who}.`);}
+          await ctx.api('grants','POST',{grantee:p.login,scope:scope(),...(editor&&!folder?{level:'edit'}:{})});}
         await load();showGrants(item,activity);}catch(e){toast(e.message);b.disabled=false;}};
       // A route shared on its own: view only, edit directly (into your route), or suggest changes you accept. You keep
       // delete and sharing either way.
-      const edit=g&&!folder&&kind==='routes'?levelPicker(g.level,who,async to=>{try{await ctx.api('grants','POST',{grantee:p.login,scope:scope(),level:to});toast(LEVELS.find(l=>l[0]===to)[2](who)+'.');}catch(e){toast(e.message);}await load();showGrants(item,activity);}):null;
+      const edit=g&&!folder&&kind==='routes'?levelPicker(g.level,who,async to=>{try{await ctx.api('grants','POST',{grantee:p.login,scope:scope(),level:to});}catch(e){toast(e.message);}await load();showGrants(item,activity);}):null;
       return el('div',{className:'share-person'},el('span',{className:'share-avatar',textContent:initials(who),'aria-hidden':'true'}),
         el('span',{className:'share-who'},el('b',{textContent:who}),el('small',{textContent:g?LEVEL_SAID[g.level]||LEVEL_SAID.view:p.login})),edit,b);}));}
     async function load(){try{grants=await ctx.api('grants');}catch{grants=[];}draw();}
@@ -1374,9 +1447,8 @@ export function installShell(ctx){
     const links=routeLinks?el('div',{className:'share-links'},el('h4',{textContent:'Links'}),
       linkButton('Copy private link','Opens for people signed in to this server',routeLinks.privateLink,LOCK),
       linkButton('Create view-only public link','Anyone with the link can view it',routeLinks.publicLink,GLOBE)):null;
-    const nobody=!people.length?el('p',{className:'helper',textContent:'No one else is on this server yet'}):null;
-    pane.append(el('div',{className:'share-grip'}),el('div',{className:'share-head'},el('h3',{textContent:`Share “${item.name}”`}),close),...(tabs&&people.length?[tabs]:[]),...(nobody?[nobody]:[list]),
-      el('p',{className:'helper',textContent:editor?'They can draw on this route with you, live. Only you can delete or share it.':kind==='routes'?'They can view and copy it. Can edit lets them change it.':'They can view it, navigate it and save their own copy. They cannot change or delete yours.'}));
+    const nobody=!people.length?el('p',{className:'helper',textContent:'No other members yet'}):null;
+    pane.append(el('div',{className:'share-grip'}),el('div',{className:'share-head'},el('h3',{textContent:`Share “${item.name}”`}),close),...(tabs&&people.length?[tabs]:[]),...(nobody?[nobody]:[list,hint]));
     if(links)pane.append(links);
     document.body.append(backdrop,pane);await load();
     requestAnimationFrame(()=>requestAnimationFrame(()=>{if(closeShare!==shut||!current())return;backdrop.classList.add('open');pane.classList.add('open');}));
@@ -1424,7 +1496,7 @@ export function installShell(ctx){
     for(const t of document.querySelectorAll('.tabbar [data-tab="routes"]')){t.classList.toggle('new-sent',kinds.has('sent'));t.classList.toggle('new-shared',kinds.has('shared'));}
     document.querySelector('[data-content-tab="routes"]')?.classList.toggle('new-sent',routesNew>0);
     document.querySelector('[data-content-tab="shared"]')?.classList.toggle('new-shared',kinds.has('shared'));}
-  window.addEventListener('librarychange',()=>paintNews());window.addEventListener('packschange',()=>paintNews());
+  window.addEventListener('content-filtered',paintNews);window.addEventListener('librarychange',()=>paintNews());window.addEventListener('packschange',()=>paintNews());
   // Shares are checked at start, so the tab shows a new one before My Content is opened.
   setTimeout(()=>ctx.api('shared-with-me').then(noticeShared,()=>{}),2500);
   // ---- Shared with you, as it happens: your own live stream (server.mjs /api/me/live) tells every open tab the moment
@@ -1435,7 +1507,7 @@ export function installShell(ctx){
   window.addEventListener('show-plan',e=>{open('plan');setState(['peek','half','full','dock','tucked'].includes(e.detail)?e.detail:'peek');});
   window.addEventListener('edit-route',async e=>{const item=e.detail?.item;if(!item)return;
     try{const route=item.sharedBy?await ctx.api('collab/'+item.grantId):item;if(await ctx.openItem(route,false,{fit:false})){open('plan');setState('peek');fitIfOffscreen();}}
-    catch(err){toast(err.status===404?'This route is no longer shared with you for editing.':err.message);}});
+    catch(err){toast(err.status===404?'Route editing access ended.':err.message);}});
   function shareNotice({name,sharedByName,sharedBy,level,kind,grantId}){
     document.querySelector('.share-notice')?.remove();
     const what=kind==='folder'?`the folder “${name}”`:`“${name}”`,how=level==='edit'?' for editing':'';
@@ -1458,9 +1530,10 @@ export function installShell(ctx){
     // A refusal (signed out, a restart) ends the stream: try again later, waiting longer each time.
     source.onerror=()=>{if(source.readyState===2)setTimeout(listen,Math.min(300000,5000*2**Math.min(failures++,6)));};};
     setTimeout(listen,3000);}
+  let sharedRevision=0;
   async function loadShared(){
-    const list=$('shared-items');
-    try{const items=await ctx.api('shared-with-me');$('shared-count').textContent=items.length;
+    const revision=++sharedRevision,list=$('shared-items'),help=$('shared-help');
+    try{const items=await ctx.api('shared-with-me');if(revision!==sharedRevision)return;help.hidden=!items.length;$('shared-count').textContent=items.length;
       list.replaceChildren(...(items.length?items.map(item=>{const activity=item.kind==='activities',row=el('button',{className:'list-row'});
         const sw=el('span',{className:'row-swatch'+(activity?' track':'')});sw.style.setProperty('--swatch',activity?'#c06942':item.color||'#274e3c');sw.setAttribute('aria-hidden','true');
         const meta=[item.distance?formatDistance(item.distance):null,item.kind==='markups'?'Bookmark':null,`from ${item.sharedByName||item.sharedBy}`].filter(Boolean).join(' · ');
@@ -1468,8 +1541,8 @@ export function installShell(ctx){
         row.setAttribute('aria-label',`${item.name}, ${meta}`);row.dataset.key=sharedKey(item);if(item.kind==='routes')row.dataset.pack=packKey(item);
         const hide=el('button',{className:'icon row-hide',textContent:'×',title:'Remove from Shared'});hide.setAttribute('aria-label',`Remove ${item.name} from Shared`);hide.onclick=async e=>{e.stopPropagation();if(!await ask({title:`Remove “${item.name}” from Shared?`,message:`${item.sharedByName||item.sharedBy} keeps it and can share it again.`,confirm:'Remove'}))return;try{await ctx.api('shared-with-me/'+item.grantId,'DELETE');loadShared();}catch(err){toast(err.message);}};row.append(hide);
         row.onclick=()=>{if(item.kind==='markups'){const p=item.points[0];map.setView([p.lat,p.lng],15);close();toast(`${item.name}, shared by ${item.sharedByName||item.sharedBy}.`);return;}window.dispatchEvent(new CustomEvent('open-detail',{detail:{item,activity}}));};
-        return row;}):[el('p',{className:'helper',textContent:'Nothing has been shared with you yet.'})]));noticeShared(items);}
-    catch(e){list.replaceChildren(el('p',{className:'helper',textContent:e.message}));}
+        return row;}):[el('p',{className:'helper',textContent:'Nothing shared with you yet'})]));noticeShared(items);}
+    catch(e){if(revision!==sharedRevision)return;help.hidden=true;list.replaceChildren(el('p',{className:'helper',textContent:e.message}));}
   }
   // ---- Select Content: pick items from every kind, then act on all of them ----
   const picked=new Set();let selectRevision=0;
@@ -1491,7 +1564,7 @@ export function installShell(ctx){
         check.onchange=()=>{closeSelectPanel();check.checked?picked.add(key):picked.delete(key);selectState();};
         const sw=el('span',{className:'row-swatch'+(kind==='activities'?' track':'')});sw.style.setProperty('--swatch',doc.color||(kind==='activities'?'#c06942':'#274e3c'));
         const when=doc.startedAt||doc.updatedAt;
-        box.append(el('label',{className:'select-row'},check,sw,el('span',{className:'row-text'},el('b',{textContent:doc.name}),el('small',{textContent:[noun,when?new Date(when).toLocaleDateString():null,doc.folder||null].filter(Boolean).join(' · ')}))));}
+        box.append(el('label',{className:'select-row'},check,sw,el('span',{className:'row-text'},el('b',{textContent:doc.name}),el('small',{textContent:[noun,listDate(doc.name,when),doc.folder||null].filter(Boolean).join(' · ')}))));}
       return box;}));
     selectState();
   }
@@ -1521,13 +1594,13 @@ export function installShell(ctx){
       const list=el('datalist',{id:'select-folders'},...folders.map(f=>el('option',{value:f})));
       const save=el('button',{type:'button',className:'primary',textContent:'Move',onclick:async()=>{const folder=input.value.trim();save.disabled=true;
         const changed=[];const r=await each(items,async i=>{const baseUpdatedAt=i.doc.updatedAt,saved=i.kind==='markups'?await tools.saveMarkup(i.doc,{folder}):await ctx.api(`${i.kind}/${i.doc.id}`,'PUT',{...i.doc,folder,baseUpdatedAt});changed.push({...saved,baseUpdatedAt});});window.dispatchEvent(new CustomEvent('items-changed',{detail:{updated:changed}}));
-        await afterBulk(`${plural(r.ok,folder?`moved to “${folder}”`:'taken out of folders')}.${r.failed?` ${r.failed} changed elsewhere or could not be saved.`:''}`);}});
+        await afterBulk(`${plural(r.ok,'moved')}.${r.failed?` ${r.failed} failed.`:''}`);}});
       $('select-panel').replaceChildren(el('div',{className:'select-card'},el('b',{textContent:`Move ${plural(items.length,'')}to a folder`}),el('div',{className:'search-row'},input,list,save),el('p',{className:'helper',textContent:'Leave it empty to take them out of their folders.'})));input.focus();}),
     selectAction('Share','share',async()=>{closeSelectPanel();const items=chosen(),revision=selectRevision,origin=navigation;try{const people=await getMembers();if(revision!==selectRevision||navigation!==origin)return;
-      if(!people.length)return toast('No one else is on this server yet');
+      if(!people.length)return toast('No other members yet');
       $('select-panel').replaceChildren(el('div',{className:'select-card'},el('b',{textContent:`Share ${plural(items.length,'')}with`}),...people.map(p=>el('div',{className:'grant-row'},el('span',{textContent:p.name||p.login,title:p.login}),
         el('button',{type:'button',className:'secondary',textContent:'Share',onclick:async e=>{e.target.disabled=true;const r=await each(items,i=>ctx.api('grants','POST',{grantee:p.login,scope:{kind:i.kind,id:i.doc.id}}));
-          await afterBulk(`${plural(r.ok,`shared with ${p.name||p.login}`)}.${r.failed?` ${r.failed} could not be shared.`:''}`);}}))),
+          await afterBulk(`${plural(r.ok,'shared')}.${r.failed?` ${r.failed} failed.`:''}`);}}))),
         el('p',{className:'helper',textContent:'They can view and copy them.'})));}catch(e){toast(e.message);}}),
     selectAction('Export','export',()=>{const items=chosen().map(i=>({...i.doc,type:i.kind==='markups'?i.doc.type:undefined}));
       const url=URL.createObjectURL(new Blob([exportKML(items)],{type:'application/vnd.google-earth.kml+xml'})),a=el('a',{href:url,download:`route-crafter-${items.length}-items.kml`});a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);toast(`Exported ${plural(items.length,'')}as KML.`);}),
@@ -1535,7 +1608,7 @@ export function installShell(ctx){
       const names=items.slice(0,5).map(i=>`• ${i.doc.name}`).join('\n')+(items.length>5?`\n…and ${items.length-5} more`:'');
       const confirmed=items.length===1?await askDelete(items[0].doc.name):await ask({title:`Delete ${items.length} items?`,message:`${names}\n\nThey are removed from your server. This cannot be undone.`,confirm:'Delete',danger:true});
       if(!confirmed)return;
-      const gone=[];const r=await each(items,async i=>{if(i.kind==='markups')await tools.deleteMarkup(i.doc.id);else await ctx.api(`${i.kind}/${i.doc.id}`,'DELETE');gone.push(i.doc.id);});window.dispatchEvent(new CustomEvent('items-changed',{detail:{deleted:gone}}));await afterBulk(`${plural(r.ok,'deleted')}.${r.failed?` ${r.failed} could not be deleted.`:''}`);},true));
+      const gone=[];const r=await each(items,async i=>{if(i.kind==='markups')await tools.deleteMarkup(i.doc.id);else await ctx.api(`${i.kind}/${i.doc.id}`,'DELETE');gone.push(i.doc.id);});window.dispatchEvent(new CustomEvent('items-changed',{detail:{deleted:gone}}));await afterBulk(`${plural(r.ok,'deleted')}.${r.failed?` ${r.failed} failed.`:''}`);},true));
 
   // Moving time (elapsed minus pauses) unless moving is false.
   function elapsed(item,moving=true){return duration(Date.parse(item.endedAt)-Date.parse(item.startedAt)-(moving?pausedMs(item):0));}
@@ -1545,7 +1618,8 @@ export function installShell(ctx){
     const key=activity?'activity:'+JSON.stringify([item.sharedBy,item.id,item.updatedAt,geometry]):'geometry:'+geometry;
     let request=profiles.get(key);
     if(!request){
-      request=ctx.api('elevation','POST',profileRequest(item)).catch(error=>{
+      request=(activity?(item.elevationSource==='barometer'||walkedSegments(item.points,item.pauses).every(seg=>seg.every(p=>Number.isFinite(p.terrainAltitude)))
+        ?Promise.resolve(recordedProfile(item)):ctx.api('hike-elevation','POST',item).then(recordedProfile)):ctx.api('elevation','POST',{points:item.points.map(({lat,lng})=>({lat,lng}))})).catch(error=>{
         if(profiles.get(key)===request)profiles.delete(key);
         throw error;
       });
@@ -1594,38 +1668,57 @@ export function installShell(ctx){
     };
     for(const event of ['routechange','pagechange','sheetstate','online'])window.addEventListener(event,paintPlanProfile);
   }
-  // A paused track is profiled segment by segment, with breaks between them.
-  function profileRequest(item){
-    const segs=item.pauses?.length?trackSegments(item.points,item.pauses).filter(s=>s.length>1):[];
-    if(segs.length<2)return {points:decimate(item.points)};
-    const points=[],breaks=[];for(const s of segs){if(points.length)breaks.push(points.length);points.push(...decimate(s,Math.max(2,Math.floor(5000*s.length/item.points.length))));}
-    return {points,breaks};}
   function refreshDetailPace(){
     const element=$('detail-time');
-    if(element&&detailItem&&!detailItem.activity)ctx.paintRoutePace(element,detailItem.item);
+    if(element&&detailItem?.profileReady&&!detailItem.activity)ctx.paintRoutePace(element,detailItem.item);
   }
-  async function loadProfile(item){if((item.points?.length??0)<2)return;
-    const activity=detailItem?.activity,key=geometryKey(item.points);
+  async function loadProfile(item){
+    const shown=detailItem,activity=shown.activity,chart=$('detail-profile');
+    const elevationTiles=[['detail-gain','gain'],['detail-loss','loss'],['detail-high','max']];
+    const paintTiles=value=>{
+      for(const [id,metric] of elevationTiles){
+        const field=$(id),available=Number.isFinite(value?.[metric]);
+        field.closest('.tile').hidden=!available;
+        if(available)field.textContent=formatElevation(value[metric]);
+      }
+    };
+    if((item.points?.length??0)<2){
+      paintTiles(null);chart.hidden=true;
+      if(!activity)$('detail-time').closest('.tile').hidden=true;
+      return;
+    }
+    const key=geometryKey(item.points);
     try{
       const value=await fetchProfile(item,activity);
-      if(detailItem?.item!==item)return;
-      $('detail-gain').textContent=formatElevation(value.gain);if(!activity)ctx.onRouteProfile(key,value);
-      if($('detail-loss')){$('detail-loss').textContent=formatElevation(value.loss);$('detail-high').textContent=formatElevation(value.max);}
-      $('detail-profile').replaceChildren(profileChart(value,activity?[]:item.checkpoints));
-    }catch(e){if(detailItem?.item===item){if(!activity)ctx.onRouteProfile(key,null);$('detail-gain').textContent='—';$('detail-loss')&&($('detail-loss').textContent=$('detail-high').textContent='—');$('detail-profile').replaceChildren(el('p',{className:'helper',textContent:'Elevation is unavailable: '+e.message}));}}
+      if(detailItem!==shown)return;
+      if(activity&&!value.samples.length){paintTiles(null);chart.hidden=true;return;}
+      chart.replaceChildren(profileChart(value,activity?[]:item.checkpoints));
+      chart.hidden=false;
+      paintTiles(value);
+      if(!activity){shown.profileReady=true;ctx.onRouteProfile(key,value);}
+    }catch{
+      if(detailItem!==shown)return;
+      paintTiles(null);
+      chart.hidden=true;
+      if(!activity){shown.profileReady=true;ctx.onRouteProfile(key,null);}
+    }
   }
   function profileChart(v,waypoints=[]){
     const ns='http://www.w3.org/2000/svg',W=600,H=190,left=66,right=10,top=14,bottom=26,s=v.samples,mk=(tag,attrs={},text)=>{const n=document.createElementNS(ns,tag);for(const [k,val] of Object.entries(attrs))n.setAttribute(k,val);if(text!==undefined)n.textContent=text;return n;};
-    const total=Math.max(1,s.at(-1).distance);
+    const total=v.distance??s.at(-1).distance;
     // Elevation gridlines at round values in the display unit (ft or m), spanning the profile with a little headroom.
     const lo=elevationValue(v.min),hi=elevationValue(v.max),raw=Math.max(1,hi-lo)/4,mag=10**Math.floor(Math.log10(raw)),step=[1,2,2.5,5,10].map(f=>f*mag).find(f=>f>=raw);
     const from=Math.floor(lo/step)*step,to=Math.max(from+step,Math.ceil(hi/step)*step);
-    const x=d=>left+d/total*(W-left-right),y=a=>H-bottom-(elevationValue(a)-from)/(to-from)*(H-top-bottom);
+    const x=d=>left+d/(total||1)*(W-left-right),y=a=>H-bottom-(elevationValue(a)-from)/(to-from)*(H-top-bottom);
     const svg=mk('svg',{viewBox:`0 0 ${W} ${H}`,role:'slider',tabindex:'0','aria-valuemin':'0','aria-valuemax':String(Math.round(total)),'aria-valuenow':'0',
       'aria-label':`Elevation profile: lowest ${formatElevation(v.min)}, highest ${formatElevation(v.max)}, ${formatElevation(v.gain)} of climbing over ${formatDistance(total)}. Drag or use arrow keys to follow it on the map.`});
     for(let e=from;e<=to+1e-9;e+=step){const gy=(H-bottom-(e-from)/(to-from)*(H-top-bottom)).toFixed(1);svg.append(mk('line',{x1:left,x2:W-right,y1:gy,y2:gy,class:'profile-grid'}),mk('text',{x:left-6,y:Number(gy)+4,'text-anchor':'end',class:'profile-axis'},Math.round(e).toLocaleString()+(e+step>to+1e-9?' '+elevationUnit():'')));}
-    const line=s.map(p=>`${x(p.distance).toFixed(1)},${y(p.altitude).toFixed(1)}`).join(' ');
-    svg.append(mk('polygon',{points:`${x(0)},${H-bottom} ${line} ${x(total)},${H-bottom}`,class:'profile-area'}),mk('polyline',{points:line,class:'profile-line'}));
+    const runs=[];
+    for(const p of s){if(!runs.length||runs.at(-1)[0].seg!==p.seg)runs.push([]);runs.at(-1).push(p);}
+    for(const run of runs){
+      const line=run.map(p=>`${x(p.distance).toFixed(1)},${y(p.altitude).toFixed(1)}`).join(' ');
+      svg.append(mk('polygon',{points:`${x(run[0].distance)},${H-bottom} ${line} ${x(run.at(-1).distance)},${H-bottom}`,class:'profile-area'}),mk('polyline',{points:line,class:'profile-line'}));
+    }
     const label=(p,text,cls)=>{const g=mk('g',{class:cls});g.append(mk('circle',{cx:x(p.distance),cy:y(p.altitude),r:5}),mk('text',{x:Math.min(W-70,Math.max(left+2,x(p.distance)-30)),y:Math.max(12,y(p.altitude)-10)},text));svg.append(g);};
     const high=s.reduce((a,b)=>b.altitude>a.altitude?b:a),low=s.reduce((a,b)=>b.altitude<a.altitude?b:a);
     label(low,'↓ '+formatElevation(low.altitude),'profile-low');label(high,'↑ '+formatElevation(high.altitude),'profile-high');
@@ -1639,7 +1732,7 @@ export function installShell(ctx){
     svg.append(mk('text',{x:left,y:H-7,class:'profile-axis'},'0'),mk('text',{x:W-right,y:H-7,'text-anchor':'end',class:'profile-axis'},formatDistance(total)));
     // Scrubbing: a cursor on the chart and a dot at the same place on the route (2D and 3D maps).
     const cursor=mk('g',{class:'profile-cursor',visibility:'hidden'}),cline=mk('line',{y1:top,y2:H-bottom}),cdot=mk('circle',{r:6}),ctext=mk('text',{y:top+2});cursor.append(cline,cdot,ctext);svg.append(cursor);
-    const at=d=>{d=Math.max(0,Math.min(total,d));let i=1;while(i<s.length-1&&s[i].distance<d)i++;const a=s[i-1],b=s[i],t=(d-a.distance)/((b.distance-a.distance)||1);
+    const at=d=>{if(d<=s[0].distance)return s[0];if(d>=s.at(-1).distance)return s.at(-1);d=Math.max(0,Math.min(total,d));let i=1;while(i<s.length-1&&s[i].distance<d)i++;const a=s[i-1],b=s[i],t=(d-a.distance)/((b.distance-a.distance)||1);
       return {distance:d,altitude:a.altitude+(b.altitude-a.altitude)*t,lat:a.lat+(b.lat-a.lat)*t,lng:a.lng+(b.lng-a.lng)*t};};
     let current=0;
     const show=d=>{const p=at(d);current=p.distance;const cx=x(p.distance),cy=y(p.altitude);cursor.setAttribute('visibility','visible');cline.setAttribute('x1',cx);cline.setAttribute('x2',cx);cdot.setAttribute('cx',cx);cdot.setAttribute('cy',cy);
@@ -1746,14 +1839,16 @@ export function installShell(ctx){
     updateNav();
   }
   $('nav-follow').onclick=()=>setFollow(watch===null);
+  // Back on the map during a hike (the app's Record screen closed): centre on you, so the live track shows.
+  window.addEventListener('hikefocus',()=>{if(document.body.classList.contains('recording'))$('locate').onclick();});
   $('locate').onclick=()=>{if(watch!==null){followMap=true;if(lastFix){const z=Math.max(map.getZoom(),15);map.setView(aboveSheet([lastFix.lat,lastFix.lng],z),z);}return;}setFollow(true);};
   // The last match (metres along the route + the fix) is tracked on every fix, even with Navigate hidden,
   // so an out-and-back return leg is still recognised when the panel is reopened. The DOM is only touched on Navigate.
-  let navIndex=null,navLast=null;
+  let navIndex=null,navLast=null,homeIndex=null,homeKey=null;
   // Record → choose a route to track: your saved routes (with a line), newest first. Picking one opens it, as Track on
   // its details page does. Not while recording (the hike is tied to the route it started with).
   $('nav-pick').onclick=()=>pickTrackRoute();
-  function recordingLockReason(){return document.body.matches('.recording,.pending-recording')?'Finish or upload the current recording before choosing another route.':'';}
+  function recordingLockReason(){return document.body.matches('.recording,.pending-recording')?'Finish or upload your current recording.':'';}
   const trackLocked=()=>{const reason=recordingLockReason();if(reason)toast(reason);return !!reason;};
   new MutationObserver(()=>document.querySelector('[data-track-action]')?.dispatchEvent(new Event('track-state')))
     .observe(document.body,{attributes:true,attributeFilter:['class']});
@@ -1779,7 +1874,7 @@ export function installShell(ctx){
       el('i',{className:'nav-swatch'}),el('span',{},el('b',{textContent:r.name}),el('small',{textContent:`${formatDistance(r.distance||distance(r.points))} · ${away<100?(at.gps?'you are on it':'here'):formatDistance(away)+' away'}`})));
       b.querySelector('.nav-swatch').style.background=r.color||'';b.querySelector('.nav-swatch').setAttribute('aria-hidden','true');
       b.onclick=async()=>{shut();if(trackLocked())return;if(await ctx.openItem(r,false)){ctx.setFreeHike(false);open('activities');setFollow(true);}};return b;});
-    rows.unshift(el('button',{type:'button',className:'pick-row',textContent:'Free hike (no route)',onclick:()=>{shut();if(trackLocked())return;ctx.setFreeHike(true);navLast=null;updateNav();}}));
+    rows.unshift(el('button',{type:'button',className:'pick-row',textContent:'Free hike',onclick:()=>{shut();if(trackLocked())return;ctx.setFreeHike(true);navLast=null;updateNav();}}));
     const close=el('button',{type:'button',className:'icon-button share-close',textContent:'×',onclick:shut});close.setAttribute('aria-label','Close');
     pane.append(el('div',{className:'share-grip'}),el('div',{className:'share-head'},el('h3',{textContent:'Choose a hike'}),el('small',{className:'pick-where',textContent:at.gps?'Closest to you first':'Closest to the map’s centre first'}),close),el('div',{className:'pick-list'},...rows));
     document.body.append(backdrop,pane);requestAnimationFrame(()=>requestAnimationFrame(()=>{if(closePick!==shut)return;backdrop.classList.add('open');pane.classList.add('open');}));
@@ -1787,26 +1882,43 @@ export function installShell(ctx){
   function navMatch(d){
     if(!lastFix||d.points.length<2)return null;
     // A new array with the same geometry (e.g. the normalized copy after Save) keeps progress; changed geometry resets it.
-    if(!sameRoute(navIndex,d.points)){const next=routeIndex(d.points);if(next.key!==navIndex?.key)navLast=null;navIndex=next;}
-    const m=matchRoute(navIndex,lastFix,navLast,lastFix.accuracy);if(m.offRoute<=1000)navLast={along:m.along,fix:lastFix};return m;
+    if(!sameRoute(navIndex,d.points)){
+      const next=routeIndex(d.points);
+      if(next.key!==navIndex?.key){navLast=null;homeKey=null;homeIndex=null;}
+      navIndex=next;
+    }
+    const turn=returnLeg?.routeId===nativeRouteId(d)?returnLeg?.turnaround:null,key=turn?`${turn.lat},${turn.lng},${turn.fraction??''}`:null;
+    if(homeKey!==key){homeIndex=turn?returnLegIndex(navIndex,turn,homeIndex?null:navLast):null;homeKey=key;navLast=null;}
+    const m=matchRoute(homeIndex||navIndex,lastFix,navLast,lastFix.accuracy);
+    if(m.offRoute<=1000)navLast={along:m.along,fix:lastFix};
+    return {...m,returning:!!homeIndex};
   }
   function updateNav(){
-    const d=ctx.recordingRoute(),has=!!d,m=d?navMatch(d):null;
+    const d=ctx.recordingRoute(returnLeg?.routeId),has=!!d,m=d?navMatch(d):null;
     if(page!=='activities')return;
     const remaining=$('nav-remaining'),off=$('nav-offroute');
+    const pairedOnly=!!watchRecording&&!m?.returning;
     $('nav-route').hidden=!!watchRecording;
     $('nav-far').hidden=!!watchRecording||!(m?.offRoute>5000);
-    $('nav-stats').hidden=!!watchRecording;
-    $('nav-route').classList.toggle('none',!has);$('nav-route-kicker').textContent=has?'TRACKING':'NO ROUTE';$('nav-route-name').textContent=has?d.name:'Free hike (no route)';
-    if(!m){remaining.textContent=has?formatDistance(d.distance||distance(d.points)):'—';remaining.nextElementSibling.textContent=has?'Route length':'Remaining';off.textContent='—';off.nextElementSibling.textContent='From route';off.parentElement.classList.remove('warn');$('nav-accuracy').textContent=lastFix?'±'+formatElevation(lastFix.accuracy):'—';return;}
-    // Far from the route (e.g. still at home), "remaining" from the nearest point means nothing.
-    const away=m.offRoute>1000,warn=m.offRoute>Math.max(60,lastFix.accuracy*1.5);
-    remaining.textContent=formatDistance(away?navIndex.total:m.remaining);
-    remaining.nextElementSibling.textContent=away?'Route length':'Remaining';
-    off.textContent=m.offRoute<800?formatElevation(m.offRoute):formatDistance(m.offRoute);
-    off.nextElementSibling.textContent=away?'To route':warn?'⚠ Off route':'From route';
-    off.parentElement.classList.toggle('warn',warn);
-    $('nav-accuracy').textContent='±'+formatElevation(lastFix.accuracy);
+    $('nav-route').classList.toggle('none',!has);$('nav-route-kicker').hidden=!has;
+    $('nav-route-name').textContent=has?d.name:'Free hike';
+    const away=m?.offRoute>1000,warn=m&&m.offRoute>Math.max(60,lastFix.accuracy*1.5);
+    const length=m?(away?navIndex.total:m.remaining):has?d.distance||distance(d.points):null;
+    remaining.parentElement.hidden=!Number.isFinite(length);
+    if(!remaining.parentElement.hidden){
+      remaining.textContent=formatDistance(length);
+      remaining.nextElementSibling.textContent=!m||away?'Route length':'Remaining';
+    }
+    off.parentElement.hidden=!Number.isFinite(m?.offRoute);
+    if(!off.parentElement.hidden){
+      off.textContent=formatLength(m.offRoute);
+      off.nextElementSibling.textContent=away?'To route':warn?'⚠ Off route':'From route';
+      off.parentElement.classList.toggle('warn',!!warn);
+    }
+    const accuracy=$('nav-accuracy');
+    accuracy.parentElement.hidden=!Number.isFinite(lastFix?.accuracy);
+    if(!accuracy.parentElement.hidden)accuracy.textContent='±'+formatElevation(lastFix.accuracy);
+    $('nav-stats').hidden=pairedOnly||[remaining,off,accuracy].every(n=>n.parentElement.hidden);
   }
   // Fit-to-route only when there is a route to fit (the locate button already finds you).
   window.addEventListener('routechange',()=>{

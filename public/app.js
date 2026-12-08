@@ -1,9 +1,11 @@
+import {elevationAt} from '/dem.js';
 // The flat map is MapLibre behind a Leaflet-shaped API (lmap.js); it must load before the modules that use L.
-import {availability,installControlHints,onNextFrame} from './control-state.js';
+import {availability,installControlHints,installToast,onNextFrame} from './control-state.js';
 import {say,touchDevice} from './device.js';
 import {ask,askDelete} from '/ask.js';
 import '/lmap.js';
 import {backgroundPresentation,backgroundRouteEntries,editingRoute,routeStyle,routeTheme,sameRoute,trailheadTags} from './route-display.js';
+import {nativeRouteId} from './nav.js';
 import {defaultPace} from './pace.js';
 import {paceProfiles,routeEffort,routeSchedule} from './schedule.js';
 import {drawSchedule,waypointForecasts} from './schedule-editor.js';
@@ -12,18 +14,19 @@ import '/keyboard.js';
 import {holdMapPoint} from '/gestures.js';
 import {loupe} from '/loupe.js';
 import {gpxPoint} from '/interchange.js';
-import {distance,trackSegments,trackDistance,clipPauses,recordingParts,climb,simplifyLine,laneRuns,hikeGroups,smoothTrack} from '/geo.js';
+import {distance,trackSegments,trackDistance,clipPauses,recordingParts,WalkedTrack,measureWalk,simplifyLine,laneRuns,hikeGroups,smoothTrack} from '/geo.js';
 import {pauseStart,resumeEnd,groupMayResume,insertInterval} from '/live-group-core.js';
 import {installLiveGroup} from '/live-group.js';
 // A hike as drawn: each recorded stretch without GPS spikes and zigzags (geo.js smoothTrack; the data is unchanged).
 const drawnSegments=item=>trackSegments(item.points,item.pauses).map(s=>smoothTrack(s));
 import {installTools} from '/tools.js';
 import {mergeRoute,diff,joinLine,stretchKey,heldStretch,heldAnchors,MERGED,proposalSections,sectionStatus,applySection,waypointSuggestions,waypointStatus,applyWaypoint} from '/route-merge.js';
-import {routeStrokeWidth,waypointId,ONE_WAY_LIMIT,viaWaypoints,adjacentLegs,legSelection,displayedRouting,routingOf,flatten,outAndBackPath,routePath,canonical,unswap,swapIn,editTarget,stillTarget,ownCopyLines,unshare,calculate,splitLeg,insertRoutePoint,removeAnchor,suggestName,editableState,hasUnsavedChanges,plannerSaveState,metres,nearShare} from '/route-edit.js';
+import {routeStrokeWidth,waypointId,ONE_WAY_LIMIT,viaWaypoints,deleteLegs,deleteKeepsShape,adjacentLegs,legSelection,displayedRouting,routingOf,flatten,outAndBackPath,routePath,canonical,unswap,swapIn,editTarget,stillTarget,ownCopyLines,unshare,calculate,splitLeg,insertRoutePoint,removeAnchor,suggestName,editableState,hasUnsavedChanges,plannerSaveState,metres,nearShare} from '/route-edit.js';
 import {heldRecently,suppressHoldClick} from '/hold.js';
-import {stuck} from '/tips.js';
+import {stuck,plannerHints,firstTimeTip} from '/tips.js';
 import {assumedLines,recordedSegments} from '/bridge.js';
-import {distanceParts,formatDistance,showPace,formatElevation,units,syncAccountUnits} from '/units.js';
+import {contentList,listDate,waypointCount} from '/content-list.js';
+import {distanceParts,formatDistance,formatLength,formatMinutes,showPace,formatElevation,units,syncAccountUnits} from '/units.js';
 import {permitsAccordion,permitPoints,permitQuery,tripOf} from '/permits.js';
 import {monitorServer,serverFetch} from '/reachability.js';
 import {installShell,pointForecast,poiForecast} from '/shell.js';
@@ -31,7 +34,7 @@ import {login,storageKey,rememberLogin,offlineDatabase,startingMapView,shouldLoc
 import {installPacks} from '/packs.js';
 import {refreshCrossings,crossingsFor,stretch,crossingLabel,crossingTag,crossingsOfSegments,underPaths,drawUnder,deckPaths,throughPassages,coverBridges,coveredUnder} from '/crossings.js';
 import {refreshSteepness,steepnessFor,steepnessOn,setSteepness,BANDS} from '/steepness.js';
-import {installRecGov} from '/recgov.js';
+import {installRecGov,recgovCard} from '/recgov.js';
 const $ = id => document.getElementById(id);
 const viewKey=storageKey('route-crafter-view'),view3DKey=storageKey('route-crafter-view-3d');
 function readView(key){try{return JSON.parse(localStorage.getItem(key));}catch{return null;}}
@@ -93,7 +96,12 @@ window.addEventListener('themechange',mapTheme);
 window.addEventListener('unitschange',()=>{if(vectorBasemaps)for(const kind of ['topo','terrain']){layers[kind].clearLayers();layers[kind].addLayer(vectorLayer(kind));}});map._ml.once('load',mapTheme);mapTheme();
 let doc={name:'Untitled adventure',points:[],checkpoints:[]},mode='draw',routes=[],activities=[],watch=null,recording=null,viewedActivity=null,routingBusy=false,currentTab='plan',tools,temperature,history=[],future=[],editSeq=0;
 let freeHike=false;
-function recordingRoute(){
+function recordingRoute(followedId){
+  if(followedId){
+    const follows=r=>nativeRouteId(r)===followedId&&r.points?.length>1;
+    const saved=routes.find(follows)||sharedRoutes.find(follows);
+    if(saved)return saved;
+  }
   if(recording)return recording.routeId?(routes.find(r=>r.id===recording.routeId)||(doc.id===recording.routeId?doc:null)):null;
   return !freeHike&&doc.points.length>1?doc:null;
 }
@@ -140,27 +148,54 @@ window.addEventListener('librarychange',paintSave);
 function canReplaceDraft(){return (doc.canSuggest&&sentSuggestion?.get(doc)===editSeq)||!hasUnsavedChanges({...canonical(doc),name:$('route-name').value},savedCopy());}
 function confirmReplace(title,confirm){return canReplaceDraft()||ask({title,message:'Your current route has unsaved changes that will be lost.',confirm});}
 function loadDoc(value){if(autoTimer&&writes.has(doc.id)){clearTimeout(autoTimer);autosave();}doc=value;history=[];future=[];editSeq++;$('route-name').value=doc.name;autoNamed=typeof doc.autoName==='string'?doc.autoName:'';}
-// Selected segments: tap a segment, or a point for the segments on either side of it. The drawing tool shows their mode
-// (Snap to trails, Point draw, Trace), and choosing another mode in the toolbox changes them to it: no menu, no message.
-// A tap elsewhere on the map lets go. The selection is highlighted on the map (and in 3D).
+// The two maps share a selection and its actions.
 let selected=null;
 const selection=L.featureGroup().addTo(map);
 const legModeOf=leg=>leg.mode==='snap'?'snap':leg.points.length>2?'trace':'point';
 function drawSelection(){selection.clearLayers();const lines=selected?selected.legs.map(i=>selected.routing.legs[i]?.points.map(p=>[p.lng,p.lat])).filter(Boolean):[];
   for(const l of lines)L.polyline(l.map(([lng,lat])=>[lat,lng]),{color:'#f6c945',weight:16,opacity:.55,interactive:false,lineCap:'round'}).addTo(selection);
   window.dispatchEvent(new CustomEvent('leg-selection',{detail:{lines}}));}
-function selectLegs(legs){const r=displayedRouting(doc);legs=[...new Set(legs)].filter(i=>r?.legs[i]);if(!legs.length)return clearSelection();
-  selected=legSelection(r,legs);document.body.dataset.legSelected='1';
-  const modes=legs.map(i=>legModeOf(r.legs[i])),shown=modes.every(m=>m===modes[0])?modes[0]:modes.at(-1),pick=$('snap-mode');
-  if(pick.value!==shown){pick.value=shown;pick.dispatchEvent(new Event('change'));}
+function selectLegs(legs,anchor=null){const r=displayedRouting(doc);legs=[...new Set(legs)].filter(i=>r?.legs[i]);if(!legs.length)return clearSelection();
+  selected={...legSelection(r,legs),anchor};
+  $('segment-actions').querySelector('[data-leg="delete"]').hidden=anchor!==null?singleImportedLeg():deleteKeepsShape(r,legs);
+  $('segment-actions').hidden=false;
+  for(const button of $('segment-actions').querySelectorAll('[data-leg="snap"],[data-leg="point"]')){
+    button.setAttribute('aria-pressed',String(legs.every(i=>legModeOf(r.legs[i])===button.dataset.leg)));
+  }
   drawSelection();}
 window.addEventListener('terrain-scene',e=>{if(e.detail&&selected)drawSelection();});
-function clearSelection(){if(!selected)return;selected=null;delete document.body.dataset.legSelected;drawSelection();}
-// A mode chosen while segments are selected: Snap to trails follows mapped trails (even the long way round), Point draw
-// goes straight between the segment's two points. Trace is for drawing by hand, so it changes nothing already drawn.
-function applyToSelected(m){const legs=selected.legs;clearSelection();
-  if(m==='snap')routeEdit(r=>legs.forEach(j=>{r.legs[j].mode='snap';}),()=>legs,{insist:legs,pinned:legs.flatMap(j=>[j,j+1])});
-  else if(m==='point')routeEdit(r=>legs.forEach(j=>{r.legs[j].mode='point';r.legs[j].points=[{...r.anchors[j]},{...r.anchors[j+1]}];}),()=>legs);}
+function clearSelection(){if(!selected)return;selected=null;$('segment-actions').hidden=true;drawSelection();}
+$('segment-actions').onclick=e=>{
+  const action=e.target.closest('[data-leg]')?.dataset.leg;
+  if(!action||!selected?.current(displayedRouting(doc))||!planVisible())return;
+  closePointMenu();
+  const focusMap=()=>(tools?.getScene3D()||map._ml).getCanvas().focus({preventScroll:true});
+  if(action==='done'){clearSelection();focusMap();return;}
+  if(routingBusy)return;
+  const {legs,anchor}=selected;
+  if(action==='delete'){
+    focusMap(); // the bar hides with the selection: keep keyboard focus on the map
+    if(anchor!==null){
+      if(singleImportedLeg())return;
+      return deleteAnchor(anchor===0&&loopClosed()?editorAnchors().length-1:anchor,{keepWaypoints:true});
+    }
+    const carry=[],pinned=[];
+    let reconnect;
+    return routeEdit(r=>{
+      const before=r.anchors;
+      reconnect=deleteLegs(r,legs);
+      const kept=new Set(r.anchors);
+      for(const p of before)if(!kept.has(p))carry.push([p,null]);
+      for(const i of reconnect)pinned.push(i,i+1);
+    },()=>reconnect,{carry,pinned,keepWaypoints:true});
+  }
+  routeEdit(r=>{
+    for(const i of legs){
+      r.legs[i].mode=action;
+      if(action==='point')r.legs[i].points=[{...r.anchors[i]},{...r.anchors[i+1]}];
+    }
+  },()=>legs,{insist:legs,pinned:legs.flatMap(i=>[i,i+1]),reselect:selected});
+};
 const drawings=L.featureGroup().addTo(map),track=L.featureGroup().addTo(map),structureMarks=L.featureGroup().addTo(map);
 // Steepness colours sit in their own pane above the route line and below the point markers, so a late profile
 // answer can redraw them without rebuilding the editable route (and interrupting a drag).
@@ -200,14 +235,9 @@ function drawCrossings(){structureMarks.clearLayers();const found=planVisible()?
   L.marker([c.lat,c.lng],{keyboard:false,icon:L.divIcon({className:'crossing-mark',html:`<span class="crossing-pill ${c.kind}">${crossingTag(c)}</span>`,iconSize:[0,0]})}).bindTooltip(Object.assign(document.createElement('span'),{textContent:crossingLabel(c)}),{direction:'top',offset:[0,-10]}).addTo(structureMarks);}}
 window.addEventListener('crossingschange',drawCrossings);
 const planOpenKey=storageKey('route-crafter-plan-open'),draftKey=storageKey('route-crafter-draft'), recordingKey=storageKey('route-crafter-recording');
-let toastTimer;
-function toast(message,undo){
-  const box=$('toast'),text=document.createElement('span');text.className='toast-text';text.textContent=text.title=say(message);box.replaceChildren(text);
-  if(typeof undo==='function'){const b=document.createElement('button');b.type='button';b.textContent='Undo';b.onclick=()=>{box.hidden=true;b.disabled=true;undo();};box.append(' ',b);}
-  box.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>box.hidden=true,5500);
-}
-// headers: extra request headers, e.g. X-RC-Account (the account a request is meant for; the server refuses it for another).
-installControlHints(toast);
+const toast=installToast($('toast'));
+const showTip=message=>toast(message,null,{tip:true});
+installControlHints(showTip);
 function api(path,method='GET',data,{headers,signal}={}){
   const load=()=>requestAPI(path,method,data,headers,signal);
   return path==='snap'&&method==='POST'&&tools&&identityOk?tools.snap(data,load):load();
@@ -221,10 +251,11 @@ async function requestAPI(path,method,data,extra={},signal){
   if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
   let response;
   try{response=await serverFetch('/api/'+path,{method,headers:{...extra,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:payload}:{}),signal:control.signal});}
-  catch(e){signal?.removeEventListener('abort',cancel);if(signal?.aborted)throw e;if(control.signal.aborted)connection.suspect();if(path==='snap'&&tools)return tools.snapOffline(data);const offline=new TypeError(navigator.onLine===false?'You are offline. Your draft stays in this browser; save again when connected.':'Can’t reach your server. Your draft is kept.');offline.cause=e;throw offline;}
+  catch(e){signal?.removeEventListener('abort',cancel);if(signal?.aborted)throw e;if(control.signal.aborted)connection.suspect();if(path==='snap'&&tools)return tools.snapOffline(data);const message=navigator.onLine===false?'You are offline.':'Can’t reach your server.';
+    throw new TypeError(planVisible()?message+' Your draft is kept.':message,{cause:e});}
   finally{clearTimeout(timer);}
   // The Tailscale proxy answers with HTML when the service is restarting or down.
-  let result;try{result=await response.json();}catch(e){if(signal?.aborted)throw e;connection.suspect();const error=Error(response.status>=500?'Server not responding. Try again shortly.':`Server error (${response.status}). Your draft is kept.`);error.status=response.status;throw error;}finally{signal?.removeEventListener('abort',cancel);}
+  let result;try{result=await response.json();}catch(e){if(signal?.aborted)throw e;connection.suspect();const error=Error(response.status>=500?'Server not responding. Try again shortly.':`Server error (${response.status}).`+(planVisible()?' Your draft is kept.':''));error.status=response.status;throw error;}finally{signal?.removeEventListener('abort',cancel);}
   if(path==='session'&&response.ok&&(response.redirected||result?.ok!==true||typeof result.auth!=='string')){
     connection.suspect();throw new TypeError('Unexpected sign-in response. Check your network connection.');
   }
@@ -240,17 +271,24 @@ async function requestAPI(path,method,data,extra={},signal){
   return result;
 }
 let persistTimer=null;
-function persist(){clearTimeout(persistTimer);persistTimer=null;doc.name=$('route-name').value;try{localStorage.setItem(draftKey,JSON.stringify(doc));}catch{toast('Browser storage is full. Save your route to the server.');}}
+function persist(){clearTimeout(persistTimer);persistTimer=null;doc.name=$('route-name').value;try{localStorage.setItem(draftKey,JSON.stringify(doc));}catch{toast('Storage full. Save route to server.');}}
 // Typing a name or notes must not re-serialize a long track on every keystroke: write once typing pauses, and at once when the page is hidden.
 function persistSoon(){clearTimeout(persistTimer);persistTimer=setTimeout(persist,400);}
 // `save` is false only for the redraw that starts a route calculation: nothing has changed yet.
 // Crosshair while a tap would place a point (route points, checkpoints, tracing).
 const planVisible=()=>editingRoute(doc,currentTab,document.body.dataset,viewedActivity);
+let libraryLoaded=false;
+const updateHints=plannerHints($('map-hint'),$('first-point-hint'),$('dismiss-map-hint'));
+function paintPlannerHints(){
+  updateHints({page:document.body.dataset.page,editing:planVisible(),pointCount:doc.points.length,savedCount:routes.length,libraryLoaded,
+    mode:mode==='checkpoint'?mode:$('snap-mode').value});
+}
+window.addEventListener('librarychange',paintPlannerHints);
 const traceMode=()=>planVisible()&&mode==='draw'&&$('snap-mode').value==='trace';
 function updateCursor(){const plan=planVisible();map.getContainer().classList.toggle('placing',plan);if(!plan){closePointMenu();$('steep-legend').hidden=true;}
   // The 3D map reads these to offer the same editing (points, drags, bends) while it is showing.
   document.body.dataset.editMode=plan&&mode==='draw'?$('snap-mode').value:mode;document.body.dataset.editing=plan?'1':'';document.body.dataset.routing=routingBusy?'1':'';}
-function syncOutAndBack(){if(!doc.outAndBack||!doc.routing)return;const out=flatten(doc.routing);if(out.length<2){delete doc.outAndBack;return;}if(out.length>ONE_WAY_LIMIT){delete doc.outAndBack;doc.points=out;toast('This route is now too long for an out & back; it is one way again.');return;}doc.points=outAndBackPath(doc.routing);}
+function syncOutAndBack(){if(!doc.outAndBack||!doc.routing)return;const out=flatten(doc.routing);if(out.length<2){delete doc.outAndBack;return;}if(out.length>ONE_WAY_LIMIT){delete doc.outAndBack;doc.points=out;toast('Length limit reached. Route now one-way.');return;}doc.points=outAndBackPath(doc.routing);}
 // ---- Where you've hiked: the latest recorded track of each route (and of each hike that followed no route), drawn
 // faintly under everything else so a zoomed-out map shows where you have been. Tap one for its details. ----
 let historyFC=null,historyItems=[],historyLine=null,hits=null;
@@ -264,8 +302,8 @@ window.addEventListener('route-menu-3d',e=>{const {item,at,show}=e.detail||{};if
 // Driving directions to a trailhead: to the nearest point a car can reach (the server's road data), in Apple Maps.
 async function driveTo(trailhead){const w=window.open('about:blank','_blank');if(w)w.opener=null;let to=trailhead,road='';
   try{const r=await api(`trailhead-access?lat=${trailhead.lat}&lng=${trailhead.lng}`);if(!r.none){to=r;road=r.road;}}catch{}
-  const url=`https://maps.apple.com/?daddr=${Number(to.lat).toFixed(6)},${Number(to.lng).toFixed(6)}&dirflg=d`;if(!w)return toast('Allow pop-ups for this site to open driving directions.');w.location.href=url;
-  toast(road?`Driving directions to ${road}, the closest road to the trailhead.`:'Driving directions to the trailhead.');}
+  const url=`https://maps.apple.com/?daddr=${Number(to.lat).toFixed(6)},${Number(to.lng).toFixed(6)}&dirflg=d`;if(!w)return toast('Allow pop-ups for driving directions.');w.location.href=url;
+  toast(road?`Directions to ${road}.`:'Driving directions to the trailhead.');}
 function routeMenu(item,at,show){const edit=()=>window.dispatchEvent(new CustomEvent('edit-route',{detail:{item}})),details=()=>openDetail(item,false);
   const who=item.sharedByName||item.sharedBy,start=(sameRoute(item,doc)?canonical(doc).points[0]:null)||item.points?.[0],drive=start?[['Driving directions to the trailhead',false,()=>driveTo(start),'drive','Directions']]:[];
   return menu({lat:at.lat,lng:at.lng},[
@@ -480,7 +518,7 @@ function render(save=true){closePointMenu();if(selected&&(!selected.current(disp
     const drop=to=>{if(closed&&i===0)moveLoopStart(to);else moveAnchor(i,to);};
     if(editable){const el=marker.getElement();if(!el)return;
       // A tap opens the point's menu (close the loop, make it a waypoint, remove it).
-      el.addEventListener('click',e=>{e.stopPropagation();if(dragged){dragged=false;return;}selectLegs(adjacentLegs(i,anchors.length-1,closed));anchorMenu(i,p,{closed});});
+      el.addEventListener('click',e=>{e.stopPropagation();if(dragged){dragged=false;return;}selectLegs(adjacentLegs(i,anchors.length-1,closed),i);anchorMenu(i,p,{closed});});
       onRightClick(el,()=>anchorMenu(i,p,{closed}));
       if(!pinned)pickUp(marker,p,{move:ll=>{pointDrag=!!ll;dragGhost(ll&&anchors,i,ll);},drop:to=>{pointDrag=false;dragGhost(null);drop(to);}});}});
   if(editing&&doc.outAndBack&&anchors.length>1){const t=anchors.at(-1);L.marker([t.lat,t.lng],{interactive:false,keyboard:false,icon:L.divIcon({className:'crossing-mark',html:'<span class="crossing-pill turnaround">Turn around</span>',iconSize:[0,0]})}).addTo(drawings);}
@@ -494,11 +532,12 @@ function render(save=true){closePointMenu();if(selected&&(!selected.current(disp
     const el=editable&&marker.getElement();if(!el)return;
     el.addEventListener('click',e=>{e.stopPropagation();waypointMenu(i,p);});onRightClick(el,()=>waypointMenu(i,p));
     pickUp(marker,p,{drop:place});});
+  $('distance').closest('.stats').hidden=doc.points.length<2;
+  $('waypoint-heading').hidden=$('checkpoints').hidden=!doc.checkpoints.length;
   const meters=distance(doc.points),shown=distanceParts(meters);$('distance').replaceChildren(document.createTextNode(shown.value),Object.assign(document.createElement('small'),{textContent:' '+shown.unit}));
-  paintPermits();paintPlanTime();$('point-count').textContent=doc.checkpoints.length;$('checkpoint-count').textContent=doc.checkpoints.length;
-  // One short hint while a route is just starting; once it has two points the map speaks for itself.
-  $('map-hint').lastChild.textContent=say(mode==='checkpoint'?' Tap the map to mark a waypoint.':doc.points.length?' Tap to add points; drag to adjust.':' Tap the map to start your route.');
-  $('map-hint').classList.add('quiet');// taps always work while editing: no standing hint
+  paintPermits();paintPlanTime();$('checkpoint-count').hidden=!doc.checkpoints.length;$('checkpoint-count').textContent=doc.checkpoints.length;
+  paintPlannerHints();
+  for(const b of $('segment-actions').querySelectorAll('button:not([data-leg=done])'))b.disabled=routingBusy;
   paintUndo();
   const wait=routingBusy?'Wait for the route calculation to finish.':'',two='Add at least two route points.';
   availability($('reverse'),wait||(doc.outAndBack?'Turn off Out & back to reverse the way out.':doc.points.length<2?two:''));
@@ -506,7 +545,7 @@ function render(save=true){closePointMenu();if(selected&&(!selected.current(disp
   availability($('export'),wait||(canonical(doc).points.length<2?'Add two points to the main route to export it.':''));
   if($('export').disabled){$('export-menu').hidden=true;$('export').setAttribute('aria-expanded','false');}
   availability($('fit'),doc.points.length?'':'Add a route point to fit it on the map.');
-  availability($('snap-mode'),wait);$('route-status').textContent=routingBusy?'Finding a walking route…':doc.routing?.legs.some(l=>l.rough?.length)?'Dotted: unmaintained or rough trail (an informal path, a faint one, or a scramble)':doc.routing?.legs.some(l=>l.mode==='snap')?'Following mapped trails':$('snap-mode').value==='snap'?'Snapping to trails':$('snap-mode').value==='trace'?'Trace: drag along the trail you see':'Point draw: straight lines';
+  availability($('snap-mode'),wait);$('route-status').textContent=routingBusy?'Finding a walking route…':doc.routing?.legs.some(l=>l.rough?.length)?'Dotted: unmaintained or rough trail (an informal path, a faint one, or a scramble)':doc.routing?.legs.some(l=>l.mode==='snap')?'Following mapped trails':$('snap-mode').value==='snap'?'Snapping to trails':$('snap-mode').value==='trace'?'Trace: drag along the trail you see':'Straight line';
   availability($('snap-existing'),wait||(anchors.length<2?'Add two route anchors to snap.':anchors.length>500?'Reduce the route to 500 anchors or fewer.':''));
   updateChips=drawSchedule({route:doc,schedule,editable,visible:editing,routingBusy,forecasts,toast,
     change:(item,key,time)=>{if(!planVisible()||routingBusy||doc.sharedBy&&!doc.canEdit&&(!doc.canSuggest||key==='startTime')||item!==doc&&!doc.checkpoints.includes(item))return;remember();if(time)item[key]=time;else delete item[key];render();},
@@ -517,29 +556,30 @@ function render(save=true){closePointMenu();if(selected&&(!selected.current(disp
   if(save)persist();
   window.dispatchEvent(new CustomEvent('routechange'));
 }
-const snapLeg=(start,end)=>api('snap','POST',{start,end,lenient:true}).catch(e=>{throw Error(/point draw/i.test(e.message)?e.message:`${e.message} Tap closer to a mapped trail, or switch to Point draw for this segment.`);});
-async function routeEdit(edit,indices,{pinned=[],carry=[],keepWaypoints=false,insist=[]}={}){if(routingBusy)return toast('Wait for the current route calculation.');const original=doc,target=editTarget(doc),candidate=routingOf(doc),before=candidate.anchors.slice();edit(candidate);
-  if(candidate.anchors.length>500)return toast('A route can have at most 500 route points.');
+const snapLeg=(start,end)=>api('snap','POST',{start,end,lenient:true});
+async function routeEdit(edit,indices,{pinned=[],carry=[],keepWaypoints=false,insist=[],reselect=null}={}){if(routingBusy)return toast('Wait for the current route calculation.');const original=doc,target=editTarget(doc),candidate=routingOf(doc),before=candidate.anchors.slice();edit(candidate);
+  if(candidate.anchors.length>500)return toast('Route limit reached (500 points).');
   {const lock=lockedStretch(candidate);if(lock)return toast(`That stretch is ${personName(lock)}’s; only they can change it.${doc._editing?' Add to the line’s ends instead.':''}`);}
   routingBusy=true;render(false);const off=[],c=map.getCenter(),metresPerPixel=40075016.686*Math.cos(c.lat*Math.PI/180)/2**(map.getZoom()+8);
   // How close counts as "on the trail" follows the zoom: about a fingertip (28 px) on screen.
   const tolerance=Math.min(150,Math.max(12,28*metresPerPixel));
   let walked=false;const snapThis=(x,y)=>snapLeg(x,y).then(r=>{if(r.usedTracks)walked=true;return r;});
-  try{await calculate(candidate,indices(candidate),snapThis,()=>toast('Using a cached trail network. Check current access and closures.'),{tolerance,insist:new Set(insist),onOffTrail:o=>off.push(o),water:lines=>api('water','POST',{lines}),
+  try{await calculate(candidate,indices(candidate),snapThis,()=>toast('Cached trails. Check access and closures.'),{tolerance,insist:new Set(insist),onOffTrail:o=>off.push(o),water:lines=>api('water','POST',{lines}),
     // On a shared line, the ends of other people's stretches stay exactly where they are: yours is routed to them.
     pinned:new Set([...pinned,...(doc._editing?[...heldAnchors(candidate,myLogin),...heldStarts(candidate)]:doc.grantId?heldAnchors(joinedOnly(candidate),myLogin):[])])});if(doc!==original)return;if(!stillTarget(target,doc)){toast('You switched lines while this was calculated, so it was not applied.');return;}
   {const lock=lockedStretch(candidate);if(lock){toast(`That would move a stretch ${personName(lock)} drew; only they can change it.${doc._editing?' Add to the line’s ends instead.':''}`);return;}}
   
-  if(off.length){const m=Math.round(off.reduce((n,o)=>n+o.meters,0)),far=off.some(o=>o.none);const unmapped=off.some(o=>o.unmapped);toast(far||unmapped?'No mapped trail here: straight line (dashed)':`Followed the mapped trail, then ${formatDistance(m)} off-trail to your point (dashed).`);}remember();markNewLegs(doc.routing,candidate);doc.routing=candidate;doc.points=flatten(candidate);delete doc.elevation;
+  if(off.length){const m=Math.round(off.reduce((n,o)=>n+o.meters,0)),far=off.some(o=>o.none);const unmapped=off.some(o=>o.unmapped);toast(far||unmapped?'Unmapped stretch drawn straight (dashed).':`Dashed stretch: ${formatDistance(m)} off-trail.`);}remember();markNewLegs(doc.routing,candidate);doc.routing=candidate;doc.points=flatten(candidate);delete doc.elevation;
   // Move or remove attached waypoints before saving the edit. A waypoint kept on its own must not pull the route back.
   for(const [from,to] of carry){const at=joinedWaypoints(from);if(!to&&!keepWaypoints)doc.checkpoints=doc.checkpoints.filter(c=>!at.includes(c));else for(const c of at)Object.assign(c,to?{lat:to.lat,lng:to.lng}:{guide:false});}
+  if(reselect&&reselect===selected&&planVisible())selectLegs(reselect.legs,reselect.anchor);
   noteEdit(before);return true;}catch(e){toast(e.message);}finally{routingBusy=false;render();}}
 // In Snap mode a tapped point also goes by the waypoints you dropped on the way there (not yet on the route), so the
 // waypoints guide where it goes; each becomes a route point, kept exactly on its waypoint. Undo takes the whole tap back.
 async function addAnchor(p,legMode=$('snap-mode').value==='trace'?'point':$('snap-mode').value,{guided=true,pinEnd=false}={}){if(!doc.points.length){
     // The first point too: not in a lake or the sea (later ones are checked with their legs, route-edit.js checkWater).
     if(routingBusy)return false;const original=doc;routingBusy=true;render();
-    try{const w=await Promise.race([api('water','POST',{lines:[[p]]}),new Promise(r=>setTimeout(()=>r(null),4000))]);if(w?.available&&w.lines?.[0]?.end){toast('That point is in a lake or the sea. Put it on land.');return false;}}catch{}finally{routingBusy=false;render();}
+    try{const w=await Promise.race([api('water','POST',{lines:[[p]]}),new Promise(r=>setTimeout(()=>r(null),4000))]);if(w?.available&&w.lines?.[0]?.end){toast('Place the point on land.');return false;}}catch{}finally{routingBusy=false;render();}
     if(doc!==original||doc.points.length)return false;
     remember();doc.points=[p];doc.routing={anchors:[p],legs:[]};render();return true;}
   // Everything already drawn counts as route: yours, the route itself while you are on your own line, and everyone's lines.
@@ -548,7 +588,7 @@ async function addAnchor(p,legMode=$('snap-mode').value==='trace'?'point':$('sna
   const go=stops=>routeEdit(r=>{for(const q of stops){r.anchors.push(q);r.legs.push({mode:legMode,points:[r.anchors.at(-2),q]});}},r=>stops.map((_,k)=>r.legs.length-stops.length+k),{pinned:(pinEnd?stops:stops.slice(0,-1)).map((_,k)=>n+k)});
   let ok=await go([...vias,p]);
   // A waypoint no trail reaches (or one too many route points) must not block the tap: straight to it without them.
-  if(ok!==true&&vias.length&&doc===original&&doc.routing===before){ok=await go([p]);if(ok===true)toast(`Could not go by your waypoint${vias.length>1?'s':''} on the way, so the route goes to your point without them.`);return ok===true;}
+  if(ok!==true&&vias.length&&doc===original&&doc.routing===before){ok=await go([p]);if(ok===true)toast(`Route skips unreachable waypoint${vias.length>1?'s':''}.`);return ok===true;}
   return ok===true;}
 // Trace by hand in either view: one point-draw leg, sampled about every 4 m, including the release point.
 function appendTrace(points){
@@ -618,7 +658,7 @@ function startBend(e,i){
   const cancel=ev=>{if(ev.pointerId===e.pointerId)cleanup();};
   const up=ev=>{if(ev.pointerId!==e.pointerId)return;cleanup();
     if(moved&&last&&planVisible()&&held.current(displayedRouting(doc))){suppressClickUntil=Date.now()+400;routeEdit(r=>splitLeg(r,i,{lat:last.lat,lng:last.lng}),()=>[i,i+1],{pinned:[i+1]});}
-    // A tap (no drag) on a segment selects it: the drawing tool shows its mode, and choosing another changes it.
+    // A tap (no drag) on a segment selects it: the action bar offers edits to that selection.
     else if(!moved&&ev.type==='pointerup'&&planVisible()&&held.current(displayedRouting(doc))){suppressClickUntil=Date.now()+400;selectLegs([i]);}};
   window.addEventListener('routechange',changed);document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',cancel);
 }
@@ -626,7 +666,7 @@ function startBend(e,i){
 window.addEventListener('route-edit-3d',e=>{const {type,index,point}=e.detail||{};if(!point||!Number.isFinite(point.lat)||!Number.isFinite(point.lng))return;
   if(type==='tap')map.fire('click',{latlng:L.latLng(point.lat,point.lng)});
   else if(!planVisible()||routingBusy)return;
-  else if(type==='anchor-menu'&&editorAnchors()[index]){const closed=loopClosed();selectLegs(adjacentLegs(index,editorAnchors().length-1,closed));anchorMenu(index,editorAnchors()[index],{closed,show:e.detail.show});}
+  else if(type==='anchor-menu'&&editorAnchors()[index]){const closed=loopClosed();selectLegs(adjacentLegs(index,editorAnchors().length-1,closed),index);anchorMenu(index,editorAnchors()[index],{closed,show:e.detail.show});}
   else if(type==='waypoint-menu'&&doc.checkpoints[index])waypointMenu(index,doc.checkpoints[index],e.detail.show);
   else if(type==='move'&&editorAnchors()[index]){if(index===0&&loopClosed())moveLoopStart(point);else moveAnchor(index,point);}
   else if(type==='bend'&&displayedRouting(doc).legs[index]&&!routingBusy)routeEdit(r=>splitLeg(r,index,point),()=>[index,index+1],{pinned:[index+1]});
@@ -653,12 +693,11 @@ let menuTarget=null;
 function forecastAt(p,close,target){
   const route=activeWeatherRoute(),editable=()=>target&&route&&(!route.sharedBy||route.canEdit||route.canSuggest&&target.waypoint);
   return pointForecast(api,p,temperature?.activeTime(),editable()?time=>{
-    if(route!==activeWeatherRoute()||!editable())return toast('Open the route again to set its times.');
-    if(target.waypoint&&!route.checkpoints.includes(target.waypoint))return toast('That waypoint has changed. Open it again.');
+    if(route!==activeWeatherRoute()||!editable())return toast('Reopen route to set times.');
+    if(target.waypoint&&!route.checkpoints.includes(target.waypoint))return toast('Waypoint changed. Open it again.');
     if(routingBusy)return toast('Wait for the current route calculation.');
     close();remember();if(target.waypoint)target.waypoint.targetTime=time;else route.startTime=time;render();
     if(!planVisible())window.dispatchEvent(new CustomEvent('show-plan'));
-    toast(target.waypoint?'Waypoint time set.':'Hike start time set.');
   }:null,target?.waypoint?'Set as this waypoint’s time':'Set as hike start time',{collapsed:planVisible()});// editing: weather folded
 }
 function menu(at,items,show){closePointMenu();const target=menuTarget;menuTarget=null;const box=document.createElement('div');box.className='point-menu'+(items.length&&items.every(i=>i[3])?' icon-menu':'');
@@ -671,16 +710,17 @@ function menu(at,items,show){closePointMenu();const target=menuTarget;menuTarget
   pointPopup=show?show(at,card):L.popup().setLatLng([at.lat,at.lng]).setContent(card).openOn(map);}
 // A route point's menu. Make waypoint marks a waypoint right on the point; the point itself stays, so the route keeps its
 // shape. The start closes the route (a loop, or an out & back when the way back retraces the way out), or opens a loop again.
+function singleImportedLeg(){const leg=doc.routing?.legs[0];
+  return editorAnchors().length===2&&(!doc.routing||(leg?.mode==='point'&&leg.points.length>2));}
 function anchorMenu(i,p,{closed,show}){menuTarget=i===0&&!doc._editing?{start:true}:null;// a co-planning line's first point is not the hike's start
   const d=doc,a=editorAnchors(),still=fn=>()=>{const now=editorAnchors()[i];if(planVisible()&&!routingBusy&&doc===d&&now?.lat===p.lat&&now?.lng===p.lng)fn();};
   const makeWaypoint=['⚑ Make waypoint',false,still(()=>{if(doc.checkpoints.some(c=>distance([c,p])<2))return toast('There is already a waypoint here.');remember();doc.checkpoints.push({id:waypointId(),lat:p.lat,lng:p.lng,name:`Waypoint ${doc.checkpoints.length+1}`});render();})];
   if(i===0&&closed){const last=a.length-1,closing=a[last];return menu(p,[['Open the loop',true,still(()=>{const now=editorAnchors();if(loopClosed()&&now.length===last+1&&now[last]===closing)deleteAnchor(last,{keepWaypoints:true});})],...(joinedWaypoints(p).length?[]:[makeWaypoint])],show);}
   // The two ends of an imported track share one leg. Removing either would discard the whole track.
-  const leg=doc.routing?.legs[0],singleTrack=a.length===2&&(!doc.routing||(leg?.mode==='point'&&leg.points.length>2));
   // A route point that is also a waypoint: removing the waypoint keeps the point; removing the point takes both.
   const joined=joinedWaypoints(p).length>0,waypointItem=joined?['Remove waypoint',false,still(()=>{const at=joinedWaypoints(p);remember();doc.checkpoints=doc.checkpoints.filter(c=>!at.includes(c));render();})]:makeWaypoint;
   // On a waypoint, the point can go on its own (the waypoint stays where it is), or both together.
-  const remove=singleTrack?[]:joined?[['Remove point',false,still(()=>deleteAnchor(i,{keepWaypoints:true}))],['Remove point & waypoint',false,still(()=>deleteAnchor(i))]]:[['Remove point',false,still(()=>deleteAnchor(i))]];
+  const remove=singleImportedLeg()?[]:joined?[['Remove point',false,still(()=>deleteAnchor(i,{keepWaypoints:true}))],['Remove point & waypoint',false,still(()=>deleteAnchor(i))]]:[['Remove point',false,still(()=>deleteAnchor(i))]];
   menu(p,[...(i===0&&!closeLoopReason()?[['↻ Close the loop',true,still(closeRoute)]]:[]),[waypointItem[0],!joined&&!(i===0&&!closeLoopReason()),waypointItem[2]],...remove,...(i===0&&!doc._editing?[['Driving directions to the trailhead',false,()=>driveTo(p)]]:[])],show);}
 // A waypoint's menu. Make route point adds a route point there (the route re-snaps through it); the waypoint stays.
 function waypointMenu(i,p,show){menuTarget={waypoint:p};const d=doc,still=fn=>()=>{if(planVisible()&&!routingBusy&&doc===d&&doc.checkpoints[i]===p)fn();};
@@ -738,8 +778,16 @@ window.addEventListener('pagechange',()=>{try{if(document.body.dataset.page==='p
 
 // Taps on empty map that do nothing (no route being edited): after two in a row, one tip on what to do instead.
 const mapTapTip=()=>stuck(document.body.classList.contains('is-3d')?'tap-3d':'tap-map',document.body.classList.contains('is-3d')
-  ?(matchMedia('(pointer: coarse)').matches?'3D: drag to pan, two fingers to tilt and rotate. The route icon at the top right creates a route.':'3D: drag to pan, ⌘-drag to tilt and rotate. The route icon at the top right creates a route.')
-  :'Create a route, bookmark or area from the top right',toast);
+  ?(matchMedia('(pointer: coarse)').matches?'Pan by dragging. Two fingers tilt.':'Drag to pan. ⌘-drag to tilt.')
+  :'Choose a tool at top right.',showTip);
+const terrainTip=firstTimeTip('terrain-gestures');
+window.addEventListener('terrain-scene',async e=>{
+  if(!e.detail)return;
+  await window.firstMap?.uncovered;
+  if(tools?.getScene3D()!==e.detail||!terrainTip.available())return;
+  terrainTip.finish();
+  showTip(touchDevice()?'Drag to pan. Use two fingers to tilt and rotate.':'Drag to pan. Right-drag to tilt and rotate.');
+});
 // Double-tap zooms in while you are just looking at the map; while editing, quick taps add points instead.
 // Synced at the start of every touch or click, before MapLibre sees it, so it always matches the current mode.
 const syncDoubleTapZoom=()=>map.doubleClickZoom[planVisible()?'disable':'enable']();
@@ -757,9 +805,10 @@ map.on('click',e=>{if(Date.now()<suppressClickUntil||heldRecently())return;if(se
   // A tap on empty map closes a route or hike page (taps on a line open it instead: those never reach here).
   if(document.body.dataset.page==='detail'){window.dispatchEvent(new CustomEvent('close-detail'));return;}if(!planVisible()){mapTapTip();return;}
   // Points are added only while the route card is open: a stray tap on the map never starts a route.
-if(routingBusy)return toast('Finding a walking route. Tap again when it finishes.');if(mode==='draw')addAnchor(p);else addWaypointAt(p);});
+if(routingBusy)return toast('Calculating walking route. Try again shortly.');if(mode==='draw')addAnchor(p);else addWaypointAt(p);});
 function setMode(value){tools?.cancelDrawing();mode=value;
-  $('mode-help').textContent=mode==='checkpoint'?say('Tap the map where the waypoint goes.'):touchDevice()
+  $('mode-help').textContent=mode==='checkpoint'?say('Tap the map where the waypoint goes.'):
+    $('snap-mode').value==='trace'?(touchDevice()?'Drag to trace. Use two fingers to move the map.':'Drag to trace. Hold Space and drag to move the map.'):touchDevice()
     ?'Tap the map to add points. Hold a point to move it. Long-press the map to add a waypoint.'
     :'Click to add points. Right-click for a waypoint.';render();}
 function restoreEdit(previous){doc.points=previous.points;doc.checkpoints=previous.checkpoints;if(previous.routing)doc.routing=previous.routing;else delete doc.routing;if(previous.outAndBack)doc.outAndBack=true;else delete doc.outAndBack;
@@ -793,9 +842,9 @@ $('out-back').onclick=()=>{if(outBackReason())return;
   remember();if(!doc.routing)doc.routing=routingOf(doc);doc.outAndBack=true;render();};
 $('reverse').onclick=()=>{
   // An out & back already returns along itself: reversing would move the trailhead to the turnaround.
-  if(doc.outAndBack)return toast('An out & back already covers both directions. Turn off Out & back to reverse the way out.');
+  if(doc.outAndBack)return toast('Disable out-and-back before reversing.');
   remember();doc.points=doc.points.slice().reverse();if(doc.routing){doc.routing.anchors.reverse();doc.routing.legs.reverse().forEach(l=>{const n=l.points.length;l.points.reverse();if(l.offTrail)l.offTrail=l.offTrail.map(([a,b])=>[n-1-b,n-1-a]).reverse();if(l.rough)l.rough=l.rough.map(([a,b])=>[n-1-b,n-1-a]).reverse();});}render();};
-$('snap-mode').onchange=e=>{setMode('draw');if(e.detail?.apply&&selected?.current(displayedRouting(doc)))applyToSelected($('snap-mode').value);};$('snap-existing').onclick=async()=>{const target=editTarget(doc);if($('snap-existing').disabled||!await ask({title:'Snap the existing route to trails?',message:'Every route segment will be recalculated along walkable trails.',confirm:'Recalculate'})||$('snap-existing').disabled||!stillTarget(target,doc))return;routeEdit(r=>r.legs.forEach(l=>l.mode='snap'),r=>r.legs.map((_,i)=>i));};
+$('snap-mode').onchange=()=>{clearSelection();setMode('draw');};$('snap-existing').onclick=async()=>{const target=editTarget(doc);if($('snap-existing').disabled||!await ask({title:'Snap the existing route to trails?',message:'Every route segment will be recalculated along walkable trails.',confirm:'Recalculate'})||$('snap-existing').disabled||!stillTarget(target,doc))return;routeEdit(r=>r.legs.forEach(l=>l.mode='snap'),r=>r.legs.map((_,i)=>i));};
 // Fit into the map area the sheet leaves visible: above it on phones (--sheet-visible), right of the 400 px panel on desktop.
 function fit(points=doc.points,{animate=false,scene}={}){
   if(!points.length)return;
@@ -846,7 +895,7 @@ async function newRoute(){if(!await confirmReplace('Start a new route?','Start')
 // Your own copy of a mapped trail (search → trail → Edit): a new, unsaved route with the trail's geometry and anchors to
 // move. It is kept as a draft in this browser and saved like any route.
 async function editCopy({name,points,routing}){if(!routing||!points?.length)return false;if(!await confirmReplace(`Start a new route from “${name}”?`,'Start'))return false;
-  loadDoc({name,points,routing,checkpoints:[]});switchTab('plan');setMode('draw');render();fit();persistSoon();toast('Your copy of '+name+'. Drag a point to change it; save when you’re done.');return true;}
+  loadDoc({name,points,routing,checkpoints:[]});switchTab('plan');setMode('draw');render();fit();persistSoon();return true;}
 $('route-name').oninput=()=>{if(doc.canSuggest){$('route-name').value=doc.name;return;}doc.name=$('route-name').value;editSeq++;persistSoon();autosaveSoon();};
 // Saves always PUT to a client-chosen id, so a retry after a dropped
 // connection updates the same route instead of creating a duplicate.
@@ -990,7 +1039,7 @@ function queueSave(draft,{live=false,force=false}={}){
       if(merged.overlaps)toast(`You and ${who} changed the same part of the route at once; your change was kept.`);
       else if(merged.lost)toast(`${who} moved a point at the end of a leg you rerouted, so that leg follows their point now.`);
       else if(!live)toast(`Saved, together with ${who}’s changes.`);}
-    if(!draft&&!live&&!removing.has(id)){refresh().catch(()=>{});if(!merged)toast(grant?`Saved to ${original.sharedByName||original.sharedBy}’s route.`:isNew?'Route saved. Ready for your iPhone.':'Route changes saved.');
+    if(!draft&&!live&&!removing.has(id)){refresh().catch(()=>{});if(!merged)toast(grant?`Saved to ${original.sharedByName||original.sharedBy}’s route.`:isNew?'Route saved.':'Route changes saved.');
       /* Saving keeps you editing (2026-11-20: editing ends only with ×). */}
   // Refused by the server (not allowed, or not valid): sending the same again would only be refused again. Remembered
   // with the edit it was, so it is not sent again by itself, and the route offers the way back (Revert).
@@ -1294,8 +1343,8 @@ async function revertToSaved(){const d=doc;if(!d.updatedAt||routingBusy)return;
   if(!await ask({title:'Discard your unsaved changes?',message:'Your unsaved changes will be lost.',confirm:'Discard',danger:true})){if(doc===d)autosaveSoon();return;}
   if(doc!==d)return;await writes.get(d.id)?.catch(()=>{});
   // A save under way has finished; anything done since asking (a point, a drag) is not thrown away unasked.
-  const seq=editSeq;if(doc!==d||!settled())return;if(editSeq===cleanSeq)return toast('Your changes were already saved, so there was nothing to discard.');
-  let cur;try{cur=await api(livePath(d));}catch(e){return toast(e.message);}if(doc!==d||editSeq!==seq||!settled())return toast('You changed the route meanwhile; it was not reverted.');
+  const seq=editSeq;if(doc!==d||!settled())return;if(editSeq===cleanSeq)return toast('Changes already saved.');
+  let cur;try{cur=await api(livePath(d));}catch(e){return toast(e.message);}if(doc!==d||editSeq!==seq||!settled())return toast('Route changed. Revert cancelled.');
   const {proposal:_p,...saved}=cur;loadDoc(structuredClone(saved));setSyncBase(doc,structuredClone(saved));cleanSeq=autoSeq=editSeq;persist();render();if(doc.points.length>1)fit();}
 function iconButton(icon,tip,fn,cls=''){const b=document.createElement('button');b.type='button';b.className='icon-action '+cls;b.textContent=icon;b.title=tip;b.setAttribute('aria-label',tip);b.onclick=e=>{e.stopPropagation();fn();};return b;}
 // On the map: each suggested stretch dashed in the suggester's color, ✓ / ✕ at its middle; a stale one (you changed that
@@ -1359,8 +1408,32 @@ function lockedStretch(candidate){if(!doc._editing)return doc.grantId?heldStretc
 // ---- Permits: what the route likely needs (server: lib/permits.mjs; the route stays on your server), as it is planned.
 // Day or overnight changes the answer: the route's own choice, or a guess from its length (over 24 km round trip).
 var permitState=null,permitTimer=null,permitOpen=false,shownPermits=null;
+// The permit entry point the card names (suggested or chosen), as a trailhead post on the flat map and in 3D: a tap
+// opens its Recreation.gov details.
+const POST_SVG='<svg viewBox="0 0 28 34" width="28" height="34" aria-hidden="true"><path d="M6 3h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="#173e36" stroke="#fff" stroke-width="1.5"/><path d="M9 8h10M9 11.5h7" stroke="#f4f1ea" stroke-width="1.6" stroke-linecap="round"/><path d="M14 16v15" stroke="#173e36" stroke-width="3" stroke-linecap="round"/><path d="M14 16v15" stroke="#fff" stroke-width="1" stroke-linecap="round" opacity=".55"/><ellipse cx="14" cy="32" rx="4" ry="1.3" fill="#0004"/></svg>';
+let entryLayer=null,entryShown='';
+function paintEntryPost(entry){
+  const ok=entry&&Number.isFinite(entry.lat)&&Number.isFinite(entry.lng),key=ok?[entry.id,entry.lat,entry.lng].join():'';
+  if(key===entryShown)return;entryShown=key;
+  entryLayer??=L.layerGroup().addTo(map);entryLayer.clearLayers();
+  const label=ok?(entry.name||'Permit entry point')+(entry.code?' ('+entry.code+')':''):'';
+  if(ok)L.marker([entry.lat,entry.lng],{keyboard:true,zIndexOffset:250,title:label+'. Press Enter for details.',
+    icon:L.divIcon({className:'entry-post',html:POST_SVG,iconSize:[28,34],iconAnchor:[14,32]})})
+    .bindTooltip(label,{direction:'top',offset:[0,-30]}).bindPopup(()=>recgovCard(entry,{api})).addTo(entryLayer);
+  tools?.setOverlay3D('entry',ok?{lines:[],markers:[{lng:entry.lng,lat:entry.lat,z:5,key:JSON.stringify(['entry',key]),make:()=>{
+    const b=document.createElement('button');b.type='button';b.className='entry-post entry-post-3d';b.innerHTML=POST_SVG;b.title=label;b.setAttribute('aria-label',label+', details');
+    // The card fades out on a tap anywhere else, Escape, or when focus leaves it; a second tap on the post closes it too.
+    const close=card=>{if(!card||card.classList.contains('closing'))return;card.classList.add('closing');document.removeEventListener('pointerdown',card._away,true);document.removeEventListener('keydown',card._esc,true);
+      setTimeout(()=>card.remove(),180);};
+    b.onclick=e=>{e.stopPropagation();const open=b.querySelector('.entry-post-card');if(open){close(open);return;}
+      const card=document.createElement('div');card.className='entry-post-card';card.tabIndex=-1;card.append(recgovCard(entry,{api}));card.onclick=e=>e.stopPropagation();b.append(card);
+      card._away=ev=>{if(!b.contains(ev.target))close(card);};card._esc=ev=>{if(ev.key==='Escape')close(card);};
+      document.addEventListener('pointerdown',card._away,true);document.addEventListener('keydown',card._esc,true);
+      b.addEventListener('focusout',ev=>{if(!b.contains(ev.relatedTarget)&&ev.relatedTarget)close(card);});};
+    return b;}}]}:null);
+}
 function paintPermits(){const box=$('permits');if(!box)return;const c=canonical(doc);
-  if(c.points.length<2){box.hidden=true;permitState=null;return;}
+  if(c.points.length<2){box.hidden=true;permitState=null;paintEntryPost(null);return;}
   const trip=tripOf(doc,distance(c.points)),query=permitQuery(doc,permitPoints(c.points,c.outAndBack),trip),key=JSON.stringify(query);
   if(permitState?.key!==key||permitState.d!==doc){const d=doc,pending={d,key,loading:true};permitState=pending;clearTimeout(permitTimer);
     permitTimer=setTimeout(async()=>{try{const r=await api('permit-check','POST',query);
@@ -1370,13 +1443,13 @@ function paintPermits(){const box=$('permits');if(!box)return;const c=canonical(
   // While a changed route or entry date is re-checked, the last answer for this route stays on screen: a blank
   // "Checking…" card pulled the panel's later sections up under the reader and left the card out of view.
   if(!permitState.loading)shownPermits=permitState;
-  const st=permitState.loading&&shownPermits?.d===doc?shownPermits:permitState,editable=!doc.canSuggest&&!doc._editing&&(!doc.sharedBy||doc.canEdit),shown=[st,trip,editable,!!doc.trip,doc.id,doc.updatedAt,doc.grantId,doc.entryDate,doc.permitEntry];
+  const st=permitState.loading&&shownPermits?.d===doc?shownPermits:permitState,editable=!doc.canSuggest&&!doc._editing&&(!doc.sharedBy||doc.canEdit),shown=[st,units(),trip,editable,!!doc.trip,doc.id,doc.updatedAt,doc.grantId,doc.entryDate,doc.permitEntry];
   if(!box.hidden&&box._shown&&box._shown.every((v,i)=>v===shown[i]))return;box._shown=shown;
   const saved=savedCopy(),watchSaved=saved?.updatedAt===doc.updatedAt&&saved&&key===JSON.stringify(permitQuery(saved,permitPoints(saved.points,saved.outAndBack),tripOf(saved,distance(saved.points))));
-  const acc=permitsAccordion(st,{route:doc,trip,api,watchSaved,open:permitOpen,onChange:editable?(field,v)=>{
+  const acc=permitsAccordion(st,{formatLength,route:doc,trip,api,watchSaved,open:permitOpen,onChange:editable?(field,v)=>{
     if(st.d!==doc||doc[field]===v||doc._editing||doc.canSuggest||doc.sharedBy&&!doc.canEdit)return;remember();if(v)doc[field]=v;else delete doc[field];render();}:null});
   acc.addEventListener('toggle',()=>{permitOpen=acc.open;});
-  box.replaceChildren(acc);box.hidden=false;}
+  box.replaceChildren(acc);box.hidden=false;paintEntryPost(st.entry);}
 // On the route, a tap on the end of someone's line binds the route's next point exactly to it (held there while the
 // route is calculated), so the two meet; the point is an ordinary route point (tap it to remove it).
 async function bindRouteTo(line,q){const ok=await addAnchor(q,undefined,{pinEnd:true,guided:false});
@@ -1438,9 +1511,18 @@ async function joinMine(){
 }
 // Settings › Your color: the palette, the current one marked, each with a name (lib/people.mjs PALETTE).
 const COLOR_NAMES={'#d9480f':'Red-orange','#1971c2':'Blue','#9c36b5':'Purple','#c2255c':'Raspberry','#2b8a3e':'Green','#e67700':'Amber','#0c8599':'Teal','#5f3dc4':'Indigo'};
+// Only the chosen color shows; a tap opens the palette beside it (a tap outside or Escape closes it).
+const colorName=c=>COLOR_NAMES[c]||`Color ${palette.indexOf(c)+1}`;
 function paintColorChoice(){const box=$('my-color');if(!box||!palette.length)return;
-  box.replaceChildren(...palette.map(c=>{const b=document.createElement('button');b.type='button';b.className='color-swatch';b.style.setProperty('--person',c);b.setAttribute('role','radio');b.setAttribute('aria-checked',String(c===myColor));b.setAttribute('aria-label',COLOR_NAMES[c]||`Color ${palette.indexOf(c)+1}`);b.title=b.getAttribute('aria-label');
-    b.onclick=async()=>{try{myColor=(await api('me','PUT',{color:c})).color;paintColorChoice();render(false);}catch(e){toast(e.message);}};return b;}));}
+  const current=document.createElement('button');current.type='button';current.className='color-swatch';current.style.setProperty('--person',myColor||palette[0]);
+  current.setAttribute('aria-haspopup','true');current.setAttribute('aria-expanded','false');current.setAttribute('aria-label',`Your color: ${colorName(myColor)}. Change`);
+  const pop=document.createElement('div');pop.className='color-pop color-swatches';pop.setAttribute('role','radiogroup');pop.setAttribute('aria-label','Your color');pop.hidden=true;
+  const close=()=>{pop.hidden=true;current.setAttribute('aria-expanded','false');document.removeEventListener('pointerdown',away,true);document.removeEventListener('keydown',esc,true);};
+  const away=e=>{if(!box.contains(e.target))close();},esc=e=>{if(e.key==='Escape'){e.stopPropagation();close();current.focus();}};
+  current.onclick=()=>{if(!pop.hidden)return close();pop.hidden=false;current.setAttribute('aria-expanded','true');document.addEventListener('pointerdown',away,true);document.addEventListener('keydown',esc,true);pop.querySelector('[aria-checked="true"]')?.focus();};
+  pop.replaceChildren(...palette.map(c=>{const b=document.createElement('button');b.type='button';b.className='color-swatch';b.style.setProperty('--person',c);b.setAttribute('role','radio');b.setAttribute('aria-checked',String(c===myColor));b.setAttribute('aria-label',colorName(c));b.title=colorName(c);
+    b.onclick=async()=>{close();if(c===myColor)return;try{myColor=(await api('me','PUT',{color:c})).color;paintColorChoice();render(false);}catch(e){toast(e.message);}};return b;}));
+  box.replaceChildren(current,pop);}
 $('save').onclick=async()=>{if(!paintSave(true))return;clearTimeout(autoTimer);autoTimer=null;
   try{await queueSave(false);}catch(e){toast(e.message);}};
 async function openItem(item,activity,{fit:fitNow=true}={}){if(activity){viewedActivity=item;fadeOverview();tools?.setViewed3D(viewed3D(item));updateCursor();map.removeLayer(drawings);track.clearLayers();const viewedLines=drawnSegments(item).map(s=>s.map(p=>[p.lat,p.lng]));const viewedLine=L.polyline(viewedLines,{color:'#c06942',weight:4,interactive:false}).addTo(track);for(const l of assumedLines(item))L.polyline(l.map(p=>[p.lat,p.lng]),{color:'#ffffff',weight:2.5,dashArray:'1 8',interactive:false}).addTo(track);crossingsOfSegments(trackSegments(item.points,item.pauses)).then(c=>{if(viewedActivity!==item)return;const paths=underPaths(c),decks=deckPaths(c);if(!paths.length)return;const fixed=throughPassages(viewedLines,c);viewedLine.setLatLngs(fixed);drawUnder(track,paths,decks);tools?.setViewed3D({...viewed3D(item),lines:fixed.map(l=>l.map(([lat,lng])=>[lng,lat])),under:paths.map(p=>p.map(([lat,lng])=>[lng,lat])),decks:decks.map(p=>p.map(([lat,lng])=>[lng,lat]))});});syncHits();fit(item.points);panel(false);return true;}
@@ -1459,7 +1541,7 @@ async function deleteItem(item,activity,{asked=false}={}){
     if(activity||item.updatedAt||pending||routes.some(r=>r.id===id))await api((activity?'activities':'routes')+'/'+id,'DELETE');
     if(!activity){forgetCopy(id);routes=routes.filter(r=>r.id!==id);
       if(doc===item||id&&doc.id===id){clearTimeout(autoTimer);autoTimer=null;loadDoc({name:'Untitled adventure',points:[],checkpoints:[]});render();}}
-    renderLibrary();if(activity||item.updatedAt||pending)await refresh();if(!asked)toast(draft?'Draft discarded.':'Deleted.');return true;
+    renderLibrary();if(activity||item.updatedAt||pending)await refresh();return true;
   }catch(e){toast(e.message);return false;}finally{if(!activity){removing.delete(id);paintShare();paintSave();}}}
 // Closing the editor on a draft with nothing left in it (no points to clear): it was most likely meant to go, so ask
 // (2026-12-02). Keep leaves it as it is. Not for a shared route, someone's own line, or one never saved.
@@ -1485,7 +1567,7 @@ function freshBadge(){
 function makeCard(item,activity){const el=document.createElement('button');el.className='list-row';el.dataset.id=item.id||'';el.dataset.updatedAt=item.updatedAt||'';if(!activity&&(item.draft||!item.updatedAt))el.dataset.draft='1';el.dataset.folder=item.folder||'';el.dataset.search=`${item.name} ${item.notes||''}`.toLowerCase();
   const swatch=document.createElement('span');swatch.className='row-swatch'+(activity?' track':'');swatch.style.setProperty('--swatch',activity?'#c06942':item.color||'#274e3c');swatch.setAttribute('aria-hidden','true');
   const text=document.createElement('span');text.className='row-text';const title=document.createElement('b');title.textContent=item.name;const meta=document.createElement('small');
-  meta.textContent=[formatDistance(item.distance),activity?new Date(item.startedAt).toLocaleDateString():`${item.checkpoints.length} waypoint${item.checkpoints.length===1?'':'s'}`,item.folder||'',activity?{healthkit:'Apple Health',ios:'iPhone',browser:'Browser',import:'GPX import'}[item.source]||'':''].filter(Boolean).join(' · ');
+  meta.textContent=[Number.isFinite(item.distance)?formatDistance(item.distance):'',activity?listDate(item.name,item.startedAt):waypointCount(item.checkpoints),item.folder||'',activity?{healthkit:'Apple Health',ios:'iPhone',browser:'Browser',import:'GPX import'}[item.source]||'':''].filter(Boolean).join(' · ');
   // A draft wears a grey pill so it stands out in the list.
   if(!activity&&item.draft){const pill=document.createElement('span');pill.className='draft-pill';pill.textContent='Draft';meta.prepend(pill,' ');}
   // Suggestions waiting (a blue chip with how many) and shared with people (the people icon, who on hover).
@@ -1501,31 +1583,55 @@ function makeCard(item,activity){const el=document.createElement('button');el.cl
 async function syncActivities(){
   const index=await api('activities?index=1');
   syncPace(index);
-  const cache=await tools?.getOffline('activity-sync').catch(()=>null),have=new Map((cache?.items||[]).map(a=>[a.id,a])),versions={...cache?.versions};
+  const cache=await tools?.getOffline('activity-sync').catch(()=>null),have=new Map((cache?.items||[]).map(a=>[a.id,a])),versions=cache?.metricsEpoch===2?{...cache.versions}:{};
   const missing=index.filter(x=>!have.has(x.id)||versions[x.id]!==x.updatedAt);
   // A version is recorded only once its hike has downloaded, so a failed download is retried next time.
   if(missing.length>20){const all=await api('activities');have.clear();for(const a of all){have.set(a.id,a);versions[a.id]=index.find(x=>x.id===a.id)?.updatedAt;}}
   else for(let i=0;i<missing.length;i+=4)await Promise.all(missing.slice(i,i+4).map(x=>api('activities/'+x.id).then(a=>{have.set(a.id,a);versions[a.id]=x.updatedAt;},e=>{if(e.status!==404)throw e;have.delete(x.id);})));
   const items=index.map(x=>have.get(x.id)).filter(Boolean);
   // Rewrite the saved copies only when the list changed: they hold every GPS point of every hike.
-  const changed=missing.length||items.length!==cache?.items?.length;
-  return {items,versions:changed?Object.fromEntries(items.map(a=>[a.id,versions[a.id]])):null};}
+  const changed=cache?.metricsEpoch!==2||missing.length||items.length!==cache?.items?.length;
+  return {items,metricsEpoch:2,versions:changed?Object.fromEntries(items.map(a=>[a.id,versions[a.id]])):null};}
 let libraryAt=0,libraryRevision=0,libraryRun=null;
 function refresh({ifStale=false,retry=true}={}){const revision=libraryRevision;
   if(ifStale&&Date.now()-libraryAt<30000)return Promise.resolve();
   if(libraryRun?.revision===revision)return libraryRun.promise;
   const promise=refreshNow(revision,retry).finally(()=>{if(libraryRun?.promise===promise)libraryRun=null;});libraryRun={revision,promise};return promise;}
 async function refreshNow(revision,retry){try{const [saved,sync]=await Promise.all([api('routes'),syncActivities()]);if(revision!==libraryRevision)return retry?refresh({retry:false}):undefined;
-    routes=saved;activities=sync.items;activitiesLoaded=true;libraryAt=Date.now();refreshSharedRoutes();refreshActivity();
+    routes=saved;libraryLoaded=true;activities=sync.items;activitiesLoaded=true;libraryAt=Date.now();refreshSharedRoutes();refreshActivity();
     // Queue these transactions in the same order as the accepted library updates.
     if(sync.versions)tools?.saveOffline('activity-sync',sync).catch(()=>{});tools?.saveOffline('routes',routes).catch(()=>{});}
   catch(e){if(!(e instanceof TypeError)||!tools)throw e;return restoreLibrary(e,revision,retry);}renderLibrary();drawHistory();}
-async function restoreLibrary(e,revision,retry){const saved=await tools.getOffline('routes'),recorded=(await tools.getOffline('activity-sync').catch(()=>null))?.items||await tools.getOffline('activities');if(revision!==libraryRevision)return retry?refresh({retry:false}):undefined;if(!saved&&!recorded)throw e;routes=saved||[];activities=recorded||[];toast('Using your downloaded trip library. Changes need a connection to sync.');renderLibrary();drawHistory();}
-function renderLibrary(){const listed=[...conflictCopies.filter(c=>!routes.some(r=>r.id===c.id)),...routes];$('route-count').textContent=listed.length;$('track-count').textContent=activities.length;for(const [id,items,activity] of [['library-items',listed,false],['activity-items',activities,true]]){const target=$(id);target.replaceChildren();if(!items.length){const empty=document.createElement('p');empty.className='helper';empty.textContent=activity?'No hikes yet. Record a hike from Record or the iPhone app.':say('No routes yet. Tap + on the map to plan one.');target.append(empty);}items.forEach(item=>target.append(makeCard(item,activity)));}freshBadge();window.dispatchEvent(new CustomEvent('librarychange'));}
+async function restoreLibrary(e,revision,retry){const saved=await tools.getOffline('routes'),recorded=(await tools.getOffline('activity-sync').catch(()=>null))?.items||await tools.getOffline('activities');if(revision!==libraryRevision)return retry?refresh({retry:false}):undefined;if(!saved&&!recorded)throw e;routes=saved||[];libraryLoaded=!!saved||libraryLoaded;activities=recorded||[];toast('Offline library. Reconnect to sync.');renderLibrary();drawHistory();}
+function renderLibrary(){
+  const listed=[...conflictCopies.filter(c=>!routes.some(r=>r.id===c.id)),...routes];
+  $('route-count').textContent=listed.length;$('track-count').textContent=activities.length;
+  for(const [prefix,items,activity] of [['library',listed,false],['activity',activities,true]]){
+    const target=$(prefix+'-items'),folder=$(prefix+'-folder'),search=$(prefix+'-search'),sort=$(prefix+'-sort');
+    const folders=[...new Set(items.map(i=>i.folder).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+    const previous=folder.value;
+    folder.replaceChildren(new Option('All folders',''),...folders.map(name=>new Option(name,name)));
+    folder.value=folders.includes(previous)?previous:'';
+    folder.hidden=!folders.length;
+    $(prefix+'-filters').hidden=!items.length;
+    function draw(){
+      const shown=contentList(items,{folder:folder.value,search:search.value,sort:sort.value,activity});
+      target.replaceChildren(...shown.map(item=>makeCard(item,activity)));
+      if(!shown.length){
+        const empty=document.createElement('p');empty.className='helper';
+        empty.textContent=items.length?'No matches':activity?'No hikes yet. Record a hike from Record or the iPhone app.':say('No routes yet. Tap Create route on the map to plan one.');
+        target.append(empty);
+      }
+    }
+    draw();
+    search.oninput=folder.onchange=sort.onchange=()=>{draw();window.dispatchEvent(new Event('content-filtered'));};
+  }
+  freshBadge();window.dispatchEvent(new CustomEvent('librarychange'));
+}
 // ---- Which maps the Map layers menu offers ----
 // Built-in maps are all on by default; Settings → Maps turns them off or adds the person's own tile sources.
 // Kept in this browser: { hidden: [ids], custom: [{id, name, url, attribution}] }.
-const BUILT_IN_MAPS=[['topo','Topo'],['terrain','Terrain'],['satellite','Satellite'],['hybrid','Hybrid'],['mapbox','Mapbox'],['street','Street']];
+const BUILT_IN_MAPS=[['topo','Topo'],['terrain','Terrain'],['satellite','Aerial (NAIP/Esri)'],['hybrid','Hybrid'],['mapbox','Satellite'],['street','Street']];
 const mapPrefs=(()=>{let p={};try{p=JSON.parse(localStorage.getItem('map-prefs'))||{};}catch{}
   p={hidden:Array.isArray(p.hidden)?p.hidden:[],custom:Array.isArray(p.custom)?p.custom:[]};
   // The old Settings → Transit basemap becomes the first custom map.
@@ -1545,7 +1651,7 @@ function setBase(value){if(!layers[value]&&!mapPrefs.custom.some(m=>m.id===value
   tools?.setBaseLayer(m?'topo':value);document.querySelectorAll('[data-layer]').forEach(b=>b.classList.toggle('selected',b.dataset.layer===layer));}
 function renderMaps(){const shown=shownMaps(),picker=document.querySelector('#layers-popover .layer-picker');
   picker.replaceChildren(...shown.map(m=>{const b=document.createElement('button');b.type='button';b.dataset.layer=m.id;b.classList.toggle('selected',m.id===layer);
-    const img=document.createElement('span');img.className='layer-image '+(m.id==='mapbox'?'satellite':m.url?'custom':m.id);if(m.url)img.textContent=m.name.slice(0,1).toUpperCase();b.append(img,m.name);return b;}));
+    const img=document.createElement('span');img.className='layer-image '+(m.url?'custom':m.id);if(m.url)img.textContent=m.name.slice(0,1).toUpperCase();b.append(img,m.name);return b;}));
   if(!shown.some(m=>m.id===layer))setBase(shown[0].id);
   const list=$('map-list');list.replaceChildren(...allMaps().map(m=>{const row=document.createElement('label');row.className='set-row';
     const label=document.createElement('span');label.className='set-label';label.textContent=m.name;if(m.url){const small=document.createElement('small');small.textContent=new URL(m.url.replace(/[{}]/g,'')).hostname;label.append(small);}
@@ -1563,23 +1669,23 @@ function renderMaps(){const shown=shownMaps(),picker=document.querySelector('#la
 document.querySelector('#layers-popover .layer-picker').addEventListener('click',e=>{const b=e.target.closest('[data-layer]');if(b)setBase(b.dataset.layer);});
 $('custom-map-add').onclick=()=>{const name=$('custom-map-name').value.trim(),url=$('custom-map-url').value.trim(),attribution=$('custom-map-attribution').value.trim();
   if(!name)return toast('Give the map a name.');
-  if(!url.startsWith('https://')||!['{z}','{x}','{y}'].every(s=>url.includes(s)))return toast('Use an HTTPS tile URL containing {z}, {x} and {y}.');
+  if(!url.startsWith('https://')||!['{z}','{x}','{y}'].every(s=>url.includes(s)))return toast('HTTPS tile URL needs {z}/{x}/{y}.');
   try{new URL(url.replace(/[{}]/g,''));}catch{return toast('That tile URL is not valid.');}
-  if(!attribution)return toast('Add the attribution your map provider requires.');
+  if(!attribution)return toast('Add the provider’s required attribution.');
   if(mapPrefs.custom.some(m=>m.url===url))return toast('That map is already added.');
   const m={id:'custom-'+Date.now().toString(36),name,url,attribution};mapPrefs.custom.push(m);saveMapPrefs();
-  for(const id of ['custom-map-name','custom-map-url','custom-map-attribution'])$(id).value='';$('add-map').open=false;renderMaps();setBase(m.id);toast(`Added “${name}” to Map layers.`);};
+  for(const id of ['custom-map-name','custom-map-url','custom-map-attribution'])$(id).value='';$('add-map').open=false;renderMaps();setBase(m.id);};
 renderMaps();
 // Some apps export line style as GPX extensions; keep colour and dashes when present.
 function gpxStyle(xml){const ext=[...xml.getElementsByTagName('*')];const tag=n=>ext.find(e=>e.localName===n)?.textContent?.trim();const m=/rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(tag('color')||'');return {...(m?{color:'#'+m.slice(1,4).map(v=>Math.min(255,+v).toString(16).padStart(2,'0')).join('')}:{}),...(tag('style')==='dash'?{dashed:true}:{})};}
 const escapeXML=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
 // Recorded points keep their times; filled-in (assumed) stretches go in their own track, without invented times.
 const gpxTrack=(name,segments,times,activityType)=>`<trk><name>${escapeXML(name)}</name>${activityType?`<type>${escapeXML(activityType)}</type>`:""}${segments.map(seg=>`<trkseg>${seg.map(p=>`<trkpt lat="${p.lat}" lon="${p.lng}">${Number.isFinite(p.altitude)?`<ele>${p.altitude}</ele>`:''}${times&&p.time?`<time>${escapeXML(p.time)}</time>`:''}</trkpt>`).join('')}</trkseg>`).join('')}</trk>`;
-function exportGPX(item){if(item.points.length<2)return toast('Add at least two route points first.');const content=`<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Route Crafter" xmlns="http://www.topografix.com/GPX/1/1">${(item.checkpoints||[]).map(p=>`<wpt lat="${p.lat}" lon="${p.lng}"><name>${escapeXML(p.name)}</name></wpt>`).join('')}${gpxTrack(item.name,recordedSegments(item),true,item.activityType)}${item.assumed?.length?gpxTrack(item.name+' (filled in, assumed: not recorded)',assumedLines(item),false):''}</gpx>`;const url=URL.createObjectURL(new Blob([content],{type:'application/gpx+xml'}));const a=document.createElement('a');a.href=url;a.download=(item.name||'route').replace(/[^a-z0-9_-]/gi,'-')+'.gpx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function exportGPX(item){if(item.points.length<2)return toast('Add two route points first.');const content=`<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Route Crafter" xmlns="http://www.topografix.com/GPX/1/1">${(item.checkpoints||[]).map(p=>`<wpt lat="${p.lat}" lon="${p.lng}"><name>${escapeXML(p.name)}</name></wpt>`).join('')}${gpxTrack(item.name,recordedSegments(item),true,item.activityType)}${item.assumed?.length?gpxTrack(item.name+' (filled in, assumed: not recorded)',assumedLines(item),false):''}</gpx>`;const url=URL.createObjectURL(new Blob([content],{type:'application/gpx+xml'}));const a=document.createElement('a');a.href=url;a.download=(item.name||'route').replace(/[^a-z0-9_-]/gi,'-')+'.gpx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 // Export: one button, a choice of format (GPX for GPS apps and watches, GeoJSON for mapping tools).
 {const button=$('export'),menu=$('export-menu'),show=open=>{menu.hidden=!open;button.setAttribute('aria-expanded',String(open));if(open)menu.querySelector('button').focus();};
   button.onclick=()=>show(menu.hidden);
-  menu.onclick=e=>{const f=e.target.closest('[data-format]')?.dataset.format;if(!f||button.disabled)return;show(false);const route={...canonical(doc),name:$('route-name').value};if(route.points.length<2)return toast('Add at least two route points first.');if(f==='gpx')exportGPX(route);else tools.exportGeoJSON(route);};
+  menu.onclick=e=>{const f=e.target.closest('[data-format]')?.dataset.format;if(!f||button.disabled)return;show(false);const route={...canonical(doc),name:$('route-name').value};if(route.points.length<2)return toast('Add two route points first.');if(f==='gpx')exportGPX(route);else tools.exportGeoJSON(route);};
   menu.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();show(false);button.focus();}};
   document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!e.target.closest('.export-wrap'))show(false);},true);}
 $('import').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>16*1024*1024)throw Error('GPX must be smaller than 16 MB.');const xml=new DOMParser().parseFromString(await file.text(),'application/xml');if(xml.querySelector('parsererror'))throw Error('This is not a valid GPX file.');// A Route Crafter export of a filled hike has timed recorded tracks plus an untimed filled-in track: import the recorded ones.
@@ -1607,12 +1713,12 @@ const segments=recordedOnly?recordedOnly.flatMap(t=>[...t.querySelectorAll('trks
           if(!err.body)throw Error(`Upload unconfirmed${done?` after ${done} of ${parts.length} parts`:''}: your server could not be reached. Importing the same file again is safe; it will not create duplicates.`);
           throw Error(done?`Imported ${done} of ${parts.length}. Try the file again.`:`Hike not imported: ${err.message} Nothing was saved.`);}
       }
-      await refresh();toast(parts.length>1?`Imported ${parts.length} hikes`:`Imported “${trackName}” as a hike. Find it under My Content → Hikes.`);return;
+      await refresh();toast(parts.length>1?`Imported ${parts.length} hikes`:'Hike imported.');return;
     }
     // Pauses split a recorded track into segments; a planned route would draw lines across those gaps.
     if(segments.length>1)throw Error('This file has several segments. Import one at a time.');
-    if(!await confirmReplace('Replace the current route with this GPX?','Replace'))return;loadDoc({name:xml.querySelector('trk > name, rte > name')?.textContent?.slice(0,120)||file.name.replace(/\.gpx$/i,''),points:parsed,...gpxStyle(xml),checkpoints:[...xml.querySelectorAll('wpt')].map((p,i)=>({...gpxPoint(p),name:(p.querySelector('name')?.textContent||`Waypoint ${i+1}`).slice(0,120)}))});switchTab('plan');fit();toast('GPX imported as a draft. Save it to sync.');}catch(error){toast(error.message);}finally{e.target.value='';}};
-$('server-address').value=location.host;$('server-address').title=location.origin;
+    if(!await confirmReplace('Replace the current route with this GPX?','Replace'))return;loadDoc({name:xml.querySelector('trk > name, rte > name')?.textContent?.slice(0,120)||file.name.replace(/\.gpx$/i,''),points:parsed,...gpxStyle(xml),checkpoints:[...xml.querySelectorAll('wpt')].map((p,i)=>({...gpxPoint(p),name:(p.querySelector('name')?.textContent||`Waypoint ${i+1}`).slice(0,120)}))});switchTab('plan');fit();toast('Draft imported. Save to sync.');}catch(error){toast(error.message);}finally{e.target.value='';}};
+$('server-address').textContent=location.host;$('server-address').title=location.origin;
 const identityTitle=$('login-title').textContent,identityHelp=$('login-help').textContent;
 const identityAction=$('logout').querySelector('.set-label');
 const checkConnectionLabel=identityAction.textContent;
@@ -1645,7 +1751,7 @@ async function connectIdentity(){const session=await api('session');
   window.addEventListener('unitschosen',sync);window.addEventListener('online',sync);window.addEventListener('server-recovered',sync);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync();});}
 // The name other people see (Share with, Shared by): saved when the field is left or Enter is pressed.
-$('display-name').onchange=async e=>{try{const {name}=await api('me','PUT',{name:e.target.value});e.target.value=name;await connectIdentity();toast(`People you share with now see you as ${name}.`);}catch(err){toast(err.message);}};
+$('display-name').onchange=async e=>{try{const {name}=await api('me','PUT',{name:e.target.value});e.target.value=name;await connectIdentity();}catch(err){toast(err.message);}};
 $('display-name').onkeydown=e=>{if(e.key==='Enter')e.target.blur();};
 $('token-form').onsubmit=async e=>{
   e.preventDefault();
@@ -1679,9 +1785,9 @@ $('logout').onclick=async()=>{
     }
   }catch(e){toast(e.message);}
 };
-$('continue-offline').onclick=()=>{$('login-dialog').close();toast('Working locally. Your draft stays in this browser; sync when connected.');};
+$('continue-offline').onclick=()=>{$('login-dialog').close();toast(planVisible()?'Offline. Draft saved in this browser.':'Working offline.');};
 $('connect-retry').onclick=async()=>{try{await connectIdentity();await refresh();await tools.refresh();toast('Connected through your Tailscale account.');}catch(e){$('login-error').textContent=e.message;}};
-let wakeLock=null,recLine=null,recMeters=0,recSaved=0,recFull=false,recResumed=false;
+let wakeLock=null,recLine=null,recWalk=new WalkedTrack(),recSaved=0,recFull=false,recResumed=false;
 // The recording survives a reload from localStorage. A full store stops GPS and offers the in-memory tail for upload.
 const recordingPrefix=offlineDatabase+'/recording/';
 let recordSlot=null,releaseRecording=null,recovering=false;
@@ -1710,7 +1816,7 @@ let recRetry=null;
 function setRecFull(full,quiet=false){
   if(full===recFull)return;
   recFull=full;storageBanner.hidden=!full;clearInterval(recRetry);recRetry=full?setInterval(saveRecording,15000):null;
-  if(!full&&!quiet)toast('Space freed. Your recording is saved on this device again.');
+  if(!full&&!quiet)toast('Recording storage restored.');
 }
 function saveRecording(){
   if(!recording)return false;
@@ -1734,14 +1840,14 @@ function finishRecording(){return finishing??=(recovering?recoverRecording():fin
 async function recoverRecording(){
   const finish=()=>{const latest=localStorage.getItem(recordSlot);if(!latest)return nextRecording();try{recording=JSON.parse(latest);}catch{/* unreadable now: the copy read at load stands */}return finishNow();};
   if(!navigator.locks)return finish();
-  return navigator.locks.request(recordSlot,{ifAvailable:true},lock=>{if(lock)return finish();nextRecording();toast('This hike is open in another tab.');});
+  return navigator.locks.request(recordSlot,{ifAvailable:true},lock=>{if(lock)return finish();nextRecording();toast('Hike open in another tab.');});
 }
 async function finishNow(){if(watch!==null){navigator.geolocation.clearWatch(watch);watch=null;}keepAwake(false);signalRecording(false);recTicking(false);$('record').classList.remove('recording');if(!recording)return;
   $('record-pause').hidden=true;
   // Older recordings inherit the owner of their browser storage slot.
   recording.recordedBy??=login;if(!recovering)saveRecording();
   // A recovered recording ends at its last fix, not when the page was reopened.
-  if(!recording.endedAt)recording.endedAt=recording.points.at(-1)?.time||new Date().toISOString();
+  if(!recording.endedAt)recording.endedAt=(recovering&&recording.points.at(-1)?.time)||new Date().toISOString();
   if(Date.parse(recording.endedAt)<Date.parse(recording.startedAt))recording.startedAt=recording.points[0]?.time||recording.endedAt;
   // A pause still open at Stop (or on a recovered recording) ends with the track; one after the last fix is dropped.
   recording.pauses=clipPauses(recording.pauses,recording.startedAt,recording.endedAt);saveRecording();
@@ -1756,10 +1862,10 @@ async function finishNow(){if(watch!==null){navigator.geolocation.clearWatch(wat
       if(!saveRecording()){delete recording.keptShort;shortUnsaved=recording;$('record-label').textContent='↑ Keep short recording';document.body.classList.add('pending-recording');
         toast('Storage full. Keep this page open.');return;}
       shortUnsaved=null;keptShort.push(recordSlot);releaseRecording?.();releaseRecording=null;nextRecording();
-      toast('Short recording kept on this device. Two fixes are needed to upload.');return;
+      toast('Saved locally. Upload needs two fixes.');return;
     }
   }
-  while(!recording.uploadOffered){const name=await ask({title:'Save this hike?',message:`${formatDistance(walked)} in ${moving<3600?`${Math.max(1,Math.round(moving/60))} min`:`${Math.floor(moving/3600)} h ${Math.round(moving%3600/60)} min`}, started ${new Date(recording.startedAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}.`,confirm:'Save',cancel:'Discard',input:{value:recording.name&&recording.name!=='Recorded hike'?recording.name:'',placeholder:'Hike name'}});
+  while(!recording.uploadOffered){const name=await ask({title:'Save this hike?',message:`${formatDistance(walked)} in ${formatMinutes(moving/60)}, started ${new Date(recording.startedAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}.`,confirm:'Save',cancel:'Discard',input:{value:recording.name&&recording.name!=='Recorded hike'?recording.name:'',placeholder:'Hike name'}});
     if(name===null){if(await ask({title:'Discard this hike?',message:'The recording is deleted from this browser and cannot be recovered.',confirm:'Discard',danger:true})){forgetRecording();return;}continue;}
     recording.name=name.slice(0,120)||'Recorded hike';recording.uploadOffered=true;saveRecording();}
   try{const session=await api('session');if((session.user?.login.toLowerCase()??'')!==recording.recordedBy)
@@ -1784,19 +1890,37 @@ function pendingRecording(message){
 const paused=()=>recording?.pauses?.at(-1)&&!recording.pauses.at(-1).to;
 // The start card's live numbers while a hike records: moving time (pauses left out), distance, and climb (3 m dead band).
 let recTimer=null;
-function recStats(){const r=recording,clock=ms=>{const t=Math.max(0,Math.floor(ms/1000)),h=Math.floor(t/3600),m=Math.floor(t/60)%60,x=String(t%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`;};
+function recStats(){const r=recording,clock=ms=>{const t=Math.max(0,Math.round(ms/1000)),h=Math.floor(t/3600),m=Math.floor(t/60)%60,x=String(t%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`;};
   if(!r||watch===null&&!paused()){$('rec-time').textContent='0:00';$('rec-distance').textContent=formatDistance(0);$('rec-gain').textContent='+'+formatElevation(0);return;}
   const now=paused()?Date.parse(r.pauses.at(-1).from):Date.now(),stopped=(r.pauses||[]).filter(q=>q.to).reduce((n,q)=>n+Date.parse(q.to)-Date.parse(q.from),0);
-  $('rec-time').textContent=clock(now-Date.parse(r.startedAt)-stopped);$('rec-distance').textContent=formatDistance(recMeters);
-  $('rec-gain').textContent='+'+formatElevation(climb(r.points.map(p=>p.altitude).filter(Number.isFinite)).gain||0);}
+  $('rec-time').textContent=clock(now-Date.parse(r.startedAt)-stopped);$('rec-distance').textContent=formatDistance(recWalk.distance);
+  $('rec-gain').textContent=recWalk.reference==null?'—':'+'+formatElevation(recWalk.gain);}
 queueMicrotask(()=>recStats());// zeros in the chosen units until a hike records
 function recTicking(on){clearInterval(recTimer);recTimer=on?setInterval(recStats,1000):null;recStats();}
 function recordLabel(){$('record-label').textContent='Finish';$('record').classList.add('recording');$('record-pause').textContent=paused()?'Resume':'Pause';recStats();}
+let terrainQueue=Promise.resolve();
+function replayBrowserTrack(){
+  return measureWalk(recording.points.map(p=>({...p,altitude:p.terrainAltitude})),recording.pauses);
+}
 function startWatch(){watch=navigator.geolocation.watchPosition(p=>{if(!recording||watch===null||paused()||p.coords.accuracy>50)return;
     // Per fix: extend the line and the running distance. The whole track is written to storage at most every 5 s
     // (and when the page is hidden), because serializing it on every fix grows quadratically over a long hike.
     // The first fix after Resume starts a new segment: it is not joined to the point before the pause.
-    const q={lat:p.coords.latitude,lng:p.coords.longitude,altitude:p.coords.altitude,time:new Date(p.timestamp).toISOString()},last=recording.points.at(-1);recording.points.push(q);if(last&&!recResumed)recMeters+=distance([last,q]);groupRecorder.fix?.(p);
+    const q={lat:p.coords.latitude,lng:p.coords.longitude,altitude:p.coords.altitude,speed:p.coords.speed,accuracy:p.coords.accuracy,time:new Date(p.timestamp).toISOString()};groupRecorder.fix?.(p);
+    if(recResumed)recWalk.resume();
+    const accepted=recWalk.add({...q,altitude:null}), hike=recording, measured=recWalk, segment=recording.pauses.length;
+    if(accepted){
+      const height=elevationAt(q.lat,q.lng).catch(()=>null);
+      terrainQueue=terrainQueue.then(async()=>{
+        const value=await height;
+        if(!Number.isFinite(value)||recording!==hike)return;
+        q.terrainAltitude=value;
+        if(recWalk===measured && recording.pauses.length===segment)measured.addHeight(value);
+        else recWalk=replayBrowserTrack();
+        recStats();
+      }).catch(()=>{});
+    }
+    recording.points.push(q);
     if(Date.now()-recSaved>=5000){
       tools?.setOverlay3D('recording',{lines:trackSegments(recording.points,recording.pauses).map(s=>({coords:s.map(p=>[p.lng,p.lat]),color:'#c06942',width:4}))});
       saveRecording();
@@ -1804,8 +1928,8 @@ function startWatch(){watch=navigator.geolocation.watchPosition(p=>{if(!recordin
     if(recLine&&track.hasLayer(recLine)&&!recResumed)recLine.addLatLng([q.lat,q.lng],recLine.getLatLngs().at(-1));else{track.clearLayers();recLine=L.polyline(trackSegments(recording.points,recording.pauses).map(s=>s.map(r=>[r.lat,r.lng])),{color:'#c06942',weight:4}).addTo(track);}
     recResumed=false;recordLabel();},e=>{
     // Timeouts and lost fixes are transient while hiking; keep watching quietly.
-    if(e.code===1){toast('Location permission was turned off. Recording stopped and saved in this browser.');finishRecording();}
-    else if(e.code===2)toast('GPS signal lost. Still recording; points resume when the signal returns.');
+    if(e.code===1){toast('Location revoked. Recording stopped, saved locally.');finishRecording();}
+    else if(e.code===2)toast('GPS lost. Recording stays active.');
   },{enableHighAccuracy:true,maximumAge:0,timeout:30000});}
 $('record').onclick=async()=>{if(recording){if(performance.now()<ignoreFinishUntil)return;
     // Stopping navigation ends the hike: asked first (2026-11-21). Recovering a recording left behind is not.
@@ -1818,16 +1942,16 @@ $('record').onclick=async()=>{if(recording){if(performance.now()<ignoreFinishUnt
   try{if(navigator.onLine){const session=await connectIdentity();recordedBy=session.user?.login.toLowerCase()??'';}}
   catch(e){if(!(e instanceof TypeError))return toast(e.message);}
   finally{$('record').disabled=false;}
-  if(!recordedBy&&!identityOk)return toast('Connect once before starting a recording so it belongs to your account.');
+  if(!recordedBy&&!identityOk)return toast('Connect your account before recording.');
   const followed=recordingRoute();
-  recording={recordedBy,id:crypto.randomUUID(),name:followed?.name||'Recorded hike',points:[],checkpoints:[],pauses:[],startedAt:new Date().toISOString(),routeId:followed?.id||null,source:'browser'};ownRecording();ignoreFinishUntil=performance.now()+800;recLine=null;recMeters=0;setRecFull(false,true);recResumed=false;saveRecording();// a full store: recorded in memory, with the banner
+  recording={recordedBy,id:crypto.randomUUID(),name:followed?.name||'Recorded hike',points:[],checkpoints:[],pauses:[],startedAt:new Date().toISOString(),routeId:followed?.id||null,source:'browser',elevationSource:'terrain'};ownRecording();ignoreFinishUntil=performance.now()+800;recLine=null;recWalk=new WalkedTrack();setRecFull(false,true);recResumed=false;saveRecording();// a full store: recorded in memory, with the banner
   recordLabel();$('record').classList.add('recording');$('record-pause').hidden=false;startWatch();signalRecording(true);
   keepAwake(true);recTicking(true);toast('Recording. Keep this page open.');};
 // Pause stops GPS (saving battery) and the clock for moving time; Resume starts a new segment, so a drive or a detour
 // while paused is neither drawn nor counted.
 $('record-pause').onclick=()=>{if(!recording||watch===null&&!paused())return;const now=new Date().toISOString();
   if(paused()){recording.pauses.at(-1).to=now;recResumed=true;startWatch();keepAwake(true);}
-  else{navigator.geolocation.clearWatch(watch);watch=null;(recording.pauses||=[]).push({from:now});toast('Recording paused. GPS is off until you resume.');}
+  else{navigator.geolocation.clearWatch(watch);watch=null;(recording.pauses||=[]).push({from:now});toast('Recording paused. GPS off.');}
   saveRecording();recordLabel();};
 // A live group hike (live-group.js) drives this recorder: a group pause or resume at the server's time (a pause that
 // arrives late keeps the fixes recorded since, inside the pause, so they are not walked), a start only after the hiker
@@ -1842,26 +1966,26 @@ const groupRecorder={
   pause(at){if(groupRecorder.state()!=='running')return false;
     const from=pauseStart(at,{startedAt:recording.startedAt,pauses:recording.pauses||[],now:Date.now()});
     navigator.geolocation.clearWatch(watch);watch=null;(recording.pauses||=[]).push({from:new Date(from).toISOString(),group:true});
-    recMeters=trackDistance(recording.points,recording.pauses);recDraw();saveRecording();recordLabel();return true;},
+    recWalk=replayBrowserTrack();recDraw();saveRecording();recordLabel();return true;},
   resume(at){if(groupRecorder.state()!=='paused')return false;const q=recording.pauses.at(-1);if(!groupMayResume(q))return false;
     q.to=new Date(resumeEnd(at,{from:q.from,now:Date.now()})).toISOString();delete q.group;
-    recMeters=trackDistance(recording.points,recording.pauses);recResumed=true;startWatch();keepAwake(true);saveRecording();recordLabel();return true;},
+    recWalk=replayBrowserTrack();recResumed=true;startWatch();keepAwake(true);saveRecording();recordLabel();return true;},
   // A group pause and resume both missed (seen only afterwards): the completed interval goes into the pauses as it was,
   // clipped to the recording and around pauses already there. Its fixes are kept and no longer count as walked.
   interval(from,to){const st=groupRecorder.state();if(st!=='running'&&st!=='paused')return false;
     const next=insertInterval(recording.pauses||[],{from,to},{startedAt:recording.startedAt,now:Date.now()});
     if(next.length===(recording.pauses||[]).length)return false;
-    recording.pauses=next;recMeters=trackDistance(recording.points,recording.pauses);recDraw();saveRecording();recordLabel();return true;},
+    recording.pauses=next;recWalk=replayBrowserTrack();recDraw();saveRecording();recordLabel();return true;},
   start(){if(groupRecorder.state()!=='idle'||document.body.classList.contains('pending-recording'))return false;$('record').click();return true;},
   stats(){const st=groupRecorder.state();if(st!=='running'&&st!=='paused')return null;const r=recording,now=paused()?Date.parse(r.pauses.at(-1).from):Date.now(),stopped=(r.pauses||[]).filter(q=>q.to).reduce((n,q)=>n+Date.parse(q.to)-Date.parse(q.from),0);
-    return {distance:recMeters,elevation:r.points.findLast(p=>Number.isFinite(p.altitude))?.altitude,movingMs:now-Date.parse(r.startedAt)-stopped};},
+    return {distance:recWalk.distance,elevation:r.points.findLast(p=>Number.isFinite(p.terrainAltitude))?.terrainAltitude,movingMs:now-Date.parse(r.startedAt)-stopped};},
   route:()=>recordingRoute(),
   fix:null,finishing:null,
 };
 try{const stored=JSON.parse(localStorage.getItem(draftKey));if(stored?.points&&stored?.checkpoints)loadDoc(stored);}catch{}
 try{// Old installations have a single recovery slot. Drain it alongside the per-hike slots.
   if(localStorage.getItem(recordingKey))recovered.push(recordingKey);
-  recovered.push(...Object.keys(localStorage).filter(k=>k.startsWith(recordingPrefix)));nextRecording();if(recording){toast('An unfinished GPS recording is safe in this browser. Open Record to recover it.');}}catch{}
+  recovered.push(...Object.keys(localStorage).filter(k=>k.startsWith(recordingPrefix)));nextRecording();if(recording){toast('Open Record to recover unfinished hike.');}}catch{}
 tools=installTools({map,installMapDrawing,api,toast,getDoc:()=>doc,driveTo,trailheadNear:p=>{const s=canonical(doc).points[0];return s&&!viewedActivity&&metres(s,p)<300?s:null;},forecastAt,poiForecast:(poi,signal)=>poiForecast(path=>api(path,'GET',undefined,{signal}),poi,temperature?.activeTime()),waypointTarget:()=>planVisible()&&activeWeatherRoute()&&(!doc.sharedBy||doc.canEdit||doc.canSuggest)?($('route-name').value||doc.name||'this route'):null,addWaypointAt,getRoutes:()=>routes,getActivities:()=>activities,render,fit,panel,switchTab,closeRoute,closeLoopReason,refreshLibrary:refresh,canReplaceDraft,setDoc:async(value,{derived=false}={})=>{if(routingBusy){toast('Wait for route calculation to finish.');return false;}if(!derived&&!await confirmReplace(`Replace your current route with “${value.name}”?`,'Replace')){toast('Kept your current route.');return false;}loadDoc(value);switchTab('plan');return true;},saveDraft:()=>{editSeq++;persistSoon();autosaveSoon();}});
 tools.setBaseLayer(mapPrefs.custom.some(m=>m.id===layer)?'topo':layer);tools.setVectorBasemap(vectorBasemaps);
 temperature=installTemperature(map,weatherSchedule);

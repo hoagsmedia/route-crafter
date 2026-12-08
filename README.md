@@ -65,7 +65,7 @@ Pick an action on the [website](https://hoagsmedia.github.io/route-crafter/self-
   <img src="docs/diagrams/permit-alert-light.svg" alt="Permit alert: your server checks Recreation.gov availability every 15 minutes for a saved route with a full entry date. When a spot opens it sends an Apple Push alert to your iPhone, which opens the booking page." width="880">
 </picture>
 
-More detail: [Architecture](docs/ARCHITECTURE.md) · [Optional cluster services](cluster/README.md) for lidar, walking trails, vector maps and a Recreation.gov mirror.
+More detail: [Architecture](docs/ARCHITECTURE.md) · [How distance, time and climb are calculated](docs/CALCULATIONS.md) · [Optional cluster services](cluster/README.md) for lidar, walking trails, vector maps and a Recreation.gov mirror.
 
 ## Configuration
 
@@ -87,6 +87,7 @@ Compose reads settings from the shell or a local `.env` ([.env.example](.env.exa
 
 - Your routes and hikes stay on your server. There are no analytics and no hosted backend.
 - Map, elevation, walking network and weather providers receive requests only for the areas, places or times you look up.
+- During a recording, Apple Watch can request nearby streets and paths through your iPhone. The phone or Watch looks up the weather at the start for Apple Health. Your server can also request map data to fill short GPS gaps. Estimated stretches appear as dotted lines.
 - Optional features add their own providers: Mapbox, Recreation.gov and Apple Push are off until you configure them.
 - Share links are random, revocable and expire after 30 days. The server stores them hashed.
 

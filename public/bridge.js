@@ -15,13 +15,19 @@ export function gapEnds(item,i){
   const walked=inGap.some(q=>Number.isFinite(q.walked))?inGap.reduce((n,q)=>n+(Number.isFinite(q.walked)?q.walked:0),0):undefined;
   return {a,b,pause,walked,straight:distance([item.points[a],item.points[b]])};
 }
-// Pauses that look like a forgotten Resume: the hiker reappears well away from where they stopped, or the iPhone's
-// step counter saw them walk. (A rest stop resumes where it paused.)
+// Pauses that look like a forgotten Resume or lost GPS: the hiker reappears more than 30 m from where the track
+// stopped (beyond GPS wander at a rest stop), or the iPhone's step counter saw them walk. A rest stop resumes where it
+// paused.
 // Pauses back to back with no point between them share one gap: it is listed once (the first pause).
 export function forgottenResumes(item){
   const seen=new Set();
-  return (item.pauses||[]).map((_,i)=>({i,...gapEnds(item,i)})).filter(g=>{if(!g.pause||!(g.straight>100||(g.walked??0)>150))return false;const key=g.a+':'+g.b;if(seen.has(key))return false;seen.add(key);return true;});
+  return (item.pauses||[]).map((_,i)=>({i,...gapEnds(item,i)})).filter(g=>{if(!g.pause||!(g.straight>30||(g.walked??0)>150))return false;const key=g.a+':'+g.b;if(seen.has(key))return false;seen.add(key);return true;});
 }
+// Brief GPS drop-outs and auto-pause flickers on a Watch or Health hike: any break of at most 90 s and 250 m (however
+// short). They are filled in on their own (dotted), so the line runs on; longer ones are told.
+export function gpsBlips(item){const seen=new Set();
+  return (item.pauses||[]).map((_,i)=>({i,...gapEnds(item,i)})).filter(g=>{if(!g.pause)return false;const k=g.a+':'+g.b;if(seen.has(k))return false;seen.add(k);
+    return Date.parse(g.pause.to)-Date.parse(g.pause.from)<=90000&&g.straight<=250;});}
 // What was actually walked and recorded: the track split at pauses, with filled-in (assumed) stretches left out (their
 // end points are real and kept). Gap filling, learned trails and exports use only this, so a guess never becomes
 // evidence for another guess, and no path ever runs across a pause.

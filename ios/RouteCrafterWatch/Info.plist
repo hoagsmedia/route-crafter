@@ -20,6 +20,8 @@
 	<string>Show your heart rate, energy and distance while you hike.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Save your hikes, with heart rate and their GPS routes, to Apple Health.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Measure elevation changes while recording a hike.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Record your hike's route and tap your wrist if you leave the trail you are following.</string>
 	<key>WKApplication</key>

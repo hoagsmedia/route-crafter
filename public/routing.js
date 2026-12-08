@@ -49,7 +49,7 @@ function buildGraph(osm){
     const direction=footDirection(way.tags);
     for(let i=1;i<(way.nodes||[]).length;i++){const a=way.nodes[i-1],b=way.nodes[i];if(!nodes.has(a)||!nodes.has(b))continue;const length=distance([nodes.get(a),nodes.get(b)]);if(!length)continue;edges.push({a,b,length,factor,direction,name:way.tags.name||way.tags.highway,rough:rough>1});if(direction!==-1)add(a,b,length*factor,way.tags.name,rough>1);if(direction!==1)add(b,a,length*factor,way.tags.name,rough>1);}
   }
-  if(!edges.length)throw Error('No walkable paths in this map area.');
+  if(!edges.length)throw Error('No walkable paths in this map area. Tap closer to a mapped trail, or use Straight line.');
   return {nodes,edges,adj};
 }
 export function routeOnGraph(osm,start,end,{maxSnap=200,reuse=false}={}) {
@@ -60,7 +60,7 @@ export function routeOnGraph(osm,start,end,{maxSnap=200,reuse=false}={}) {
   const {nodes,edges,adj}=graph;
   const joins=new Map();
   const add=(a,to,weight,name,rough)=>{if(!joins.has(a))joins.set(a,[]);joins.get(a).push({to,weight,name,rough});};
-  const snap=p=>{let best;for(const edge of edges){const q=project(p,nodes.get(edge.a),nodes.get(edge.b)),d=distance([p,q]);if(!best||d<best.offset)best={...q,edge,offset:d};}if(best.offset>maxSnap)throw Error(`No walkable path within ${maxSnap} m. Move the point closer to a trail or use Point draw.`);return best;};
+  const snap=p=>{let best;for(const edge of edges){const q=project(p,nodes.get(edge.a),nodes.get(edge.b)),d=distance([p,q]);if(!best||d<best.offset)best={...q,edge,offset:d};}if(best.offset>maxSnap)throw Error(`No walkable path within ${maxSnap} m. Move the point closer to a trail or use Straight line.`);return best;};
   const s=snap(start),t=snap(end);
   const point=id=>id==='start'?s:id==='end'?t:nodes.get(id);
   if(s.edge.direction!==1)add('start',s.edge.a,s.t*s.edge.length*s.edge.factor,s.edge.name,s.edge.rough);
@@ -77,7 +77,7 @@ export function routeOnGraph(osm,start,end,{maxSnap=200,reuse=false}={}) {
   if(s.edge===t.edge&&((s.t<=t.t&&s.edge.direction!==-1)||(s.t>=t.t&&s.edge.direction!==1)))add('start','end',Math.abs(t.t-s.t)*s.edge.length*s.edge.factor,s.edge.name,s.edge.rough);
   const heap=new Heap(),cost=new Map([['start',0]]),prev=new Map(),via=new Map(),roughTo=new Map();heap.push({id:'start',score:0,g:0});let found=false;
   while(heap.items.length){const current=heap.pop();if(current.g!==cost.get(current.id))continue;if(current.id==='end'){found=true;break;}const base=adj.get(current.id)||[],extra=joins.get(current.id);for(const edge of extra?base.concat(extra):base){const g=current.g+edge.weight;if(g<(cost.get(edge.to)??Infinity)){cost.set(edge.to,g);prev.set(edge.to,current.id);via.set(edge.to,edge.name);roughTo.set(edge.to,edge.rough);heap.push({id:edge.to,g,score:g+distance([point(edge.to),t])});}}}
-  if(!found)throw Error('These paths are disconnected in the walking graph. Try intermediate points or Point draw to cross a known gap.');
+  if(!found)throw Error('These paths are disconnected in the walking graph. Try intermediate points or Straight line to cross a known gap.');
   const ids=['end'];while(ids[0]!=='start')ids.unshift(prev.get(ids[0]));
   // Each kept point remembers whether the step into it was rough (a zero-length step adds nothing).
   const points=[],stepRough=[];ids.forEach((id,i)=>{const p={lat:point(id).lat,lng:point(id).lng},r=!!i&&!!roughTo.get(id);if(i&&distance([p,points.at(-1)])<=.01)return;points.push(p);stepRough.push(r);});

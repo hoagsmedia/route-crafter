@@ -84,10 +84,31 @@ test('removing a route point persists its waypoint choice in the same edit, incl
     const points=[{lat:37,lng:-119},{lat:37.01,lng:-119}].slice(0,n),doc={points,checkpoints:[{...points[0],name:'Spring'}]};
     let saved;
     const ctx={...helpers,doc,keepWaypoints,routingBusy:false,editorAnchors:()=>doc.points,
-      joinedWaypoints:()=>doc.checkpoints,map:{getCenter:()=>points[0],getZoom:()=>12},lockedStretch:()=>null,
+      joinedWaypoints:()=>doc.checkpoints,focused:0,tools:{getScene3D:()=>null},map:{getCenter:()=>points[0],getZoom:()=>12,_ml:{getCanvas:()=>({focus(){ctx.focused++;}})}},lockedStretch:()=>null,
       remember(){},markNewLegs(){},noteEdit(){},toast:assert.fail,render(save=true){if(save)saved=structuredClone(doc);}};
     await runInNewContext(edit+remove+'deleteAnchor(0,{keepWaypoints})',ctx);
     assert.equal(saved.points.length,n-1);
     assert.deepEqual(saved.checkpoints,keepWaypoints?[{...points[0],name:'Spring',guide:false}]:[]);
+  }
+});
+
+test('the action bar deletes the tapped point or selected legs and disables only their waypoint guides',async()=>{
+  const {readFileSync}=await import('node:fs'),{runInNewContext}=await import('node:vm');
+  const helpers=await import('../public/route-edit.js'),app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+  const section=(start,end)=>app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));
+  const handler=section("$('segment-actions').onclick=",'const drawings=');
+  const edit=section('async function routeEdit(','// In Snap mode'),remove=section('async function deleteAnchor(','// While a route point');
+  for(const [anchor,legs,removed] of [[1,[0,1],[1]],[null,[0,1],[0,1]],[null,[1,2],[2]]]){
+    const points=[0,1,2,3,4].map(i=>east(i*100)),doc={points,checkpoints:points.map((p,i)=>({...p,name:String(i)}))};
+    doc.routing=helpers.routingOf(doc);
+    const bar={},event={target:{closest:()=>({dataset:{leg:'delete'}})}};
+    const ctx={...helpers,doc,routingBusy:false,event,$:()=>bar,selected:{anchor,legs,current:()=>true},
+      planVisible:()=>true,singleImportedLeg:()=>false,loopClosed:()=>false,editorAnchors:()=>doc.routing.anchors,
+      joinedWaypoints:p=>doc.checkpoints.filter(w=>helpers.metres(w,p)<1),focused:0,tools:{getScene3D:()=>null},map:{getCenter:()=>points[0],getZoom:()=>12,_ml:{getCanvas:()=>({focus(){ctx.focused++;}})}},
+      lockedStretch:()=>null,api:async()=>null,closePointMenu(){},remember(){},markNewLegs(){},noteEdit(){},toast:assert.fail,render(){}};
+    await runInNewContext(edit+remove+handler+"$('segment-actions').onclick(event)",ctx);
+    assert.deepEqual(doc.routing.anchors,points.filter((_,i)=>!removed.includes(i)));
+    assert.equal(ctx.focused,1); // focus stays on the map once the bar hides
+    assert.deepEqual(doc.checkpoints.map(w=>w.guide),points.map((_,i)=>removed.includes(i)?false:undefined));
   }
 });

@@ -7,7 +7,7 @@ import {activityStats} from '../public/geo.js';
 import {validateDocument} from '../lib/geo.mjs';
 
 const A='a@example.com',B='b@example.com',C='removed@example.com',members=new Set([A,B]);
-const hike=(extra={})=>validateDocument({name:'Private hike',notes:'Private notes',folder:'Private folder',
+const hike=(extra={})=>validateDocument({source:'ios',elevationSource:'barometer',name:'Private hike',notes:'Private notes',folder:'Private folder',
   startedAt:'2026-11-01T10:00:00Z',endedAt:'2026-11-01T11:00:00Z',
   points:[{lat:37,lng:-119,altitude:100},{lat:37,lng:-118.99,altitude:102},{lat:37,lng:-118.98,altitude:110}],...extra},true);
 function fixture(){

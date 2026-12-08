@@ -1,5 +1,5 @@
 export const keyOf=points=>{let h=points.length;for(const p of points)h=(Math.imul(h,31)+Math.round(p.lat*1e6)*7+Math.round(p.lng*1e6))|0;return String(h);};
-// Legacy aggregate estimate for callers without a profile.
+/** Horizontal great-circle length on a sphere of radius 6,371,000 metres. */
 export function distance(points) {
   let m=0;const rad=n=>n*Math.PI/180;
   for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];const x=Math.sin(rad(b.lat-a.lat)/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(rad(b.lng-a.lng)/2)**2;m+=6371000*2*Math.atan2(Math.sqrt(x),Math.sqrt(Math.max(0,1-x)));}
@@ -56,7 +56,7 @@ export function laneRuns(points,{near=8,apart=60,min=25}={}){
 export function trackSegments(points,pauses){
   if(!pauses?.length)return [points];
   // A point after a pause's start, or at or after its end, opens a new segment (times are whole milliseconds).
-  const cuts=pauses.flatMap(p=>[Date.parse(p.from),Date.parse(p.to)-.5]).filter(Number.isFinite).sort((a,b)=>a-b),out=[];let cur=[],k=0;
+  const cuts=pauses.filter(p=>p.to==null||Date.parse(p.from)<Date.parse(p.to)).flatMap(p=>[Date.parse(p.from),Date.parse(p.to)-.5]).filter(Number.isFinite).sort((a,b)=>a-b),out=[];let cur=[],k=0;
   for(const p of points){const t=Date.parse(p.time);let cut=false;while(k<cuts.length&&t>cuts[k]){k++;cut=true;}
     if(cut&&cur.length){out.push(cur);cur=[];}cur.push(p);}
   if(cur.length)out.push(cur);return out;
@@ -73,15 +73,121 @@ export function walkedSegments(points,pauses){
   const inside=inPause(pauses);
   return segs.map(s=>s.filter(p=>!inside(Date.parse(p.time)))).filter(s=>s.length);
 }
-export const trackDistance=(points,pauses)=>walkedSegments(points,pauses).reduce((m,s)=>m+distance(s),0);
-export const pausedMs=item=>(item.pauses||[]).reduce((n,p)=>n+Math.max(0,Date.parse(p.to)-Date.parse(p.from)),0);
+// With no receiver speed, persistent travel can be visible in averaged positions even when adjacent fixes zigzag.
+class MotionTrend {
+  centres=[]; count=0; latSum=0; lngSum=0; directed=false;
+  add(point,accuracy){
+    if(!this.count)this.origin=point.lng;
+    this.latSum+=point.lat;
+    this.lngSum+=(point.lng-this.origin+540)%360-180;
+    if(++this.count===40){
+      this.centres.push({lat:this.latSum/40,lng:this.origin+this.lngSum/40});
+      if(this.centres.length>4)this.centres.shift();
+      if(this.centres.length===4){
+        const span=distance([this.centres[0],this.centres[3]]);
+        this.directed=span>=Math.max(32,7*accuracy)&&span>=0.95*distance(this.centres);
+      }
+      this.count=0;this.latSum=0;this.lngSum=0;
+    }
+    return this.directed;
+  }
+}
+/** Count individual moving legs. With no usable speed, look for sustained directed motion in the last 12 legs.
+ * Keep their actual lengths while deciding, so detecting departure does not cut the first corner. */
+export class WalkedTrack {
+  distance=0; gain=0; loss=0;
+  constructor(){this.resume();}
+  resume(){this.window=[];this.pending=0;this.windowLength=0;this.moving=false;this.trend=undefined;this.reference=undefined;}
+  add(point){
+    const last=this.window.at(-1);
+    const leg=last?distance([last.point,point]):0;
+    this.window.push({point,leg});
+    this.windowLength+=leg;
+    if(this.window.length>13){this.window.shift();this.windowLength-=this.window[0].leg;}
+    if(last){
+      const accuracy=point.accuracy>0?point.accuracy:5;
+      const speed=point.speed;
+      const known=Number.isFinite(speed)&&(speed===0||speed>=0.2);
+      let moving=known&&(speed>=0.2||(speed===0&&last.point.speed>=0.2));
+      if(known)this.trend=undefined;
+      else{
+        this.trend??=new MotionTrend();
+        const sustained=this.trend.add(point,accuracy);
+        const path=this.windowLength;
+        const net=distance([this.window[0].point,point]);
+        const sparse=leg>=Math.max(6,accuracy*1.5)&&(this.window.length===2||path/(this.window.length-1)>=6);
+        moving=sparse || (sustained&&net>=Math.max(1,0.1*path)) ||
+          (net>=Math.max(4,accuracy*1.5)&&net>=0.75*path) ||
+          (this.window.length>=6&&net>=0.92*path&&net>=1);
+        if(this.moving && this.window.length>=3){
+          const prior=this.window.at(-2).leg;
+          moving ||= leg>0 && distance([this.window.at(-3).point,point])>=0.85*(prior+leg);
+        }
+      }
+      this.moving=moving;
+      if(!moving){this.pending=known?0:Math.min(12,this.pending+1);return false;}
+      this.distance+=leg;
+      if(this.pending){
+        const start=Math.max(1,this.window.length-1-this.pending);
+        // Include the coherent approach only. Earlier wandering belongs to the stop.
+        let suffix=leg;
+        for(let j=this.window.length-2;j>=start;j--){
+          suffix+=this.window[j].leg;
+          if(distance([this.window[j-1].point,point])<0.85*suffix)break;
+          this.distance+=this.window[j].leg;
+        }
+        this.pending=0;
+      }
+    }
+    this.addHeight(point.altitude);
+    return true;
+  }
+  addHeight(height){
+    if(Number.isFinite(height)){
+      const delta=height-this.reference;
+      if(this.reference===undefined||Math.abs(delta)>=3){
+        this.gain+=Math.max(0,delta||0);
+        this.loss+=Math.max(0,-delta||0);
+        this.reference=height;
+      }
+    }
+  }
+}
+
+/** Replay saved fixes through the live accumulator. Report accepted anchors for the elevation profile. */
+export function measureWalk(points,pauses,visit){
+  const track=new WalkedTrack();
+  for(const [index,segment] of walkedSegments(points,pauses).entries()){
+    track.resume();
+    for(const point of segment)if(track.add(point))visit?.(point,track.distance,index);
+  }
+  return track;
+}
+export const trackDistance=(points,pauses)=>measureWalk(points,pauses).distance;
+export const pausedMs=item=>(item.pauses||[]).reduce((n,p)=>{
+  const end=Date.parse(p.to??item.endedAt??new Date().toISOString());
+  return n+Math.max(0,end-Date.parse(p.from));
+},0);
+
+/** Recorded heights at cumulative walked metres. Segment boundaries reset the climb reference. */
+export function recordedProfile(item){
+  const samples=[];
+  let min=Infinity,max=-Infinity;
+  const points=item.elevationSource==='barometer'?item.points:item.points.map(p=>({...p,altitude:p.terrainAltitude}));
+  const {distance,gain,loss}=measureWalk(points,item.pauses,(point,along,seg)=>{
+    if(!Number.isFinite(point.altitude))return;
+    min=Math.min(min,point.altitude);max=Math.max(max,point.altitude);
+    samples.push({...point,distance:along,seg});
+  });
+  return {samples,distance,gain,loss,min:samples.length?min:null,max:samples.length?max:null};
+}
 // The same 3 m dead-band used by terrain profiles, also usable on recorded altitudes.
 export function climb(altitudes,threshold=3){let gain=0,loss=0,ref=altitudes[0];for(const a of altitudes){if(a-ref>=threshold){gain+=a-ref;ref=a;}else if(ref-a>=threshold){loss+=ref-a;ref=a;}}return {gain,loss};}
 export function activityStats(item){
   const elapsedSeconds=(Date.parse(item.endedAt)-Date.parse(item.startedAt))/1000;
-  const segments=walkedSegments(item.points,item.pauses).map(s=>s.map(p=>p.altitude).filter(Number.isFinite));
-  return {distance:item.distance,elapsedSeconds,movingSeconds:Math.max(0,elapsedSeconds-pausedMs(item)/1000),
-    climb:segments.some(s=>s.length>1)?segments.reduce((n,s)=>n+climb(s).gain,0):null,startedAt:item.startedAt,endedAt:item.endedAt};
+  const profile=recordedProfile(item);
+  return {distance:profile.distance,elapsedSeconds,movingSeconds:Math.max(0,elapsedSeconds-pausedMs(item)/1000),
+    climb:profile.samples.length?profile.gain:null,startedAt:item.startedAt,endedAt:item.endedAt};
 }
 // Pauses inside [start, end] only, clipped to it; an unfinished pause ends at end.
 export function clipPauses(pauses,start,end){const s=Date.parse(start),e=Date.parse(end);
@@ -157,5 +263,5 @@ export function watchTwin(item,hikes){
 export function withTwinTrack(item,twin,now=new Date()){
   // watchTrack names the Watch copy it came from, so the iPhone app drops that copy instead of offering to upload it again.
   const {assumed:_,updatedAt:__,editedBy:___,...rest}=item;
-  return {...rest,points:twin.points,pauses:twin.pauses||[],startedAt:twin.startedAt||item.startedAt,endedAt:twin.endedAt||item.endedAt,...(twin.assumed?.length?{assumed:twin.assumed}:{}),trimmedAt:now.toISOString(),watchTrack:twin.id};
+  return {...rest,elevationSource:twin.elevationSource??"terrain",points:twin.points,pauses:twin.pauses||[],startedAt:twin.startedAt||item.startedAt,endedAt:twin.endedAt||item.endedAt,...(twin.assumed?.length?{assumed:twin.assumed}:{}),trimmedAt:now.toISOString(),watchTrack:twin.id};
 }

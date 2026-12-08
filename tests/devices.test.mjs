@@ -48,3 +48,15 @@ test('a late or unversioned completion leaves a resend pending, even within the 
   for(const sent of [first.sent,undefined]){devices.done('me',phone.id,'r1',sent);assert.deepEqual(devices.hello('me',phone).pending,[second]);}
   devices.done('me',phone.id,'r1',second.sent);assert.deepEqual(devices.hello('me',phone).pending,[]);
 });
+
+test('a device can be renamed and keeps its name; a new stable id takes over the old entry',()=>{
+  const devices=new Devices(setup());devices.hello('me',{id:'phone-0001',name:'iPhone'});
+  devices.rename('me','phone-0001',"Trail phone");devices.hello('me',{id:'phone-0001',name:'iPhone'});
+  assert.equal(devices.list('me')[0].name,"Trail phone");
+  devices.send('me','phone-0001','r1');
+  devices.hello('me',{id:'stable-0002',name:'iPhone',replaces:'phone-0001'});
+  const list=devices.list('me');assert.deepEqual(list.map(d=>[d.id,d.name]),[['stable-0002',"Trail phone"]]);
+  assert.deepEqual(devices.hello('me',{id:'stable-0002'}).pending.map(p=>p.route),['r1']);
+  devices.rename('me','stable-0002','');assert.equal(devices.list('me')[0].name,'iPhone');
+  assert.throws(()=>devices.rename('friend','stable-0002','x'),/not signed in/);
+});

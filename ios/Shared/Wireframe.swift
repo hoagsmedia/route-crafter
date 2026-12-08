@@ -9,13 +9,13 @@ struct Wireframe {
     /// (dark lines and a punchy green trail on pale sage, with dark type on a white card: readable in harsh sun).
     struct Palette: Equatable {
         /// The background, the contour lines, and the type and heading tape drawn over them.
-        var ground: Color, contour: Color, text: Color
+        var ground: Color, contour: Color, street: Color, text: Color
         /// The trail ahead; when you have strayed from it, and strayed far; what you have walked (nil: the trail's
         /// colour, dimmed); and the arrowheads along the trail ahead (nil: none, they only clutter a thin glowing line).
         var route: Color, amber: Color, red: Color, past: Color?, arrows: Color?
         /// The trail's width, and a dark edge that sets it off a pale ground (nil: a soft glow of its own colour).
         var routeWidth: Double, edge: Color?
-        /// You: the chevron and its dark edge.
+        /// You: the dot (and its beam) and its dark edge.
         var dot: Color, rim: Color
         /// The numbers: their card, the figures and the small labels.
         var card: Color, ink: Color, muted: Color
@@ -33,15 +33,15 @@ struct Wireframe {
             Color(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
         }
         /// Night: a charcoal ground shaded toward you, fine sage-green contours, a slate twilight sky over the ridge,
-        /// the route a luminous green with a soft glow, what you walked a muted dashed green, you a light-mint chevron.
-        static let night = Palette(ground: rgb(0x14181A), contour: rgb(0x4F8A5C), text: rgb(0x6BBF7B), route: rgb(0x4ADE80), amber: rgb(0xFACC15), red: rgb(0xEF4444),
+        /// the route a luminous green with a soft glow, what you walked a muted dashed green, you a light-mint dot and beam.
+        static let night = Palette(ground: rgb(0x14181A), contour: rgb(0x4F8A5C), street: rgb(0x9ABAC4), text: rgb(0x6BBF7B), route: rgb(0x4ADE80), amber: rgb(0xFACC15), red: rgb(0xEF4444),
                                    past: rgb(0x2E7D46), arrows: nil, routeWidth: 3, edge: nil, dot: rgb(0xA7F3D0), rim: .black.opacity(0.7),
                                    card: rgb(0x0B0D0F).opacity(0.72), ink: rgb(0xF8FAFC), muted: rgb(0x6BBF7B), glows: true,
                                    sky: rgb(0x151B22), skyTop: rgb(0x0B0D0F), terrainNear: rgb(0x1E2426), glow: rgb(0x22C55E),
                                    contourInk: rgb(0x6E8577).opacity(0.68))
         /// Wrist down: the night look on black, with no sky or shading (few lit pixels).
         static let dimmed = { var p = night; p.ground = .black; p.sky = nil; p.terrainNear = nil; return p }()
-        static let day = Palette(ground: Color(red: 0.9, green: 0.93, blue: 0.87), contour: Color(red: 0.3, green: 0.4, blue: 0.33), text: charcoal,
+        static let day = Palette(ground: Color(red: 0.9, green: 0.93, blue: 0.87), contour: Color(red: 0.3, green: 0.4, blue: 0.33), street: rgb(0x475E6B), text: charcoal,
                                  route: Color(red: 0.0, green: 0.55, blue: 0.2), amber: Color(red: 1.0, green: 0.55, blue: 0.0), red: Color(red: 0.92, green: 0.1, blue: 0.12),
                                  past: charcoal.opacity(0.75), arrows: nil, routeWidth: 2.2, edge: nil,
                                  dot: Color(red: 0.0, green: 0.5, blue: 0.18), rim: .white, card: .white.opacity(0.94), ink: charcoal, muted: Color(red: 0.32, green: 0.38, blue: 0.32), glows: false)
@@ -125,8 +125,9 @@ struct Wireframe {
     private static let puckFlat = 0.45
     /// Waypoint names on the map only once the crown has zoomed out this far (in the chase view, pins only).
     private static let labelsFrom = 0.5
-    /// You, in points: the chevron's half-width on the ground, and how far it reaches (kept above the numbers).
-    private static let chevron = 7.0, puckReach = 12.0
+    /// You, in points: the dot's radius on the ground, and how far it reaches (kept above the numbers); your beam's
+    /// half-angle (radians) and its reach as a multiple of the dot's radius.
+    private static let dot = 6.0, puckReach = 12.0, beamSpread = 0.5, beamReach = 4.5
     /// The picture fades to black from `tapeFade.to` points down the view up to `tapeFade.from`, under the heading tape.
     private static let tapeFade = (from: 16.0, to: 34.0)
     /// Metres per degree of latitude, and of longitude at a latitude.
@@ -322,6 +323,58 @@ struct Wireframe {
         }
     }
 
+    /// Real heights sampled once per grid. Short runs keep their bounds so a fix can skip whole streets.
+    struct DrapedPaths {
+        struct Vertex { let coordinate: CLLocationCoordinate2D, height: Double, cell: Int }
+        struct Run { let trail: Bool, vertices: [Vertex], bounds: CGRect }
+        let runs: [Run]
+
+        init?(_ grid: TerrainGrid) {
+            guard grid.valid, let paths = grid.paths, !paths.ways.isEmpty else { return nil }
+            let dLng = (grid.east - grid.west) / Double(grid.cols - 1), dLat = (grid.north - grid.south) / Double(grid.rows - 1)
+            guard dLng > 0, dLat > 0 else { return nil }
+            var runs: [Run] = [], extra = 80_000
+            for way in paths.ways {
+                if Task.isCancelled { return nil }
+                var vertices: [Vertex] = [], bounds = CGRect.null
+                func finish() {
+                    if vertices.count > 1 { runs.append(Run(trail: way.k == 1, vertices: vertices, bounds: bounds)) }
+                    vertices = []; bounds = .null
+                }
+                func append(_ lat: Double, _ lng: Double) {
+                    let c = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                    guard let height = grid.height(clamped: c) else { finish(); return }
+                    let x = min(grid.cols - 2, max(0, Int((lng - grid.west) / dLng)))
+                    let y = min(grid.rows - 2, max(0, Int((grid.north - lat) / dLat)))
+                    vertices.append(Vertex(coordinate: c, height: height, cell: y * grid.cols + x))
+                    bounds = bounds.union(CGRect(x: lng, y: lat, width: 0, height: 0))
+                }
+                for i in stride(from: 0, to: way.p.count, by: 2) {
+                    let lat = way.p[i], lng = way.p[i + 1]
+                    // Endpoints clipped by the server may round half a decimal place beyond the grid.
+                    guard lat >= grid.south - 0.000006, lat <= grid.north + 0.000006,
+                          lng >= grid.west - 0.000006, lng <= grid.east + 0.000006 else { finish(); continue }
+                    let y = min(grid.north, max(grid.south, lat)), x = min(grid.east, max(grid.west, lng))
+                    guard let a = vertices.last?.coordinate else { append(y, x); continue }
+                    let dy = y - a.latitude, dx = x - a.longitude
+                    // At most half a DEM cell per step. Bound extra samples independently of the wire point budget.
+                    let steps = min(extra + 1, max(1, Int(ceil(2 * max(abs(dy / dLat), abs(dx / dLng))))))
+                    extra -= steps - 1
+                    for j in 1...steps {
+                        if vertices.count >= 16, let last = vertices.last {
+                            finish(); vertices = [last]
+                            bounds = CGRect(x: last.coordinate.longitude, y: last.coordinate.latitude, width: 0, height: 0)
+                        }
+                        let t = Double(j) / Double(steps)
+                        append(a.latitude + dy * t, a.longitude + dx * t)
+                    }
+                }
+                finish()
+            }
+            self.runs = runs
+        }
+    }
+
     /// Everything that stays put between GPS fixes, for the pose a fix leads to: the contour lines the camera can see
     /// (or the flat grid) and the route laid on the ground, in metres around that fix. When the picture glides there
     /// from another pose (`from`), what the camera sees from that one is kept too, so nothing pops in on the way.
@@ -333,7 +386,7 @@ struct Wireframe {
         let origin: CLLocationCoordinate2D, kx: Double
         /// The height grid, while you are on it or near it.
         let terrain: TerrainGrid?
-        /// Always-on (wrist down): no ground at all, only the route nearby and you, with few lit pixels.
+        /// Always-on (wrist down): a shorter reach and dim streets, with few lit pixels.
         let dim: Bool
         /// `lines` are a flat grid rather than contours.
         let flat: Bool
@@ -341,6 +394,8 @@ struct Wireframe {
         let markers: [Marker]
         let ridge: [Spot?]
         let lines: [Line], legs: [Leg]
+        struct MapEdge { let a: Spot, b: Spot, trail: Bool }
+        let paths: [MapEdge]
 
         /// The true height of the ground at the origin: drawn heights are stretched about it (Wireframe.lifted).
         let base: Double
@@ -349,7 +404,7 @@ struct Wireframe {
 
         /// `walked` is the share of the route (0…1) you have covered; `outAndBack` routes return the way they came;
         /// `plain` leaves the ground out (to save battery) though the screen is lit.
-        init(grid: TerrainGrid?, contours: Contours?, detail: Contours? = nil, route: [CLLocationCoordinate2D] = [], trace: RouteLine? = nil, breadcrumb: [BreadcrumbLeg] = [], pose: Pose, from: Pose? = nil, walked: Double = 0, outAndBack: Bool = false, waypoints: [Waypoint] = [], progress: Double = 0, altitude: Double? = nil, dim: Bool = false, plain: Bool = false) {
+        init(grid: TerrainGrid?, contours: Contours?, detail: Contours? = nil, paths: DrapedPaths? = nil, route: [CLLocationCoordinate2D] = [], trace: RouteLine? = nil, breadcrumb: [BreadcrumbLeg] = [], pose: Pose, from: Pose? = nil, walked: Double = 0, outAndBack: Bool = false, waypoints: [Waypoint] = [], progress: Double = 0, altitude: Double? = nil, dim: Bool = false, plain: Bool = false) {
             let here = pose.here, kx = Wireframe.kx(here.latitude), ky = Wireframe.ky, reach = dim ? dimReach : Wireframe.reach
             // The grid is used only while you are on it or near it; far away it would be all beyond reach.
             let terrain = grid.flatMap { $0.valid && $0.distance(from: here) < Wireframe.reach / 2 ? $0 : nil }
@@ -391,15 +446,22 @@ struct Wireframe {
             }
 
             var lines: [Line] = [], flat = false
+            var seen: [Bool] = []
+            let cols = ((terrain?.cols ?? 2) - 2) / visibilityStride + 2
+            func visible(cell: Int, width: Int) -> Bool {
+                guard !seen.isEmpty else { return true }
+                let i = (cell / width / visibilityStride) * cols + (cell % width) / visibilityStride
+                return seen[i] || seen[i + 1] || seen[i + cols] || seen[i + cols + 1]
+            }
             // Contours, if they are this grid's and there are any (ground flatter than one contour step has none).
             if dim || plain {
-                // Wrist down: no ground at all.
+                // Leave the contours and flat grid off.
             } else if let g = terrain, let contours, contours.cols == g.cols, contours.rows == g.rows, (!contours.segments.isEmpty || detail?.segments.isEmpty == false) {
                 // Which of the grid's heights a camera can see (in view and not behind a ridge): a contour is kept
                 // where a corner of its cell shows.
                 // Mountain grids share visibility across two cells. Always test the last row and column too.
-                let cols = (g.cols - 2) / visibilityStride + 2, rows = (g.rows - 2) / visibilityStride + 2
-                var seen = [Bool](repeating: false, count: cols * rows)
+                let rows = (g.rows - 2) / visibilityStride + 2
+                seen = [Bool](repeating: false, count: cols * rows)
                 for y in 0..<rows {
                     let r = min(y * visibilityStride, g.rows - 1)
                     for x in 0..<cols {
@@ -412,8 +474,7 @@ struct Wireframe {
                 func append(_ layer: Contours, excluding patch: Contours.Patch? = nil) {
                     for seg in layer.segments {
                         if patch?.contains(cell: seg.cell, width: g.cols) == true { continue }
-                        let cell = (seg.cell / g.cols / visibilityStride) * cols + (seg.cell % g.cols) / visibilityStride
-                        guard seen[cell] || seen[cell + 1] || seen[cell + cols] || seen[cell + cols + 1] else { continue }
+                        guard visible(cell: seg.cell, width: g.cols) else { continue }
                         let z = Wireframe.lifted(seg.height, about: floor)
                         lines.append(Line(a: spot(seg.a, z), b: spot(seg.b, z), rank: seg.rank))
                     }
@@ -430,6 +491,28 @@ struct Wireframe {
                     for j in -n..<n { lines.append(Line(a: at(i, j), b: at(i, j + 1), rank: 0)); lines.append(Line(a: at(j, i), b: at(j + 1, i), rank: 0)) }
                 }
             }
+
+            // Cull once for the whole glide. Reuse contour visibility so streets disappear behind the same ridges.
+            var edges: [MapEdge] = []
+            if let paths, let terrain, !plain {
+                let radius = dim ? 500.0 : 1500.0
+                let nearby = CGRect(x: here.longitude - radius / kx, y: here.latitude - radius / ky,
+                                    width: 2 * radius / kx, height: 2 * radius / ky)
+                for run in paths.runs where run.bounds.intersects(nearby) {
+                    let first = run.vertices[0]
+                    var a = spot(first.coordinate, lifted(first.height, about: floor)), cell = first.cell
+                    for v in run.vertices.dropFirst() {
+                        let b = spot(v.coordinate, lifted(v.height, about: floor))
+                        defer { a = b; cell = v.cell }
+                        guard min(a.e, b.e) <= radius, max(a.e, b.e) >= -radius,
+                              min(a.n, b.n) <= radius, max(a.n, b.n) >= -radius,
+                              visible(cell: cell, width: terrain.cols) || visible(cell: v.cell, width: terrain.cols),
+                              views.contains(where: { inView(a, $0) || inView(b, $0) }) else { continue }
+                        edges.append(MapEdge(a: a, b: b, trail: run.trail))
+                    }
+                }
+            }
+            self.paths = edges
 
             // The route just above the ground, split so it follows ridges and valleys between its points.
             var legs: [Leg] = [], ends: [Double] = [], along = 0.0
@@ -614,6 +697,7 @@ struct Wireframe {
         let room = CGRect(x: labelInsets.leading + 6, y: labelInsets.top, width: size.width - labelInsets.leading - labelInsets.trailing - 12,
                           height: size.height - labelInsets.top - labelInsets.bottom)
         drawGround(&ctx, lens, size, labelRoom: room, keepClear: corridor(lens, size) + [me])
+        drawPaths(&ctx, lens, size)
         drawRoute(&ctx, lens, size)
         // Under the heading tape the picture fades out, so its numbers stay readable.
         if tape && !ground.dim {
@@ -664,7 +748,7 @@ struct Wireframe {
                   !keepClear.contains(where: { hypot($0.x - mid.x, $0.y - mid.y) < Self.labelClear }),
                   !labels.contains(where: { hypot($0.at.x - mid.x, $0.at.y - mid.y) < Self.labelGap }) else { continue }
             let real = ground.base + (line.a.z - ground.base) / Self.lift
-            labels.append(ContourLabel(at: mid, angle: angle, text: Int((metric ? real : real * 3.28084).rounded()).formatted()))
+            labels.append(ContourLabel(at: mid, angle: angle, text: Int((metric ? real : real / 0.3048).rounded()).formatted()))
         }
         drawSkyline(&ctx, lens, size)
         let ink = palette.contourInk ?? palette.text.opacity(palette.glows ? 0.8 : 1)
@@ -724,6 +808,22 @@ struct Wireframe {
             ctx.fill(above, with: .linearGradient(Gradient(colors: [palette.skyTop ?? palette.ground, sky.opacity(fade)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: low)))
         }
         ctx.stroke(line, with: .color(palette.contour.opacity((palette.sky == nil ? 0.82 : 0.5) * fade)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+    }
+
+    private func drawPaths(_ ctx: inout GraphicsContext, _ lens: Lens, _ size: CGSize) {
+        guard !ground.paths.isEmpty else { return }
+        let view = CGRect(origin: .zero, size: size).insetBy(dx: -1, dy: -1)
+        var streets = Path(), trails = Path()
+        for edge in ground.paths {
+            guard let (p, q) = lens.clip(lens.see(edge.a), lens.see(edge.b)),
+                  max(p.x, q.x) >= view.minX, min(p.x, q.x) <= view.maxX,
+                  max(p.y, q.y) >= view.minY, min(p.y, q.y) <= view.maxY else { continue }
+            // Canvas clips at its edge. Continue each run across its DEM samples to avoid visible seams.
+            if edge.trail { if trails.currentPoint != p { trails.move(to: p) }; trails.addLine(to: q) }
+            else { if streets.currentPoint != p { streets.move(to: p) }; streets.addLine(to: q) }
+        }
+        ctx.stroke(streets, with: .color(palette.street.opacity(ground.dim ? 0.28 : 0.7)), lineWidth: 1.2)
+        ctx.stroke(trails, with: .color(palette.street.opacity(ground.dim ? 0.2 : 0.5)), lineWidth: 0.75)
     }
 
     /// The route: ahead of you bright and solid (glowing, or dark-edged on a pale ground), with arrowheads pointing the
@@ -795,7 +895,7 @@ struct Wireframe {
             let p = visible ? lens.screen(cam) : CGPoint(x: cam.x < 0 ? room.minX : room.maxX, y: room.midY)
             guard named || visible && room.contains(p) else { continue }
             let side = p.x < room.minX || !visible && cam.x < 0 ? "‹ " : p.x > room.maxX || !visible ? "› " : ""
-            let height = marker.elevation.map { " " + String(Int(((metric ? $0 : $0 * 3.28084)).rounded())) + (metric ? " m" : " ft") } ?? ""
+            let height = marker.elevation.map { " " + String(Int(((metric ? $0 : $0 / 0.3048)).rounded())) + (metric ? " m" : " ft") } ?? ""
             let name = (marker.name.isEmpty ? "Waypoint" : marker.name).uppercased()
             let short = name.count > 18 ? String(name.prefix(17)) + "…" : name
             // A small peak pin and the name as map type: no box, a halo in the ground's colour, the lines still show.
@@ -827,7 +927,7 @@ struct Wireframe {
         return t0 <= t1 ? (CGPoint(x: p.x + dx * t0, y: p.y + dy * t0), CGPoint(x: p.x + dx * t1, y: p.y + dy * t1)) : nil
     }
 
-    /// You: a chevron lying on the ground pointing the way you face (which need not be the camera's way), sized in
+    /// You: a dot lying on the ground with a beam the way you face (which need not be the camera's way), sized in
     /// points (as big on screen however far away the camera is), with a dark edge. Wrist down: dimmer.
     private func drawYou(_ ctx: inout GraphicsContext, _ lens: Lens) {
         let you = lens.see(lens.you), me = lens.screen(you), unit = you.d / lens.f
@@ -850,11 +950,17 @@ struct Wireframe {
             path.addLines(shape.map { CGPoint(x: me.x + ($0.x - me.x) * k, y: me.y + ($0.y - me.y) * k * lift) }); path.closeSubpath()
             return path
         }
-        // A chevron pointing the way you face: tip ahead, wings back, a notch at the tail.
-        let r = Self.chevron, wing = 2.45
-        let chevron = flat([(r * 1.25, 0), (r, wing), (r * 0.35, .pi), (r, -wing)], across: r)
-        ctx.stroke(chevron, with: .color(palette.rim), style: StrokeStyle(lineWidth: 2.4, lineJoin: .round))
-        ctx.fill(chevron, with: .color(palette.dot.opacity(ground.dim ? 0.75 : 1)))
+        // A dot with a beam the way you face. Both lie on the ground, so the beam's angle on screen is the camera's
+        // view of your heading: straight up when you face the way it looks, swinging and foreshortening as you turn.
+        let r = Self.dot, spread = Self.beamSpread, reach = r * Self.beamReach
+        let arc = stride(from: -spread, through: spread, by: spread / 6).map { (reach, $0) }
+        let beam = flat([(r * 0.6, -spread)] + arc + [(r * 0.6, spread)], across: r)
+        let strength = ground.dim ? 0.4 : 0.72
+        ctx.fill(beam, with: .radialGradient(Gradient(colors: [palette.dot.opacity(strength), palette.dot.opacity(0)]),
+                                             center: me, startRadius: r * 0.6, endRadius: reach))
+        let dot = flat(stride(from: 0.0, to: 2 * .pi, by: .pi / 12).map { (r, $0) }, across: r)
+        ctx.stroke(dot, with: .color(palette.rim), style: StrokeStyle(lineWidth: 2.4))
+        ctx.fill(dot, with: .color(palette.dot.opacity(ground.dim ? 0.75 : 1)))
     }
 }
 

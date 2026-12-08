@@ -3,6 +3,17 @@ import {distance,climb} from './geo.js';
 import {profileEffort} from './pace.js';
 
 const clocks=new Map();
+export function scheduleZoneLabel(zone,deviceZone){
+  if(!zone)return '';
+  try{
+    if(zone===(deviceZone??Intl.DateTimeFormat().resolvedOptions().timeZone))return '';
+    return new Intl.DateTimeFormat(undefined,{timeZone:zone,timeZoneName:'longGeneric'})
+      .formatToParts().find(part=>part.type==='timeZoneName')?.value||'';
+  }catch(error){
+    if(error instanceof RangeError)return '';
+    throw error;
+  }
+}
 export function localMinute(instant,zone){
   let clock=clocks.get(zone);
   if(!clock){clock=new Intl.DateTimeFormat('en-US',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});clocks.set(zone,clock);}

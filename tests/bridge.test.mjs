@@ -101,3 +101,12 @@ test('recorded fixes are never replaced or treated as walked while paused; trims
   const cut=trimActivity(filled,r.from+2,filled.points.length-1);
   assert.equal(cut.points[0],filled.points[r.to],'the kept track starts at the real point after the guess');assert.equal(cut.assumed,undefined);
 });
+
+test('brief GPS drop-outs (90 s, 250 m at most) are blips; longer ones are not',async()=>{
+  const {gpsBlips}=await import('../public/bridge.js');
+  const at=(sec,lng)=>({lat:37,lng,time:new Date(Date.UTC(2026,10,1,10,0,sec)).toISOString()});
+  const pts=[at(0,-119),at(10,-119.0001),at(40,-119.0006),at(50,-119.0007),at(400,-119.004),at(410,-119.0041)];
+  const doc=validateDocument({name:'Blips',points:pts,checkpoints:[],startedAt:pts[0].time,endedAt:pts.at(-1).time,source:'healthkit',
+    pauses:[{from:pts[1].time,to:pts[2].time},{from:pts[3].time,to:pts[4].time}]},true);
+  assert.deepEqual(gpsBlips(doc).map(g=>g.i),[0],'30 s and ~45 m is a blip; 350 s is a long drop');
+});

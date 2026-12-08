@@ -1,6 +1,6 @@
 import {orbitKey} from './gestures.js';
 // Keyboard shortcuts for the map tools. Each one presses the same on-screen control, so a shortcut
-// always does exactly what the button does (3D, Snap/Point draw, undo…). Press ? for the list.
+// always does exactly what the button does (3D, Snap/Straight line, undo…). Press ? for the list.
 const $=id=>document.getElementById(id);
 const click=id=>()=>$(id)?.click();
 
@@ -14,7 +14,7 @@ export function installKeys({open,setMode,tools,toast}){
     ['Route',[
       ['D','Add route points',()=>{open('plan',{size:'peek'});setMode('draw');}],
       ['C','Add waypoint',()=>{open('plan',{size:'peek'});setMode('checkpoint');}],
-      ['S','Switch Snap to trails / Point draw',toggleSnap],
+      ['S','Switch Snap to trails / Straight line',toggleSnap],
       ['H','Trace by hand (drag along a trail you see)',()=>{document.querySelector('#mode-menu [data-snap="trace"]')?.click();}],
       ['⌘Z','Undo',click('undo')],
       ['⇧⌘Z','Redo',click('redo')],

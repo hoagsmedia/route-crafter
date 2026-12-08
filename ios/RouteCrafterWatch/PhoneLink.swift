@@ -36,6 +36,7 @@ import WatchConnectivity
             else if phase == .running { workout.resume() }
             else if phase == .ended { workout.end(notifyPeer: false) }
         }
+        RecordingLink.shared.applyTurnaround = { WorkoutManager.shared.applyTurnaround($0) }
         RecordingLink.shared.snapshot = { WorkoutManager.shared.recordingState }
         RecordingLink.shared.discardSession = { _ in WorkoutManager.shared.discardHike(notifyPeer: false) }
         RecordingLink.shared.observePeer = { [weak self] state in self?.followPhone(state) }
@@ -67,32 +68,36 @@ import WatchConnectivity
         let workout = WorkoutManager.shared
         guard workout.phase == .running || workout.phase == .paused else { retry?.cancel(); retry = nil; requestID = nil; return }
         guard let at = workout.mapFix?.coordinate else { terrain = workout.route?.terrain; return }
-        let followed = workout.route?.terrain
-        if let followed, followed.distance(from: at) == 0 {
-            if terrain != followed { terrain = followed }
-            return
-        }
+        let followed = workout.route?.terrain.flatMap { $0.distance(from: at) == 0 ? $0 : nil }
         let local = cached.first { $0.distance(from: at) == 0 }
         // Called for every GPS fix: the grid already showing is kept while it still covers you, so the saved
-        // routes are searched only on leaving it.
+        // routes are searched only on leaving it. The grid around you (asked for on every hike) carries the streets
+        // and paths, so it is preferred once it has them; route grids never carry them (sync stays small).
         let current = terrain.flatMap { $0.distance(from: at) == 0 ? $0 : nil }
-        let grid = local ?? current ?? routes.compactMap { route -> (Double, TerrainGrid)? in
+        let grid = (local?.paths != nil ? local : nil) ?? followed ?? local ?? current ?? routes.compactMap { route -> (Double, TerrainGrid)? in
             guard let grid = route.terrain, grid.distance(from: at) == 0, let line = RouteLine(route.coordinates) else { return nil }
             return (line.nearest(at).distance, grid)
         }.min { $0.0 < $1.0 }?.1
         if terrain != grid { terrain = grid }
-        // Refresh inside the last 700 m of coverage.
+        var center = at
+        // Refresh inside the last 700 m of coverage, or once for a pre-paths local cache.
         if let local {
             let north = min(at.latitude - local.south, local.north - at.latitude) * 110_540
             let east = min(at.longitude - local.west, local.east - at.longitude) * 111_320 * cos(at.latitude * .pi / 180)
-            if min(north, east) > 700 { return }
+            if min(north, east) > 700 {
+                if local.paths != nil || local.pathsPending == false { return }
+                // A pending lookup belongs to the original box, even if the hiker has moved since the first reply.
+                if local.pathsPending == true {
+                    center = .init(latitude: (local.south + local.north) / 2, longitude: (local.west + local.east) / 2)
+                }
+            }
         }
         guard requestID == nil, retry == nil, WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated, session.isReachable else { return }
         let id = UUID().uuidString
         requestID = id
-        session.sendMessage(["terrainRequest": id, "terrainLat": at.latitude, "terrainLng": at.longitude], replyHandler: { reply in
+        session.sendMessage(["terrainRequest": id, "terrainLat": center.latitude, "terrainLng": center.longitude], replyHandler: { reply in
             if let legacy = reply["terrain"] as? Data {
                 Task { @MainActor in try? self.receiveTerrain(legacy, request: id) }
             } else if reply["queued"] as? Bool != true {
@@ -114,10 +119,16 @@ import WatchConnectivity
     }
 
     private func receiveTerrain(_ data: Data, request: String?) throws {
-        guard let grid = try? JSONDecoder().decode(TerrainGrid.self, from: data) else { return }
-        cached = [grid] + cached.filter { $0 != grid }.prefix(3)
+        guard var grid = try? JSONDecoder().decode(TerrainGrid.self, from: data) else { return }
+        grid.pathsPending = grid.pathsPending ?? false // A completed request to an older phone is useful offline too.
+        cached = [grid] + cached.filter {
+            $0.west != grid.west || $0.south != grid.south || $0.east != grid.east || $0.north != grid.north
+        }.prefix(3)
         try WatchLibrary.write(JSONEncoder().encode(cached), as: "local-terrain.json")
-        if request == requestID { retry?.cancel(); retry = nil; requestID = nil }
+        if let request, request == requestID {
+            if grid.pathsPending == true { retryTerrain(request, after: 10) }
+            else { retry?.cancel(); retry = nil; requestID = nil }
+        }
         updateTerrain()
     }
 

@@ -144,7 +144,7 @@ test('snapping follows trails you have walked, and only tracks you may see',asyn
   assert.equal((await call('/api/snap',FRIEND,{method:'POST',body:{start:{lat:37,lng:-119},end:{lat:37.0005,lng:-118.999}}})).body.usedTracks===true,false);
 });
 
-const groupHike=(extra={})=>({name:'Secret summit name',notes:'Secret notes',folder:'Secret folder',
+const groupHike=(extra={})=>({source:'ios',elevationSource:'barometer',name:'Secret summit name',notes:'Secret notes',folder:'Secret folder',
   startedAt:'2026-01-03T10:00:00Z',endedAt:'2026-01-03T11:00:00Z',
   points:[{lat:37,lng:-119,altitude:100},{lat:37,lng:-118.999,altitude:102},{lat:37,lng:-118.998,altitude:110}],...extra});
 const consent=(login,on)=>call('/api/member-settings',login,{method:'PUT',body:{groupHikes:on}});

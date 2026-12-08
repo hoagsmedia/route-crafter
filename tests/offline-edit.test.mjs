@@ -143,3 +143,47 @@ test('a map that keeps failing is retried less and less often',async t=>{
   globalThis.indexedDB.rows.set('stuck',{...now,resumeAfter:0});
   await resumePacks({soon:true});now=(await listPacks())[0];assert.equal(now.resumeTries,2);assert.ok(now.resumeAfter>Date.now()+7100000);
 });
+
+test('an unreachable snap with no usable saved area reports connectivity and preserves the drawn leg',async t=>{
+  browser(t);
+  const {snapOffline}=await import('../public/offline-network.js');
+  const {calculate}=await import('../public/route-edit.js');
+  const start={lat:37,lng:-119},end={lat:37.01,lng:-119};
+  for(const network of [null,{elements:[],bounds:{south:32,north:33,west:-118,east:-117}}]){
+    const offline={snap:(_,read)=>read(),getJSON:async()=>network};
+    const route={anchors:[start,end],legs:[{mode:'snap',points:[start,end]}]};
+    const original=structuredClone(route);
+    await assert.rejects(calculate(route,[0],()=>snapOffline(offline,{start,end},'tiles')),{
+      message:"Can't reach your server. Use Straight line for now, or save an offline area."
+    });
+    assert.deepEqual(route,original);
+  }
+});
+
+test('offline graph errors reach the editor for both trip and downloaded cell graphs',async t=>{
+  const cache=browser(t),{snapOffline}=await import('../public/offline-network.js');
+  const {calculate}=await import('../public/route-edit.js');
+  const start={lat:37.029,lng:-119.011},end={lat:37.029,lng:-119.009};
+  const offline={snap:(_,load)=>load(),getJSON:async()=>({elements:[]})};
+  const snap=()=>snapOffline(offline,{start,end,lenient:true},'tiles');
+  await assert.rejects(snap(),/^Error: No walkable paths in this map area/);
+  // A valid nearby cell has a trail, but both anchors are over 1500 metres from it.
+  cache.set(origin+'/api/network-cell/1850/-5951.json',Response.json(cellNetwork(1850,-5951)));
+  await assert.rejects(snap(),/^Error: No walkable path within 1500 m/);
+  const route={anchors:[start,end],legs:[{mode:'snap',points:[]}]},reported=[];
+  await calculate(route,[0],snap,null,{onOffTrail:value=>reported.push(value)});
+  assert.deepEqual(route.legs[0].offTrail,[[0,1]]);
+  assert.equal(reported[0].none,true);
+});
+
+test('a saved area that fails falls back to the trip graph covering both ends',async t=>{
+  const cache=browser(t),{snapOffline}=await import('../public/offline-network.js');
+  const start={lat:37.029,lng:-119.011},end={lat:37.029,lng:-119.009};
+  cache.set(origin+'/api/network-cell/1850/-5951.json',Response.json(cellNetwork(1850,-5951)));
+  const trip={elements:[
+    {type:'node',id:1,lat:37.029,lon:-119.0111},{type:'node',id:2,lat:37.029,lon:-119.0089},
+    {type:'way',id:9,nodes:[1,2],tags:{highway:'path'}}],bounds:{south:37,north:37.1,west:-119.1,east:-119}};
+  const offline={snap:(_,load)=>load(),getJSON:async()=>trip};
+  const leg=await snapOffline(offline,{start,end,lenient:true},'tiles');
+  assert.ok(leg.points.length>=2);assert.equal(leg.stale,true);
+});

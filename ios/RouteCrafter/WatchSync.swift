@@ -97,10 +97,10 @@ import CoreLocation
             // An out & back is the way out then the same way back: the place half way along is the turnaround.
             let simplified = RouteLine.simplify(line)
             let grid = request.flatMap { grids[$0.key] ?? grids[$0.legacyKey] }
-            let profile = grid.flatMap { grid in RouteLine(simplified).flatMap { RouteProfile($0, on: grid) } }
-            let start = route.startTime.flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+            let profile = grid.flatMap { grid in RouteLine(line).flatMap { RouteProfile($0, on: grid) } }
+            let start = route.startTime.flatMap(TrackTime.parse)
             return WatchRoute(id: route.id, name: route.name, startTime: start, outAndBack: route.outAndBack == true,
-                              points: simplified.map(round), turnaround: route.outAndBack == true && line.count >= 3 ? RouteLine(line).map { round($0.point(at: $0.length / 2)) } : nil,
+                              points: simplified.map { [$0.latitude, $0.longitude] }, turnaround: route.outAndBack == true && line.count >= 3 ? RouteLine(line).map { round($0.point(at: $0.length / 2)) } : nil,
                               terrain: grid, profile: profile, checkpoints: route.checkpoints)
         }
         latest = try? JSONEncoder().encode(Array(list)); flush(); sendSettings()
@@ -158,7 +158,7 @@ import CoreLocation
         return box(south: s, north: n, west: w, east: e, padding: 1500)
     }
 
-    private static func box(south s: Double, north n: Double, west w: Double, east e: Double, padding: Double) -> String? {
+    static func box(south s: Double, north n: Double, west w: Double, east e: Double, padding: Double) -> String? {
         let dLat = padding / 110_540.0, dLng = padding / (111_320 * cos((s + n) / 2 * .pi / 180))
         let south = s - dLat, north = n + dLat, west = w - dLng, east = e + dLng
         guard south > -85, north < 85, west > -180, east < 180 else { return nil }
@@ -207,13 +207,18 @@ import CoreLocation
     }
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
         Task { @MainActor in
+            if message["weatherRequest"] as? Bool == true {
+                guard let lat = message["weatherLat"] as? Double, let lng = message["weatherLng"] as? Double, CLLocationCoordinate2DIsValid(.init(latitude: lat, longitude: lng)),
+                      let current = await self.lastStore?.currentWeather(lat: lat, lng: lng) else { replyHandler([:]); return }
+                replyHandler(["current": current]); return
+            }
             guard let requestID = message["terrainRequest"] as? String,
                   let lat = message["terrainLat"] as? Double, let lng = message["terrainLng"] as? Double,
                   CLLocationCoordinate2DIsValid(.init(latitude: lat, longitude: lng)),
                   let box = Self.box(south: lat, north: lat, west: lng, east: lng, padding: 3500),
                   let store = self.lastStore else { replyHandler([:]); return }
             let server = store.server, account = store.account
-            let grid: TerrainGrid? = try? await store.request("terrain-grid?bbox=\(box)&adaptive=1")
+            let grid: TerrainGrid? = try? await store.request("terrain-grid?bbox=\(box)&adaptive=1&paths=1")
             guard store.server == server, store.account == account, let grid, let data = try? JSONEncoder().encode(grid) else { replyHandler([:]); return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("terrain-\(UUID().uuidString).json")
             do {

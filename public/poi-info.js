@@ -18,6 +18,10 @@ const reservations='People on permit reservations. Active counts use average boo
 const symbol=glyph=>{const n=el('span',glyph);n.setAttribute('aria-hidden','true');return n;};
 const ready=box=>box.dispatchEvent(new Event('forecast-ready',{bubbles:true}));
 
+// Water points come from OpenStreetMap and nobody checks them: say so wherever one is shown.
+const WATER=new Set(['drinking_water','water_point','spring']);
+export const waterWarning=kind=>WATER.has(kind)?{short:'May be dry · treat before drinking',
+  full:'Mapped water from OpenStreetMap, not checked. It may be dry or unsafe: carry enough water and treat it before drinking.'}:null;
 export function poiMenu({poi,api,signal,weather,actions,open}){
   const box=el('div',null,'poi-summary'),bar=actions||el('div',null,'pm-row');
   const lines=el('div',null,'poi-summary'),skeleton=el('div',null,'poi-skeleton');
@@ -40,6 +44,7 @@ export function poiMenu({poi,api,signal,weather,actions,open}){
       const meta=[poi.kind?.replaceAll('_',' '),Number.isFinite(elevation)&&formatElevation(elevation),
         Number.isFinite(temp)&&formatTemperature(temp),busy&&scope(busy.facilityWide)+' · '+busy.level].filter(Boolean).join(' · ');
       line('⌖',meta,busy?meta+' · '+reservations:meta);
+      const warn=waterWarning(poi.kind);if(warn)line('⚠',warn.short,warn.full);
       line('▤',data?.permits.summary);
       const first=nearestTrailhead(data?.trailheads||[]);
       if(first)line('⚑',first.name+' · '+apart(first),'Nearest trailhead · '+first.name+' · '+apart(first));
@@ -169,7 +174,8 @@ export function renderPoi({body,poi,data,conditions={},bookmark,directions,cente
     const go=button('↝',planFrom(t),'waypoint-action');go.title='Plan route from '+t.name;go.setAttribute('aria-label',go.title);
     row.append(symbol('⚑'),name,go);return row;
   });
-  body.replaceChildren(...[tiles,locationAndWeather,usage,popular,section('Permits',permitRows),
+  const warn=waterWarning(poi.kind),note=warn&&el('p',warn.full,'poi-warning');
+  body.replaceChildren(...[note,tiles,locationAndWeather,usage,popular,section('Permits',permitRows),
     section(data?.summit?'Trailheads near summit':'Nearby trailheads',starts,'Straight-line distance to the point of interest.'),actions].filter(Boolean));
   return updateConditions;
 }

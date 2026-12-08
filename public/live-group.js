@@ -264,7 +264,7 @@ export function installLiveGroup({map,tools,api,toast,recorder,getLogin,ready}){
   }
   // A join link opened from outside (a message, the camera app) asks before joining.
   function joinFromLink(token){queuePrompt('join',async()=>{asking=true;let yes;
-    try{yes=await ask({title:'Join this group hike?',message:'Join this group hike? Everyone in it sees where you are.',confirm:'Join',cancel:'Not now'});}finally{asking=false;}
+    try{yes=await ask({title:'Join this group hike?',message:'Everyone in it sees where you are.',confirm:'Join',cancel:'Not now'});}finally{asking=false;}
     if(yes)await join(token);});}
   window.addEventListener('hashchange',()=>{const t=takeToken();if(t)Promise.resolve(ready).catch(()=>{}).then(()=>joinFromLink(t));});
   // The app's recording went from idle to running: it gets the latest command again (never timed before now), so a
@@ -501,19 +501,18 @@ export function installLiveGroup({map,tools,api,toast,recorder,getLogin,ready}){
     name.oninput=()=>{draft.name=name.value;};
     const seg=controlToggle(()=>draft.control,v=>{draft.control=v;},true);
     const create=el('button',{type:'button',className:'primary full',textContent:'Start a group'});create.dataset.key='create';create.disabled=creating;
-    create.onclick=async()=>{if(creating)return;creating=create.disabled=true;try{const snap=await api('live-groups','POST',{name:draft.name.trim(),control:draft.control});draft={name:'',control:'lead',link:''};mineRequest++;adopt(snap);start();toast('Group created. Invite people or show them the QR code.');}catch(e){toast(e.message);}finally{creating=false;renderSoon();}};
+    create.onclick=async()=>{if(creating)return;creating=create.disabled=true;try{const snap=await api('live-groups','POST',{name:draft.name.trim(),control:draft.control});draft={name:'',control:'lead',link:''};mineRequest++;adopt(snap);start();}catch(e){toast(e.message);}finally{creating=false;renderSoon();}};
     const scan=el('button',{type:'button',className:'secondary full gh-scan'});scan.dataset.key='scan';scan.innerHTML=svg(ICON.camera,20);scan.append(el('span',{textContent:'Scan to join'}));
     // Inside the iPhone app (no BarcodeDetector there) the app scans and sends back 'group-join' with the token.
     scan.onclick=()=>{if(embedded){native({type:'scanQR'});return;}sub='scan';render();};
-    out.push(el('div',{className:'gh-create'},name,el('div',{className:'gh-row'},el('span',{className:'gh-label',textContent:'Who can pause and resume'}),seg),create),scan,
-      el('p',{className:'helper',textContent:say('You lead: start, pause and resume for everyone.')}));
+    out.push(el('div',{className:'gh-create'},name,el('div',{className:'gh-row'},el('span',{className:'gh-label',textContent:'Who can pause and resume'}),seg),create),scan);
     return out;
   }
   // Lead only (crown) or anyone (people). Non-leads see it, but cannot change it.
   function controlToggle(get,set,editable){
     const box=el('div',{className:'gh-control',role:'radiogroup'});box.setAttribute('aria-label','Who can start, pause and resume');
     for(const [v,icon,label] of [['lead',ICON.crown,'Only the lead can start, pause and resume'],['anyone',ICON.people,'Anyone in the group can start, pause and resume']]){
-      const b=el('button',{type:'button',role:'radio',title:label});b.dataset.control=v;b.dataset.key='control-'+v;b.innerHTML=svg(icon,18);b.setAttribute('aria-label',label);
+      const b=el('button',{type:'button',role:'radio',title:label});b.dataset.control=v;b.dataset.key='control-'+v;b.innerHTML=svg(icon,18);b.append(el('span',{textContent:v==='lead'?'Lead':'Anyone'}));b.setAttribute('aria-label',label);
       const on=get()===v;b.setAttribute('aria-checked',String(on));b.classList.toggle('selected',on);
       if(!editable){b.setAttribute('aria-disabled','true');b.onclick=()=>toast(`Only the lead (${G?.leadName}) can change who controls the hike.`);}
       else b.onclick=()=>{set(v);box.querySelectorAll('[role=radio]').forEach(x=>{const y=x===b;x.setAttribute('aria-checked',String(y));x.classList.toggle('selected',y);});};
@@ -698,7 +697,7 @@ export function installLiveGroup({map,tools,api,toast,recorder,getLogin,ready}){
     if(!isLead())return;menu=null;const r=await call(`members/${encodeURIComponent(m.login)}`,'DELETE');if(r)adopt(r);}
   async function leaveOrEnd(){
     if(isLead()){menu=menu?.kind==='leave'?null:{kind:'leave'};sub=null;render();return;}
-    if(await ask({title:'Leave the group hike?',message:'You stop sharing your position. Your own recording keeps going.',confirm:'Leave',cancel:'Stay'}))leave();
+    if(await ask({title:'Leave the group hike?',message:'You’ll stop sharing your position. Recording continues.',confirm:'Leave',cancel:'Stay'}))leave();
   }
   async function leave(){if(!G)return;const id=G.id;finish('left');queueLeave(id);}
   async function endGroup(){if(!await ask({title:'End the group hike for everyone?',message:'Everyone stops seeing each other. Each person’s own recording keeps going.',confirm:'End for everyone',danger:true}))return;

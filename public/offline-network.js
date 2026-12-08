@@ -27,12 +27,35 @@ async function networkFor(cells,cache){
   if(!hits.length)return null;
   const key=hits.map(h=>h[0]).join('|');if(merged.has(key)){const v=merged.get(key);merged.delete(key);merged.set(key,v);return v;}
   const nets=[];for(const [,hit] of hits){try{nets.push(await hit.json());}catch{}}
+  if(!nets.length)return null;
   const value=joinCells(nets);merged.set(key,value);if(merged.size>2)merged.delete(merged.keys().next().value);return value;
 }
 /** A leg routed on the networks saved with offline maps, or null when none covers it. `pad` cells either side. */
 export async function snapSaved({start,end,lenient},cacheName,pad=1){
   const d=pad/NETWORK_CELL,box={s:Math.min(start.lat,end.lat)-d,n:Math.max(start.lat,end.lat)+d,w:Math.min(start.lng,end.lng)-d,e:Math.max(start.lng,end.lng)+d};
   const cells=networkCells([box],SNAP_CELLS);if(!cells.length)return null;
-  const net=await networkFor(cells,await caches.open(cacheName));if(!net)return null;
+  // Cache Storage may be unavailable while the older IndexedDB trip is still readable.
+  let net;
+  try{net=await networkFor(cells,await caches.open(cacheName));}catch{return null;}
+  if(!net)return null;
   return {...routeOnGraph(net,start,end,{...(lenient?{maxSnap:1500}:{}),reuse:true}),stale:true};
+}
+
+// A transport failure can still use a cached leg or either downloaded walking graph.
+export function snapOffline(offline,data,cacheName){
+  return offline.snap(data,async()=>{
+    // A saved area that reaches only one end may fail where the trip's own graph succeeds: try that first.
+    let savedError;
+    const saved=await snapSaved(data,cacheName).catch(e=>{savedError=e;return null;});
+    if(saved)return saved;
+    const net=await offline.getJSON('network').catch(()=>null);
+    const bounds=net?.bounds;
+    const inside=p=>p.lat>=bounds.south&&p.lat<=bounds.north&&p.lng>=bounds.west&&p.lng<=bounds.east;
+    if(net&&(!bounds||inside(data.start)&&inside(data.end))){
+      try{return {...routeOnGraph(net,data.start,data.end,data.lenient?{maxSnap:1500}:{}),stale:true};}
+      catch(e){throw savedError??e;} // both graphs failed: the saved area's reason is the closer one
+    }
+    if(savedError)throw savedError;
+    throw new TypeError("Can't reach your server. Use Straight line for now, or save an offline area.");
+  });
 }

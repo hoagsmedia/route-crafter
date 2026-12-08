@@ -7,7 +7,7 @@
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter<span class="alpha-tag">Alpha</span></a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
+<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
 <main tabindex="-1" id="content"><article><h1 id="features-and-limits">Features and limits</h1>
 <div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>
 <thead>
@@ -101,12 +101,17 @@
 <tr>
 <td>GPS tracker / track library</td>
 <td>Browser foreground recording; native iOS background GPS; recovery; stable uploads</td>
-<td>Existing implementation. Physical iPhone validation remains outstanding. The browser recorder has Pause/Resume: pauses are stored as time intervals, split the drawn line, distance, profile, GPX segments and walked-trail snapping, and moving time is elapsed minus pauses. Tracks can be trimmed.</td>
+<td>Existing implementation. Physical iPhone validation remains outstanding. The browser recorder has Pause/Resume: pauses are stored as time intervals, split the drawn line, distance, profile, GPX segments and walked-trail snapping, and moving time is elapsed minus pauses. Tracks can be trimmed. On browser recordings and imported tracks (including Watch and Health workouts), the server can fill GPS gaps of up to 90 seconds and 250 m. Dotted lines mark the estimated stretches.</td>
 </tr>
 <tr>
 <td>Apple Health</td>
-<td>Native hiking workout/route read and write</td>
+<td>Read and write hiking workouts and routes. New recordings can include the temperature and relative humidity at the start.</td>
 <td>Existing implementation. Physical iPhone validation remains outstanding.</td>
+</tr>
+<tr>
+<td>Watch terrain map</td>
+<td>Shows nearby streets and walking paths on the terrain while recording.</td>
+<td>The Watch requests a map area about 7 km across through the paired iPhone. Terrain can appear before the paths arrive.</td>
 </tr>
 <tr>
 <td>Follow route / compass</td>

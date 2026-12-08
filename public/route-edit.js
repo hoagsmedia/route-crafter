@@ -25,6 +25,33 @@ export function legSelection(routing,legs){
   const refs=legs.map(i=>[routing.legs[i],routing.anchors[i]]);
   return {routing,legs,current:r=>r===routing&&legs.every((i,n)=>r.legs[i]===refs[n][0]&&r.anchors[i]===refs[n][1])};
 }
+// Trim selected ends. An interior run keeps both boundary anchors and gets a new leg in
+// the first removed leg's mode. Surviving legs keep their geometry and trail markings.
+export function deleteLegs(routing,indices){
+  const removed=new Set(indices),anchors=[],legs=[],reconnect=[];
+  for(let i=0;i<routing.legs.length;){
+    const start=i;
+    if(removed.has(i)){
+      while(i<routing.legs.length&&removed.has(i))i++;
+      if(start===0||i===routing.legs.length)continue;
+      reconnect.push(legs.length);
+      legs.push({mode:routing.legs[start].mode,points:[routing.anchors[start],routing.anchors[i]]});
+    }else{
+      if(!anchors.length)anchors.push(routing.anchors[i]);
+      legs.push(routing.legs[i++]);
+    }
+    anchors.push(routing.anchors[i]);
+  }
+  routing.anchors=anchors.length?anchors:routing.anchors.slice(0,1);
+  routing.legs=legs;
+  return reconnect;
+}
+// True when deleting these legs would only rebuild them: every run is a single leg inside the route,
+// whose two boundary anchors are kept. Delete is hidden then; Snap/Straight line reroute it instead.
+export function deleteKeepsShape(routing,indices){
+  const set=new Set(indices),last=routing.legs.length-1;
+  return indices.length>0&&indices.every(i=>i>0&&i<last&&!set.has(i-1)&&!set.has(i+1));
+}
 export function flatten(routing){
   return routing.legs.length?routing.legs.flatMap((l,i)=>i?l.points.slice(1):l.points):routing.anchors.slice();
 }
@@ -116,8 +143,9 @@ export async function calculate(candidate,indices,snap,onStale,{tolerance=20,onO
   if(water)await checkWater(candidate,indices,water);
   for(let i=0;i<candidate.legs.length;i++){
     const points=candidate.legs[i].points;
-    points[0]={...candidate.anchors[i]};
-    points[points.length-1]={...candidate.anchors[i+1]};
+    for(const [j,anchor] of [[0,candidate.anchors[i]],[points.length-1,candidate.anchors[i+1]]]){
+      if(points[j].lat!==anchor.lat||points[j].lng!==anchor.lng)points[j]={...anchor};
+    }
   }
   return candidate;
 }

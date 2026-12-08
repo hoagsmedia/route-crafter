@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the numbers are calculated · Route Crafter</title>
+<link rel="icon" href="../../assets/favicon.svg"><link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><nav aria-label="Project"><a class="brand" href="../../"><img src="../../assets/favicon.svg" alt="" width="32" height="32">Route Crafter</a><a href="../">Self-host</a><a href="./">Docs</a></nav></header>
+<main tabindex="-1" id="content"><article><h1 id="route-and-hike-calculations">Route and hike calculations</h1>
+<p>Store horizontal distance and elevation in metres and duration in seconds. Round for display. A planned route follows a mapped line. A recorded hike follows timestamped fixes and explicit pause events.</p>
+<h2 id="recorded-distance-and-time">Recorded distance and time</h2>
+<p>The browser and server use <code>WalkedTrack</code> in <code>public/geo.js</code>. The iPhone and Watch use the matching implementation in <code>ios/Shared/TrackMetrics.swift</code>. Both sum consecutive accepted great-circle legs on a sphere of radius 6,371,000 m. Each recorder retains the speed and horizontal accuracy observations alongside its fixes so recovery, upload and Health import can replay the same decisions.</p>
+<ul>
+<li><strong>Reported movement.</strong> Count each leg when the receiver reports at least 0.2 m/s. Count the incoming leg at the first zero-speed fix after movement. Subsequent zero-speed fixes add no distance.</li>
+<li><strong>Uncertain movement.</strong> For absent speed or speed between zero and 0.2 m/s, examine up to 12 legs. Compare net displacement with horizontal accuracy (5 m when unavailable) and with the length of the observed path. Sparse, widely spaced fixes count directly. A coherent departure can register after five legs and 1 m of net travel when at least 92% of the path is in the direction of travel. Once moving, two legs with at least 85% directional efficiency can sustain motion. For noisy historical fixes, four successive 40-fix mean positions can also confirm steady travel over at least 32 m and seven accuracy radii. Credit the coherent approach from the buffer when departure is confirmed. These thresholds are application choices.</li>
+<li><strong>Pause boundaries.</strong> Include the fix at Pause in the preceding segment and the fix at Resume in the following segment. Omit fixes strictly inside the pause. Reset motion and height references at Resume. A zero-duration pause leaves the path continuous. An open pause freezes the clock.</li>
+<li><strong>Clocks and pace.</strong> Active time is elapsed time less explicit pauses and includes an unpaused rest. Average pace divides active time by measured distance. Watch moving pace divides time on distance-producing legs by the same measured distance. Intervals over 15 s (90 s in battery saver) do not contribute to its moving clock. The live ETA uses that pace after 200 measured metres.</li>
+<li><strong>Splits.</strong> Interpolate active time at each full 1,000 m or 1,609.344 m. Assign an unpaused rest to the lap in progress at the stop. Interpolate the crossing from the final stationary fix, then carry the rest of the moving leg into the next lap.</li>
+<li><strong>Replay.</strong> Parse RFC 3339 timestamps with or without fractional seconds and retain milliseconds on upload. The iPhone recalculates legacy distances off the main thread and saves the upgraded library atomically. Detail caches the replay and chart samples. A version change forces the browser to refresh its cached hikes on the next online sync. The server logs unreadable rows while migrating the others. <a href="https://www.rfc-editor.org/rfc/rfc3339#section-5.6">RFC 3339 §5.6</a></li>
+</ul>
+<h3 id="distance-measurements">Distance measurements</h3>
+<p>The reproducible fixtures in <code>tests/calc2.test.mjs</code> walk at 1.2 m/s for 900 seconds with 1.5 m correlated position noise. Each filtered column keeps a fix when it lies at least the indicated distance from the previous retained fix. The paused winding trail excludes seconds 97–150 and 513–560. The stationary fixture runs for 30 minutes with 3 m correlated position noise.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Measured distance</th>
+<th style="text-align: right;">Every fix at 1 Hz</th>
+<th style="text-align: right;">8 m filter</th>
+<th style="text-align: right;">10 m filter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>40 m switchback legs with 2 m turns</td>
+<td style="text-align: right;">1,136.06 m</td>
+<td style="text-align: right;">816.51 m</td>
+<td style="text-align: right;">805.72 m</td>
+</tr>
+<tr>
+<td>Winding trail</td>
+<td style="text-align: right;">1,181.85 m</td>
+<td style="text-align: right;">1,130.53 m</td>
+<td style="text-align: right;">1,129.17 m</td>
+</tr>
+<tr>
+<td>Same winding trail with two pauses</td>
+<td style="text-align: right;">1,051.51 m</td>
+<td style="text-align: right;">992.60 m</td>
+<td style="text-align: right;">989.40 m</td>
+</tr>
+<tr>
+<td>Stationary, reported speed zero</td>
+<td style="text-align: right;">0.00 m</td>
+<td style="text-align: right;">0.00 m</td>
+<td style="text-align: right;">0.00 m</td>
+</tr>
+</tbody>
+</table></div>
+<p>All moving rows match the sum of the observed legs within each walked segment. The OS distance filter can skip the apex of a turn. In a separate 8 km fixture with 173 hairpins, 1.5 m wander and 0.15 m jitter, observed distance averaged 1.6% long at 1 Hz, 14.6% short at 8 m and 16.0% short at 10 m. That corresponds to an apparent gain of 0.7 m per hairpin at 1 Hz and losses of about 6.8 m and 7.4 m per hairpin at the two phone spacings.</p>
+<p>The 1 Hz stationary fixture also measured 0.00 m with speed removed. Across 20 repetitions of a separate stationary simulation with no speed or accuracy, mean false distances were 0, 9, 1 and 4 m for 1.5, 3, 5 and 8 m wander respectively. Coherent 0.15 and 0.35 m/s scrambles retained their full measured lengths. For historical tracks with no speed, noisy slow movement can resemble standing drift. A noisy 0.35 m/s winding track without speed lost about 7% at 3 m wander and about 19% at 5 m wander. While moving, GPS measurement noise can also inflate the summed length. <a href="https://www.gps.gov/gps-accuracy">GPS.gov accuracy</a> · <a href="https://doi.org/10.1080/13658816.2015.1086924">Ranacher et al., GPS distance measurement error</a></p>
+<h2 id="recorded-elevation-and-apple-health">Recorded elevation and Apple Health</h2>
+<p>Each hike has one elevation source for ascent, descent, high point and profile. At the first valid accepted height, establish a reference. When a later accepted height differs by at least 3 m, add the full rise or fall and advance the reference. Pauses start a new reference. High point is the maximum valid accepted height. Profile distances use the walked-distance accumulator and keep separate lines for paused segments.</p>
+<ul>
+<li><strong>Barometer.</strong> Native recorders use fresh Core Motion absolute altitude when available. On hardware with only relative readings, a valid location altitude establishes the initial height datum. Subsequent changes come from the altimeter. The recorder gives a sensor eight seconds to start and accepts readings within ten seconds of the fix. Core Location vertical accuracy describes uncertainty, ellipsoidal altitude describes a datum, and source information identifies simulated or accessory fixes. These fields cannot establish barometric provenance by themselves. <a href="https://developer.apple.com/documentation/coremotion/cmabsolutealtitudedata">Apple absolute altitude</a> · <a href="https://developer.apple.com/documentation/coremotion/cmaltitudedata">Apple relative altitude</a> · <a href="https://developer.apple.com/documentation/corelocation/cllocation">Apple location</a></li>
+<li><strong>Terrain.</strong> Browser recordings, GPX imports, GPS-only tracks and older recordings without known provenance use ground heights along the walked track. The recorder can use downloaded server terrain. The server fills missing walked heights from its terrain model. Storing each terrain sample separately from the original altitude preserves the values used live. Offline recordings can acquire missing heights when the server becomes reachable. A Watch without either an altimeter reading or terrain coverage can save its route to Health with ascent unavailable. The phone can subsequently resolve the library profile. A terrain profile measures the ground surface, including beneath an elevated trail.</li>
+<li><strong>Health.</strong> Save the chosen source on the workout and use its heights for the route and cumulative ascent. Record walking distance in samples confined to individual active segments. HealthKit can prorate a sample that spans a pause. Watch distance-write failure still permits saving the workout and route. On import, replay the route with its pause events. A Health ascent quantity alone gives no provenance for individual route heights. Untagged routes therefore use terrain. Recovery can reuse the workout ID. Assumed gap fills are excluded from Health writes. <a href="https://developer.apple.com/documentation/healthkit/hkworkoutroute">Workout routes</a> · <a href="https://developer.apple.com/documentation/healthkit/hkworkoutevent">Workout events</a> · <a href="https://developer.apple.com/documentation/healthkit/hkmetadatakeyelevationascended">HealthKit elevation ascended</a></li>
+</ul>
+<h2 id="planned-routes-and-eta">Planned routes and ETA</h2>
+<p>The planner measures the full polyline and samples its DEM at 20 m spacing, including endpoints. The high, low, and cumulative 3 m dead-band totals use the full profile. The following runs used the same GPX coordinates and the same local server's Mapzen/AWS terrain tiles for both sampling algorithms. These differences measure the effect of changing sample spacing.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Published track</th>
+<th style="text-align: right;">Length</th>
+<th style="text-align: right;">Main ascent</th>
+<th style="text-align: right;">20 m ascent</th>
+<th style="text-align: right;">Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://hikingguy.com/hikes/san-gorgonio/">Vivian Creek to San Gorgonio</a></td>
+<td style="text-align: right;">14.12 km</td>
+<td style="text-align: right;">1,659.51 m</td>
+<td style="text-align: right;">1,654.15 m</td>
+<td style="text-align: right;">−5.35 m</td>
+</tr>
+<tr>
+<td><a href="https://hikingguy.com/hikes/cottonwood-lakes-trail-inyo/">Cottonwood Lakes</a></td>
+<td style="text-align: right;">19.74 km</td>
+<td style="text-align: right;">463.54 m</td>
+<td style="text-align: right;">475.72 m</td>
+<td style="text-align: right;">+12.18 m</td>
+</tr>
+<tr>
+<td><a href="https://hikingguy.com/hikes/dry-lake-san-gorgonio/">Dry Lake</a></td>
+<td style="text-align: right;">17.71 km</td>
+<td style="text-align: right;">688.70 m</td>
+<td style="text-align: right;">696.90 m</td>
+<td style="text-align: right;">+8.20 m</td>
+</tr>
+</tbody>
+</table></div>
+<p>The Watch samples the full route on its downloaded terrain grid at up to 20 m spacing. The phone simplifies the transmitted navigation line, rounds coordinates to six decimal places, and verifies length error at or below 0.5%. It tightens the simplification tolerance where needed. Remaining distance is line length less progress. Out-and-back routes use their transmitted turnaround coordinate, with a midpoint fallback for older bundles. While walking, the Watch follows the trail tangent near the current location. At rest the compass can turn the beam.</p>
+<p>The planner integrates a calibrated Tobler curve over the profile. Default km/h is <code>4.8 × exp(−3.5 × |grade + 0.05|)</code>, with grade smoothed over 50 m. Each 1,000 m above 3,000 m adds 8% to moving time at that altitude. The default trail-time multiplier for breaks is 1.17. The Watch pre-start estimate budgets one hour per 4 km plus six seconds per metre climbed. <a href="https://escholarship.org/uc/item/05r820mz">Tobler, 1993</a></p>
+<h2 id="display-precision">Display precision</h2>
+<p>Use 1,609.344 m per mile and 0.3048 m per foot. Round half away from zero. Use two decimals below ten distance units and one once rounding to hundredths reaches ten. Both web and Swift display 9,995 m as <strong>10.0 km</strong> and 9.996 mi as <strong>10.0 mi</strong>. Normalize rounded zero. Pace and stopped clocks use whole seconds. Round total minutes before splitting hours and minutes. Web detail shows positive durations under one minute as <strong>&lt;1 min</strong>.</p>
+<p class="source"><a href="https://github.com/hoagsmedia/route-crafter/blob/main/docs/CALCULATIONS.md">View source on GitHub</a></p></article></main>
+</body></html>

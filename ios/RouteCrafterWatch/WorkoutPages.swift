@@ -10,69 +10,74 @@ struct Look: DynamicProperty {
     var palette: Wireframe.Palette { dim ? .dimmed : .chosen(theme, at: workout.mapFix?.coordinate) }
 }
 
-private func mono(_ size: Double, _ weight: Font.Weight = .semibold) -> Font { .system(size: size, weight: weight, design: .monospaced) }
-private func clock(_ seconds: TimeInterval, seconds showSeconds: Bool = true) -> String {
-    Duration.seconds(max(0, seconds)).formatted(.time(pattern: showSeconds ? .hourMinuteSecond : .hourMinute))
+struct WorkoutType: DynamicProperty {
+    @ScaledMetric(relativeTo: .caption2) private var labelSize = 11.0
+    @ScaledMetric(relativeTo: .body) private var valueSize = 15.0
+    var label: Font { .system(size: max(11, labelSize), weight: .semibold, design: .monospaced) }
+    func value(_ weight: Font.Weight = .semibold, design: Font.Design = .monospaced) -> Font {
+        .system(size: max(15, valueSize), weight: weight, design: design)
+    }
 }
-/// "1 h 20 min left · arrive 3:40 PM" at your moving pace.
+private func clock(_ seconds: TimeInterval, seconds showSeconds: Bool = true) -> String {
+    Duration.seconds(max(0, seconds.rounded())).formatted(.time(pattern: showSeconds ? .hourMinuteSecond : .hourMinute))
+}
+/// Keep the arrival clock together on the smaller displays.
 private func arrival(_ left: TimeInterval) -> String {
-    let minutes = Int(left / 60), time = minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
-    return "\(time) left · arrive \(Date().addingTimeInterval(left).formatted(date: .omitted, time: .shortened))"
+    let minutes = Int(left / 60), time = minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
+    return "\(time) left\nETA \(Date().addingTimeInterval(left).formatted(date: .omitted, time: .shortened))"
 }
 
 /// A warning in the pages' own type: the sunset note.
 struct SunsetNote: View {
+    var type = WorkoutType()
     let text: String, palette: Wireframe.Palette
+    @EnvironmentObject private var workout: WorkoutManager
     var body: some View {
-        Label(text, systemImage: "sunset.fill").lineLimit(nil).font(.system(size: 11, weight: .semibold)).foregroundStyle(.black).multilineTextAlignment(.leading)
-            .padding(.horizontal, 7).padding(.vertical, 3).background(palette.amber, in: RoundedRectangle(cornerRadius: 7))
-            .fixedSize(horizontal: false, vertical: true)
+        // A tap hides it.
+        Button { withAnimation(.easeOut(duration: 0.2)) { workout.hideSunsetNote() } } label: {
+            Label(text, systemImage: "sunset.fill").lineLimit(nil).font(type.label).foregroundStyle(.black).multilineTextAlignment(.leading)
+                .padding(.horizontal, 7).padding(.vertical, 3).background(palette.amber, in: RoundedRectangle(cornerRadius: 7))
+                .fixedSize(horizontal: false, vertical: true)
+        }.buttonStyle(.plain).accessibilityHint("Hides this note")
     }
 }
 
 /// The route's height profile: what is behind you dim, what is ahead bright, you on it; with what you have climbed,
 /// what is left to climb and how long that will take. All from the terrain grid that came with the route.
 struct ProfileView: View {
-    let active: Bool
+    var type = WorkoutType()
+    let profile: RouteProfile
     @EnvironmentObject private var workout: WorkoutManager
     @AppStorage(UnitsChoice.key) private var units: String?
     private var look = Look()
-    @State private var profile: RouteProfile?
-    init(active: Bool) { self.active = active }
-
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            metrics
+            ScrollView { metrics }
+        }
+    }
+
+    private var metrics: some View {
         let palette = look.palette
-        VStack(alignment: .leading, spacing: 3) {
-            if let profile, let line = workout.line {
+        return VStack(alignment: .leading, spacing: 3) {
+            if let line = workout.line {
                 let ahead = profile.climb(from: workout.progress)
-                Text("\(Units.height(profile.high)) high point").font(mono(11)).foregroundStyle(palette.muted)
-                Canvas { ctx, size in draw(profile, share: workout.progress / line.length, palette, &ctx, size) }.frame(maxHeight: .infinity)
+                Text("High \(Units.height(profile.high))").font(type.value()).foregroundStyle(palette.muted)
+                    .accessibilityLabel("High point, \(Units.spoken(profile.high))")
+                Canvas { ctx, size in draw(profile, share: workout.progress / line.length, palette, &ctx, size) }.frame(minHeight: 64, maxHeight: .infinity)
                     .accessibilityLabel("Height profile. \(Units.spoken(workout.climb)) climbed, about \(Units.spoken(ahead)) to climb, \(Units.spoken(max(0, line.length - workout.progress), distance: true)) to go")
-                let climbed = Label("+\(Units.height(workout.climb))", systemImage: "checkmark").foregroundStyle(palette.muted)
-                    .accessibilityLabel("Climbed \(Units.spoken(workout.climb))")
-                let remaining = Label("≈ +\(Units.height(ahead))", systemImage: "arrow.up.right")
-                    .accessibilityLabel("About \(Units.spoken(ahead)) to climb")
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 5) { climbed; remaining }.fixedSize()
-                    VStack(alignment: .leading, spacing: 1) { climbed; remaining }
-                }.font(mono(12)).foregroundStyle(palette.ink)
+                ProfileMetric(name: "CLIMBED", symbol: "arrow.up.right", value: Units.height(workout.climb),
+                              spoken: "Climbed \(Units.spoken(workout.climb))", palette: palette)
+                ProfileMetric(name: "TO CLIMB", symbol: "mountain.2", value: Units.height(ahead),
+                              spoken: "About \(Units.spoken(ahead)) to climb", palette: palette)
                 EffortStrip(grade: profile.grade(from: workout.progress), bpm: workout.heartRate, max: workout.maxHeartRate, palette: palette)
                 if !look.dim {
-                    Text(workout.timeLeft.map(arrival) ?? "\(Units.long(max(0, line.length - workout.progress))) left").font(mono(11)).foregroundStyle(palette.ink)
+                    Text(workout.timeLeft.map(arrival) ?? "\(Units.long(max(0, line.length - workout.progress))) left").font(type.value()).lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(palette.ink)
                     if let note = workout.sunsetNote { SunsetNote(text: note, palette: palette) }
                 }
-            } else {
-                Text("Elevation profile unavailable").font(.caption2).foregroundStyle(palette.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .lineLimit(1).minimumScaleFactor(0.75).scenePadding(.horizontal)
-        .task(id: active ? workout.route : nil) {
-            guard active else { return }
-            if let sent = workout.route?.profile { profile = sent; return }
-            guard let line = workout.line, let grid = workout.route?.terrain else { profile = nil; return }
-            profile = RouteProfile(line, on: grid)
-        }
+        .lineLimit(1).truncationMode(.tail).scenePadding(.horizontal)
     }
 
     /// The profile filled under its line, the part walked dim and dashed, the part ahead bright, a dot where you are.
@@ -94,32 +99,50 @@ struct ProfileView: View {
     }
 }
 
+private struct ProfileMetric: View {
+    let name: String, symbol: String, value: String, spoken: String
+    let palette: Wireframe.Palette
+    private var type = WorkoutType()
+
+    var body: some View {
+        let label = HStack(spacing: 3) { Image(systemName: symbol); Text(name) }
+            .font(type.label).foregroundStyle(palette.muted)
+        let number = Text(value).font(type.value()).foregroundStyle(palette.ink)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 2) { label.fixedSize(); Spacer(minLength: 0); number.fixedSize() }
+            VStack(alignment: .leading, spacing: 0) { label; number }
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(spoken)
+    }
+}
+
 /// The next stretch's grade and, with a heart rate and an age in Health, which of five zones the heart is in.
 struct EffortStrip: View {
+    var type = WorkoutType()
     let grade: Double?, bpm: Double, max: Double?, palette: Wireframe.Palette
     /// Zone floors as shares of the maximum heart rate (Z1 below 60%).
     static let floors = [0.6, 0.7, 0.8, 0.9]
     var body: some View {
         let zone = max.flatMap { m in bpm > 0 ? Self.floors.filter { bpm >= $0 * m }.count : nil }
         if grade != nil || zone != nil {
-            HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
                 if let grade {
                     let percent = Int((grade * 100).rounded())
-                    Label("\(percent > 0 ? "+" : "")\(percent)%", systemImage: "angle")
-                        .font(mono(12)).foregroundStyle(palette.ink).fixedSize()
-                        .accessibilityLabel("Next stretch \(abs(percent)) percent \(percent >= 0 ? "up" : "down")")
+                    ProfileMetric(name: "GRADE", symbol: "angle", value: "\(percent > 0 ? "+" : "")\(percent)%",
+                                  spoken: "Grade, \(abs(percent)) percent \(percent >= 0 ? "up" : "down")", palette: palette)
                 }
                 if let zone {
-                    HStack(spacing: 2) {
-                        ForEach(0..<5, id: \.self) { i in
-                            Capsule().fill(i == zone ? Self.color(i, palette) : palette.muted.opacity(0.3)).frame(height: i == zone ? 6 : 3)
-                        }
-                    }.accessibilityHidden(true)
-                    Text("Z\(zone + 1)").font(mono(11, .bold)).foregroundStyle(Self.color(zone, palette)).fixedSize()
-                        .accessibilityLabel("Heart rate zone \(zone + 1) of 5")
+                    HStack {
+                        HStack(spacing: 2) {
+                            ForEach(0..<5, id: \.self) { i in
+                                Capsule().fill(i == zone ? Self.color(i, palette) : palette.muted.opacity(0.3)).frame(height: i == zone ? 6 : 3)
+                            }
+                        }.accessibilityHidden(true)
+                        Text("Z\(zone + 1)").font(type.value(.bold)).foregroundStyle(Self.color(zone, palette)).fixedSize()
+                            .accessibilityLabel("Heart rate zone \(zone + 1) of 5")
+                    }
                 }
             }
-            .accessibilityElement(children: .combine)
         }
     }
     static func color(_ zone: Int, _ palette: Wireframe.Palette) -> Color {
@@ -131,7 +154,10 @@ struct EffortStrip: View {
 /// large at the top; then elapsed time, paces, energy, climb and average heart rate; then a lap for every kilometre or
 /// mile. Wrist down, only the top block, ticking each minute.
 struct HealthView: View {
+    var type = WorkoutType()
     let active: Bool
+    @ScaledMetric(relativeTo: .body) private var gridWidth = 80.0
+    @ScaledMetric(relativeTo: .title) private var clockSize = 30.0
     let insets: EdgeInsets
     @EnvironmentObject private var workout: WorkoutManager
     @Environment(\.scenePhase) private var scene
@@ -174,12 +200,12 @@ struct HealthView: View {
     private func page(at date: Date, _ palette: Wireframe.Palette) -> some View {
         let time = workout.elapsed(at: date), unit = UnitsChoice.metric ? 1000.0 : 1609.344, per = UnitsChoice.metric ? "/km" : "/mi"
         // A figure with no value yet (no heart rate, too short for a pace) is left out, not shown as a dash.
-        let pace = { (seconds: Double, metres: Double) -> String? in metres >= 50 && seconds > 0 ? "\(Int(seconds / metres * unit) / 60)'\(String(format: "%02d", Int(seconds / metres * unit) % 60))\"\(per)" : nil }
+        let pace = { (seconds: Double, metres: Double) -> String? in metres >= 50 ? PaceText.string(seconds: seconds, metres: metres, unit: unit, suffix: per) : nil }
         let beats = { (bpm: Double) -> String? in bpm > 0 ? "\(Int(bpm)) bpm" : nil }
         return VStack(alignment: .leading, spacing: 5) {
             // The status pill is white on clear: on the pale daylight ground it gets a dark backing.
             if !look.dim, workout.route != nil { RouteStatus().background(Color.black.opacity(palette.glows ? 0 : 0.8), in: Capsule()) }
-            Text(clock(time, seconds: !look.dim)).font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(palette.ink)
+            Text(clock(time, seconds: !look.dim)).font(.system(size: clockSize, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(palette.ink)
                 .accessibilityLabel("Workout time \(clock(time, seconds: false))")
             let distance = Text(Units.long(workout.covered)).foregroundStyle(palette.ink)
                 .accessibilityLabel("Distance walked, \(Units.spoken(workout.covered, distance: true))")
@@ -189,25 +215,25 @@ struct HealthView: View {
                     HStack(spacing: 4) { heart; Spacer(minLength: 4); distance }
                         .fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 2) { heart; distance }
-                }.font(mono(15, .bold))
-            } else { distance.font(mono(15, .bold)) }
+                }.font(type.value(.bold))
+            } else { distance.font(type.value(.bold)) }
             if !look.dim {
-                if let left = workout.timeLeft { Text(arrival(left)).font(mono(11)).foregroundStyle(palette.muted) }
+                if let left = workout.timeLeft { Text(arrival(left)).font(type.value()).lineLimit(2).fixedSize(horizontal: false, vertical: true).foregroundStyle(palette.muted) }
                 if let note = workout.sunsetNote { SunsetNote(text: note, palette: palette) }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 5) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: gridWidth), spacing: 4, alignment: .leading)], alignment: .leading, spacing: 5) {
                     // Elapsed (pauses included) in the same h:mm:ss as the workout time above it.
                     if let started = workout.started { figure("Elapsed", clock(date.timeIntervalSince(started)), palette) }
                     if let avg = pace(time, workout.covered) { figure("Avg pace", avg, palette) }
-                    if let moving = pace(workout.moving.seconds, workout.moving.metres) { figure("Moving pace", moving, palette) }
+                    if let moving = pace(workout.movingSeconds, workout.covered) { figure("Moving pace", moving, palette) }
                     figure("Climb", "+\(Units.height(workout.climb))", palette)
-                    if let rate = workout.verticalRate { figure("Vertical rate", Units.height(rate * 3600) + "/h", palette) }
-                    figure("Active", "\(Int(workout.energy)) kcal", palette)
+                    if let rate = workout.verticalRate { figure("Vert rate", Units.height(rate * 3600) + "/h", palette) }
+                    if Int(workout.energy) > 0 { figure("Active", "\(Int(workout.energy)) kcal", palette) }
                     // Total energy needs Health's resting figure: left out until there is one.
                     if workout.restingEnergy > 0 { figure("Total", "\(Int(workout.energy + workout.restingEnergy)) kcal", palette) }
                     if let avg = beats(workout.averageHeartRate) { figure("Avg heart", avg, palette) }
                 }
                 if !workout.laps.isEmpty {
-                    Text("Splits").font(mono(10)).foregroundStyle(palette.muted).padding(.top, 2)
+                    Text("Splits").font(type.label).foregroundStyle(palette.muted).padding(.top, 2)
                     ForEach(Array(workout.laps.enumerated()), id: \.offset) { i, lap in
                         let index = Text("\(i + 1)").foregroundStyle(palette.muted)
                         let time = Text(clock(lap.seconds)), speed = Text(pace(lap.seconds, lap.metres) ?? "")
@@ -218,18 +244,18 @@ struct HealthView: View {
                                 HStack { index; time }
                                 HStack { speed; pulse }
                             }
-                        }.font(mono(11)).foregroundStyle(palette.ink)
+                        }.font(type.value()).foregroundStyle(palette.ink)
                     }
                 }
             }
         }
-        .lineLimit(1).minimumScaleFactor(0.75).scenePadding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
+        .lineLimit(1).truncationMode(.tail).scenePadding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func figure(_ name: String, _ value: String, _ palette: Wireframe.Palette) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(name.uppercased()).font(mono(8)).foregroundStyle(palette.muted)
-            Text(value).font(mono(13, .bold)).foregroundStyle(palette.ink)
+            Text(name.uppercased()).font(type.label).minimumScaleFactor(0.85).foregroundStyle(palette.muted)
+            Text(value).font(type.value(.bold)).foregroundStyle(palette.ink)
         }.accessibilityElement(children: .combine)
     }
 }

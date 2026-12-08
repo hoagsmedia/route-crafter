@@ -1,11 +1,11 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;600;650;700&family=Manrope:wght@400;500;600;650;700;750;800&display=swap');
 /* 3D: a held right button orbits the camera (terrain-tools.js), so the cursor is an orbit ring, not the panning hand. */
 #map3d.orbiting,#map3d.orbiting *{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg stroke='white' stroke-width='4.5'%3E%3Cellipse cx='14' cy='14' rx='11' ry='5.5'/%3E%3Cpath d='M21.5 6.5l3.5 2.8-4 1.6M6.5 21.5L3 18.7l4-1.6'/%3E%3Ccircle cx='14' cy='14' r='2.2'/%3E%3C/g%3E%3Cg stroke='%23173e36' stroke-width='2'%3E%3Cellipse cx='14' cy='14' rx='11' ry='5.5'/%3E%3Cpath d='M21.5 6.5l3.5 2.8-4 1.6M6.5 21.5L3 18.7l4-1.6'/%3E%3Ccircle cx='14' cy='14' r='2.2' fill='%23173e36'/%3E%3C/g%3E%3C/svg%3E") 14 14,move!important}
-:root{--pine:#173e36;--lime:#deef91;--ink:#253b34;--muted:#7c8780;--line:#e4e8df;--paper:#f9faf6}*{box-sizing:border-box}body{margin:0;color:var(--ink);font:14px 'DM Sans',system-ui,sans-serif;background:var(--paper)}button,input{font:inherit}button,.button{cursor:pointer}button{color:inherit;border:0;background:transparent}button:disabled{opacity:.4;cursor:not-allowed}button:focus-visible,a:focus-visible,input:focus-visible,label.button:focus-within{outline:3px solid #92b449;outline-offset:3px}header{height:88px;background:var(--pine);display:flex;align-items:center;padding:0 30px;color:#fff;gap:40px}.brand{color:inherit;display:flex;align-items:center;text-decoration:none;font:800 24px Manrope,system-ui;letter-spacing:-1px;min-width:275px}.brand small{display:block;color:#b4c3ac;letter-spacing:2.3px;font:9px 'DM Sans',sans-serif;margin-top:5px}nav{display:flex;height:100%;gap:12px}.nav{color:#b2c4bb;font-size:14px;padding:0 20px;position:relative;display:flex;align-items:center;gap:9px}.nav.active{color:var(--lime)}.nav.active:after{content:'';height:3px;background:var(--lime);position:absolute;bottom:0;left:16px;right:16px}.nav b{background:#ffffff16;padding:2px 6px;font-size:11px;border-radius:4px}.connection{margin-left:auto;background:#ffffff0b;border:1px solid #ffffff20;border-radius:7px;padding:11px 14px;display:flex;align-items:center;gap:9px;font-size:12px;color:#e3e8e0}.connection i,.tiny-dot{display:inline-block;background:#b9d475;width:6px;height:6px;border-radius:50%}.gear{margin-left:15px;color:#c1cdbf}main{height:calc(100dvh - 88px);display:flex}aside{width:376px;flex-shrink:0;background:var(--paper);display:flex;flex-direction:column;overflow:auto;z-index:700;border-right:1px solid #d7ddcf}.aside-heading{padding:29px 26px 23px;border-bottom:1px solid var(--line);display:flex;align-items:center}.eyebrow{font-size:8px;font-weight:700;letter-spacing:1.7px;color:#8a967c;margin:0 0 11px}h1{font:750 25px Manrope,system-ui;letter-spacing:-1px;margin:0}#editor,#library,#activity-panel{padding:23px 24px}section[hidden]{display:none!important}.trip-name{display:flex;align-items:center;gap:10px}.trip-name>div{flex:1;min-width:0}.trip-name label{font-size:8px;letter-spacing:1.4px;font-weight:700;color:#929b89}.trip-name input{font:700 15px Manrope,system-ui;letter-spacing:-.4px;padding:4px 0;background:transparent;width:100%;border:0;border-bottom:1px solid transparent;border-radius:0;color:var(--ink)}.trip-name input:focus{border-bottom-color:#bccb99;outline:0}.pill{font-size:8px;letter-spacing:1px;color:#73815c;border:1px solid #d8e0cb;padding:4px 6px;border-radius:4px}.stats{display:grid;grid-template-columns:1.35fr 1.2fr 1fr;padding:26px 0 24px;border-bottom:1px solid var(--line);margin-bottom:23px;gap:8px}.stats>div+div{border-left:1px solid var(--line);padding-left:13px}.stats strong{font:700 22px Manrope,system-ui;letter-spacing:-1px;display:block;white-space:nowrap}.stats strong small{font:11px 'DM Sans';letter-spacing:0;color:#7a8473}.stats span{font-size:9px;color:#90998a;display:block;margin-top:6px}.section-line{display:flex;align-items:center;justify-content:space-between;margin:0 0 13px}h2{font:700 13px Manrope,system-ui;margin:0;letter-spacing:-.2px}.subtle{font-size:9px;color:#86907f}.helper{font-size:11px;line-height:1.7;color:#87917f}.route-actions{display:flex;justify-content:space-between;padding:9px 0 23px;margin-bottom:20px;border-bottom:1px solid var(--line)}.route-actions button{font-size:10px;color:#6f7e64}.number{border:1px solid #dce3d2;padding:2px 6px;font-size:10px;border-radius:4px;color:#7a876c}.checkpoint-list{min-height:100px;max-height:220px;overflow:auto}.checkpoint-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}.checkpoint-row span{color:#8d9e6e}.checkpoint-row input{width:100%;min-width:0;border:0;background:transparent;color:var(--ink);font-size:12px;padding:5px}.checkpoint-row button{font-size:18px;color:#9ca68d}.note{display:flex;gap:12px;background:#edf1e4;border:1px solid #e2e7d8;border-radius:6px;padding:12px;margin:22px 0}.note>span{font-size:25px;color:#8b9e6f}.note p{font-size:10px;line-height:1.7;color:#80916b;margin:0}.note b{color:#5c714c}.primary{background:var(--pine);color:white;padding:13px 16px;border-radius:6px;font-size:12px;font-weight:600}.primary:hover{background:#24594c}.full{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px}.bottom-actions{display:flex;justify-content:space-between;margin-top:14px;gap:6px}.bottom-actions button,.bottom-actions .button{font-size:9px;padding:4px 0;color:#7a876e}footer{margin-top:auto;padding:20px 24px;border-top:1px solid var(--line);font-size:7px;color:#9aa48b;letter-spacing:1.1px;display:flex;align-items:center;gap:8px;white-space:nowrap}.map-shell{position:relative;flex:1;min-width:0;background:#dce4ce;overflow:hidden}#map{height:100%;width:100%;background:#dce4ce}.map-top{position:absolute;top:22px;left:24px;right:24px;display:flex;align-items:center;gap:12px;pointer-events:none;z-index:500}.map-top>*{pointer-events:auto}.location-label{background:#fffffff2;border:1px solid #fff9;box-shadow:0 2px 12px #253b3410;padding:13px 16px;display:flex;align-items:center;gap:10px;border-radius:6px;font-size:11px}.location-label>span:first-of-type{font-weight:600}.map-top>#locate{margin-left:auto}.map-button{background:#fffffff5;border:1px solid #dce3d2;border-radius:6px;box-shadow:0 2px 8px #203b3010;width:39px;height:39px;font-size:21px;display:grid;place-content:center}.north{font-size:9px;height:52px;gap:3px;margin-top:8px}.north span{font-size:20px;color:#647b4e}.map-hint{position:absolute;top:84px;left:24px;background:#173e36ec;color:#e6edda;border-radius:6px;box-shadow:0 3px 10px #173e3622;z-index:500;padding:12px 15px;font-size:10px;display:flex;align-items:center;gap:9px;max-width:calc(100% - 100px)}.layer-picker{position:absolute;bottom:38px;left:24px;display:flex;gap:5px;padding:6px;background:#fffffff2;border-radius:8px;box-shadow:0 2px 14px #203b3020;z-index:500}.layer-picker button{font-size:9px;padding:4px 5px 6px;border:1px solid transparent;border-radius:5px;color:#788367;display:grid;gap:6px;text-align:center;min-width:64px}.layer-picker .selected{border-color:#849d58;background:#edf2df;color:var(--pine);font-weight:700}.layer-image{height:40px;border-radius:3px;width:60px;display:block;border:1px solid #d3ddc5}.topo{background:repeating-radial-gradient(ellipse at 40% 30%,#c9d7ac 0 3px,#9dab7f 4px,#dbe3c7 5px 10px)}.satellite{background:repeating-linear-gradient(35deg,#475b3c 0 5px,#697c53 10px,#32442e 15px,#a5a581 20px)}.street{background:linear-gradient(30deg,transparent 40%,#fff 41% 48%,transparent 49%),linear-gradient(100deg,#d3dfc2 40%,#fbfbeb 41% 49%,#e4e9d7 50%)}#map .maplibregl-ctrl-attrib{font-size:9px;background:#ffffffb0}#map .maplibregl-ctrl-scale{margin:0 0 12px 24px}.route-point{background:var(--pine);border:3px solid #eff5c9;border-radius:50%;box-shadow:0 1px 5px #0005}.checkpoint-marker{width:25px;height:25px;display:grid;place-items:center;font-size:10px;color:#173e36;font-weight:700}.checkpoint-marker::before{content:"";position:absolute;inset:0;background:#e5edb6;border:2px solid #3c5b3c;border-radius:50% 50% 50% 0;transform:rotate(-45deg)}.checkpoint-marker span{position:relative}.library-card{margin-top:16px;border:1px solid var(--line);border-radius:7px;padding:16px;background:#fff}.library-card h3{font:700 15px Manrope;margin:0 0 8px}.library-card p{font-size:11px;color:#849174;line-height:1.7}.library-card>div{display:flex;justify-content:space-between}.library-card button{font-size:11px;color:#3e684c}.library-card .delete{color:#9c7062}#toast{position:fixed;left:50%;bottom:25px;transform:translateX(-50%);z-index:2000;background:var(--pine);color:white;padding:14px 22px;border-radius:8px;font-size:12px;box-shadow:0 4px 20px #0003;max-width:90vw}dialog{border:1px solid #e0e6d5;border-radius:14px;background:var(--paper);color:var(--ink);padding:36px;width:min(440px,calc(100% - 30px));box-shadow:0 24px 100px #0c281f50}dialog::backdrop{background:#142c24b0;backdrop-filter:blur(5px)}dialog h2{font-size:24px;letter-spacing:-.8px;margin:12px 0}dialog p{color:#849075;font-size:12px;line-height:1.8}dialog label{display:block;font-size:11px;margin:20px 0 8px}dialog input{display:block;width:100%;padding:12px;margin-top:8px;border:1px solid #d5ddca;background:white;border-radius:5px;color:var(--ink)}dialog .primary{margin-top:22px}.dialog-mark{font-size:48px;color:#728a50}dialog code{font-size:11px}.dialog-close{position:absolute;right:15px;top:12px;font-size:24px}.error{color:#ad5042}.text-button{font-size:11px;text-decoration:underline;display:block;margin:18px auto 0}#expand-panel{display:none}#record.recording{background:#a34336}.leaflet-container{font-family:'DM Sans',sans-serif}.leaflet-popup-content{line-height:1.7}
+:root{--pine:#173e36;--lime:#deef91;--ink:#253b34;--muted:#7c8780;--line:#e4e8df;--paper:#f9faf6}*{box-sizing:border-box}body{margin:0;color:var(--ink);font:14px 'DM Sans',system-ui,sans-serif;background:var(--paper)}button,input{font:inherit}button,.button{cursor:pointer}button{color:inherit;border:0;background:transparent}button:disabled{opacity:.4;cursor:not-allowed}:focus-visible:not(:where(.map-search input)),label.button:focus-within{outline:2px solid var(--pine);outline-offset:2px}header{height:88px;background:var(--pine);display:flex;align-items:center;padding:0 30px;color:#fff;gap:40px}.brand{color:inherit;display:flex;align-items:center;text-decoration:none;font:800 24px Manrope,system-ui;letter-spacing:-1px;min-width:275px}.brand small{display:block;color:#b4c3ac;letter-spacing:2.3px;font:9px 'DM Sans',sans-serif;margin-top:5px}nav{display:flex;height:100%;gap:12px}main{height:calc(100dvh - 88px);display:flex}aside{width:376px;flex-shrink:0;background:var(--paper);display:flex;flex-direction:column;overflow:auto;z-index:700;border-right:1px solid #d7ddcf}.aside-heading{padding:29px 26px 23px;border-bottom:1px solid var(--line);display:flex;align-items:center}.eyebrow{font-size:8px;font-weight:700;letter-spacing:1.7px;color:#8a967c;margin:0 0 11px}h1{font:750 25px Manrope,system-ui;letter-spacing:-1px;margin:0}#editor,#library,#activity-panel{padding:23px 24px}section[hidden]{display:none!important}.trip-name{display:flex;align-items:center;gap:10px}.trip-name>div{flex:1;min-width:0}.trip-name label{font-size:8px;letter-spacing:1.4px;font-weight:700;color:#929b89}.trip-name input{font:700 15px Manrope,system-ui;letter-spacing:-.4px;padding:4px 0;background:transparent;width:100%;border:0;border-bottom:1px solid transparent;border-radius:0;color:var(--ink)}.trip-name input:focus{border-bottom-color:#bccb99;outline:0}.pill{font-size:8px;letter-spacing:1px;color:#73815c;border:1px solid #d8e0cb;padding:4px 6px;border-radius:4px}.stats{display:grid;grid-template-columns:1.35fr 1.2fr 1fr;padding:26px 0 24px;border-bottom:1px solid var(--line);margin-bottom:23px;gap:8px}.stats>div+div{border-left:1px solid var(--line);padding-left:13px}.stats strong{font:700 22px Manrope,system-ui;letter-spacing:-1px;display:block;white-space:nowrap}.stats strong small{font:11px 'DM Sans';letter-spacing:0;color:#7a8473}.stats span{font-size:9px;color:#90998a;display:block;margin-top:6px}.section-line{display:flex;align-items:center;justify-content:space-between;margin:0 0 13px}h2{font:700 13px Manrope,system-ui;margin:0;letter-spacing:-.2px}.subtle{font-size:9px;color:#86907f}.helper{font-size:11px;line-height:1.7;color:#87917f}.route-actions{display:flex;justify-content:space-between;padding:9px 0 23px;margin-bottom:20px;border-bottom:1px solid var(--line)}.route-actions button{font-size:10px;color:#6f7e64}.number{border:1px solid #dce3d2;padding:2px 6px;font-size:10px;border-radius:4px;color:#7a876c}.checkpoint-list{min-height:100px;max-height:220px;overflow:auto}.checkpoint-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}.checkpoint-row span{color:#8d9e6e}.checkpoint-row input{width:100%;min-width:0;border:0;background:transparent;color:var(--ink);font-size:12px;padding:5px}.checkpoint-row button{font-size:18px;color:#9ca68d}.note{display:flex;gap:12px;background:#edf1e4;border:1px solid #e2e7d8;border-radius:6px;padding:12px;margin:22px 0}.note>span{font-size:25px;color:#8b9e6f}.note p{font-size:10px;line-height:1.7;color:#80916b;margin:0}.note b{color:#5c714c}.primary{background:var(--pine);color:white;padding:13px 16px;border-radius:6px;font-size:12px;font-weight:600}.primary:hover{background:#24594c}.full{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px}.bottom-actions{display:flex;justify-content:space-between;margin-top:14px;gap:6px}.bottom-actions button,.bottom-actions .button{font-size:9px;padding:4px 0;color:#7a876e}footer{margin-top:auto;padding:20px 24px;border-top:1px solid var(--line);font-size:7px;color:#9aa48b;letter-spacing:1.1px;display:flex;align-items:center;gap:8px;white-space:nowrap}.map-shell{position:relative;flex:1;min-width:0;background:#dce4ce;overflow:hidden}#map{height:100%;width:100%;background:#dce4ce}.map-top{position:absolute;top:22px;left:24px;right:24px;display:flex;align-items:center;gap:12px;pointer-events:none;z-index:500}.map-top>*{pointer-events:auto}.location-label{background:#fffffff2;border:1px solid #fff9;box-shadow:0 2px 12px #253b3410;padding:13px 16px;display:flex;align-items:center;gap:10px;border-radius:6px;font-size:11px}.location-label>span:first-of-type{font-weight:600}.map-button{background:#fffffff5;border:1px solid #dce3d2;border-radius:6px;box-shadow:0 2px 8px #203b3010;width:39px;height:39px;font-size:21px;display:grid;place-content:center}.map-hint{position:absolute;top:84px;left:24px;background:#173e36ec;color:#e6edda;border-radius:6px;box-shadow:0 3px 10px #173e3622;z-index:500;padding:12px 15px;font-size:10px;display:flex;align-items:center;gap:9px;max-width:calc(100% - 100px)}.layer-picker{position:absolute;bottom:38px;left:24px;display:flex;gap:5px;padding:6px;background:#fffffff2;border-radius:8px;box-shadow:0 2px 14px #203b3020;z-index:500}.layer-picker button{font-size:9px;padding:4px 5px 6px;border:1px solid transparent;border-radius:5px;color:#788367;display:grid;gap:6px;text-align:center;min-width:64px}.layer-picker .selected{border-color:#849d58;background:#edf2df;color:var(--pine);font-weight:700}.layer-image{height:40px;border-radius:3px;width:60px;display:block;border:1px solid #d3ddc5}.topo{background:repeating-radial-gradient(ellipse at 40% 30%,#c9d7ac 0 3px,#9dab7f 4px,#dbe3c7 5px 10px)}.satellite{background:repeating-linear-gradient(35deg,#475b3c 0 5px,#697c53 10px,#32442e 15px,#a5a581 20px)}.street{background:linear-gradient(30deg,transparent 40%,#fff 41% 48%,transparent 49%),linear-gradient(100deg,#d3dfc2 40%,#fbfbeb 41% 49%,#e4e9d7 50%)}#map .maplibregl-ctrl-attrib{font-size:9px;background:#ffffffb0}#map .maplibregl-ctrl-scale{margin:0 0 12px 24px}.route-point{background:var(--pine);border:3px solid #eff5c9;border-radius:50%;box-shadow:0 1px 5px #0005}.checkpoint-marker{width:25px;height:25px;display:grid;place-items:center;font-size:10px;color:#173e36;font-weight:700}.checkpoint-marker::before{content:"";position:absolute;inset:0;background:#e5edb6;border:2px solid #3c5b3c;border-radius:50% 50% 50% 0;transform:rotate(-45deg)}.checkpoint-marker span{position:relative}.library-card{margin-top:16px;border:1px solid var(--line);border-radius:7px;padding:16px;background:#fff}.library-card h3{font:700 15px Manrope;margin:0 0 8px}.library-card p{font-size:11px;color:#849174;line-height:1.7}.library-card>div{display:flex;justify-content:space-between}.library-card button{font-size:11px;color:#3e684c}.library-card .delete{color:#9c7062}#toast{position:fixed;left:50%;bottom:25px;transform:translateX(-50%);z-index:2000;background:var(--pine);color:white;padding:14px 22px;border-radius:8px;font-size:12px;box-shadow:0 4px 20px #0003;max-width:90vw}dialog{border:1px solid #e0e6d5;border-radius:14px;background:var(--paper);color:var(--ink);padding:36px;width:min(440px,calc(100% - 30px));box-shadow:0 24px 100px #0c281f50}dialog::backdrop{background:#142c24b0;backdrop-filter:blur(5px)}dialog h2{font-size:24px;letter-spacing:-.8px;margin:12px 0}dialog p{color:#849075;font-size:12px;line-height:1.8}dialog label{display:block;font-size:11px;margin:20px 0 8px}dialog input{display:block;width:100%;padding:12px;margin-top:8px;border:1px solid #d5ddca;background:white;border-radius:5px;color:var(--ink)}dialog .primary{margin-top:22px}.dialog-mark{font-size:48px;color:#728a50}dialog code{font-size:11px}.dialog-close{position:absolute;right:15px;top:12px;font-size:24px}.error{color:#ad5042}.text-button{font-size:11px;text-decoration:underline;display:block;margin:18px auto 0}#expand-panel{display:none}#record.recording{background:#a34336}.leaflet-container{font-family:'DM Sans',sans-serif}
 @media(min-width:1500px){aside{width:410px}.aside-heading{padding:35px 30px}#editor,#library,#activity-panel{padding:28px 30px}.checkpoint-list{min-height:150px}.stats{padding:30px 0}.note{margin:30px 0}header{padding:0 35px}}
-@media(max-width:1000px){header{padding:0 18px;gap:12px}.brand{min-width:235px;font-size:21px}.nav{padding:0 12px}.connection span:not(.gear){display:none}.connection{padding:9px}.gear{margin:0}aside{width:335px}.aside-heading{padding:24px 22px}h1{font-size:23px}}
-@media(max-width:700px){header{height:70px;padding:0 15px;gap:5px}.brand{min-width:0;flex:1;font-size:20px}.brand small{font-size:6px;letter-spacing:1.6px}.nav{padding:0 9px;font-size:19px}.nav span,.nav b{display:none}nav{gap:0}.connection{margin-left:4px}.connection i{display:none}main{height:calc(100dvh - 70px);display:block}.map-shell{height:100%}aside{position:absolute;bottom:0;left:0;width:100%;max-height:56dvh;border-radius:18px 18px 0 0;z-index:700;box-shadow:0 -4px 30px #16372822;transition:transform .2s}aside.collapsed{transform:translateY(100%)}.aside-heading{padding:18px 22px 14px}.aside-heading .eyebrow{font-size:7px;margin-bottom:6px}h1{font-size:22px}#editor,#library,#activity-panel{padding:18px 22px}footer{padding:16px 22px}.stats{padding:18px 0;margin-bottom:18px}.checkpoint-list{min-height:80px}.note{margin:17px 0}.map-top{top:15px;left:15px;right:15px}.map-hint{top:66px;left:15px;font-size:9px}.location-label{padding:11px;font-size:10px}#expand-panel{display:flex;width:auto;padding:10px;font-size:16px;gap:6px;align-items:center}#expand-panel span{display:none}.layer-picker{left:15px;bottom:calc(56dvh + 12px);padding:4px;gap:2px}.layer-picker button{min-width:48px;padding:3px;font-size:8px}.layer-image{width:43px;height:27px}}
-select,textarea{font:inherit;color:var(--ink);border:1px solid #d5ddca;background:white;border-radius:5px;padding:7px;max-width:100%}#snap-mode{font-size:10px;max-width:145px}.small-action{padding:8px 10px;border:1px solid #dce3d2;border-radius:5px;font-size:11px;background:#f0f3e9;text-align:left;display:inline-block;margin:3px 3px 3px 0}.small-action:hover,.tool-grid button:hover{background:#e4ebd7}.route-details{font-size:11px;margin:15px 0}.route-details summary{cursor:pointer;color:#6b7e56}.route-details input,.route-details textarea{display:block;width:100%;padding:8px;border:1px solid var(--line);border-radius:4px;background:white;margin:5px 0}.route-details label{display:block;margin-top:10px}.route-details textarea{min-height:75px;resize:vertical}.inline-fields{display:flex;gap:12px;align-items:center}.inline-fields>label{flex:1;min-width:0}.inline-fields input{width:100%;min-width:0}.inline-fields input[type=color]{height:36px;padding:3px}.inline-fields input[type=checkbox]{width:auto}.toolbox-launch{display:flex;font-size:12px;width:auto;padding:10px 13px;gap:6px;white-space:nowrap}.map-top>#locate{margin-left:auto}.tools-dialog{width:min(760px,calc(100% - 24px));max-height:88dvh;padding:28px;overflow:auto}.tools-dialog h3{font:700 15px Manrope,system-ui;margin:25px 0 12px}.tool-tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:12px 0 16px;margin-bottom:14px}.tool-tabs button{padding:8px 10px;background:#e9eee0;border-radius:5px;font-size:11px}.tool-tabs button.selected{background:var(--pine);color:white}.tool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tool-grid button{border:1px solid #dce3d2;border-radius:6px;padding:13px;font-size:12px;text-align:left;background:white}.tools-dialog table{width:100%;font-size:10px;border-collapse:collapse;margin:16px 0}.tools-dialog td,.tools-dialog th{text-align:left;border-bottom:1px solid var(--line);padding:10px 5px}.search-row{display:flex;gap:10px;align-items:end}.search-row>input,.search-row>label{flex:1;min-width:0}.search-row label{margin:0}.search-row input{margin-top:5px}.search-row button{margin-bottom:0;height:41px}.drawing-banner{position:absolute;z-index:650;left:20px;bottom:155px;background:#173e36f5;color:white;padding:12px;border-radius:8px;display:flex;align-items:center;gap:8px;max-width:calc(100% - 40px);box-shadow:0 3px 18px #173e3640}.drawing-banner[hidden]{display:none}.drawing-banner>span{font-size:11px}.drawing-banner button{border:1px solid #ffffff35;background:#ffffff15;color:white;white-space:nowrap}.markup-dialog textarea{width:100%;min-height:100px;margin-top:8px;resize:vertical}.markup-dialog .checkbox-label{display:flex;align-items:center;gap:8px}.checkbox-label{display:flex;align-items:center;gap:8px;margin:10px 0}.checkbox-label input{width:auto;margin:0}.tools-dialog .checkbox-label{display:flex}.tools-dialog .checkbox-label input{width:auto;margin:0}#markup-preview{max-width:100%;max-height:220px;border-radius:6px;object-fit:contain}.route-details input[type=checkbox]{width:auto;display:inline-block}
+@media(max-width:1000px){header{padding:0 18px;gap:12px}.brand{min-width:235px;font-size:21px}aside{width:335px}.aside-heading{padding:24px 22px}h1{font-size:23px}}
+@media(max-width:700px){header{height:70px;padding:0 15px;gap:5px}.brand{min-width:0;flex:1;font-size:20px}.brand small{font-size:6px;letter-spacing:1.6px}nav{gap:0}main{height:calc(100dvh - 70px);display:block}.map-shell{height:100%}aside{position:absolute;bottom:0;left:0;width:100%;max-height:56dvh;border-radius:18px 18px 0 0;z-index:700;box-shadow:0 -4px 30px #16372822;transition:transform .2s}aside.collapsed{transform:translateY(100%)}.aside-heading{padding:18px 22px 14px}.aside-heading .eyebrow{font-size:7px;margin-bottom:6px}h1{font-size:22px}#editor,#library,#activity-panel{padding:18px 22px}footer{padding:16px 22px}.stats{padding:18px 0;margin-bottom:18px}.checkpoint-list{min-height:80px}.note{margin:17px 0}.map-top{top:15px;left:15px;right:15px}.map-hint{top:66px;left:15px;font-size:9px}.location-label{padding:11px;font-size:10px}#expand-panel{display:flex;width:auto;padding:10px;font-size:16px;gap:6px;align-items:center}#expand-panel span{display:none}.layer-picker{left:15px;bottom:calc(56dvh + 12px);padding:4px;gap:2px}.layer-picker button{min-width:48px;padding:3px;font-size:8px}.layer-image{width:43px;height:27px}}
+select,textarea{font:inherit;color:var(--ink);border:1px solid #d5ddca;background:white;border-radius:5px;padding:7px;max-width:100%}#snap-mode{font-size:10px;max-width:145px}.small-action{padding:8px 10px;border:1px solid #dce3d2;border-radius:5px;font-size:11px;background:#f0f3e9;text-align:left;display:inline-block;margin:3px 3px 3px 0}.small-action:hover,.tool-grid button:hover{background:#e4ebd7}.route-details{font-size:11px;margin:15px 0}.route-details summary{cursor:pointer;color:#6b7e56}.route-details input,.route-details textarea{display:block;width:100%;padding:8px;border:1px solid var(--line);border-radius:4px;background:white;margin:5px 0}.route-details label{display:block;margin-top:10px}.route-details textarea{min-height:75px;resize:vertical}.inline-fields{display:flex;gap:12px;align-items:center}.inline-fields>label{flex:1;min-width:0}.inline-fields input{width:100%;min-width:0}.inline-fields input[type=color]{height:36px;padding:3px}.inline-fields input[type=checkbox]{width:auto}.toolbox-launch{display:flex;font-size:12px;width:auto;padding:10px 13px;gap:6px;white-space:nowrap}.tools-dialog{width:min(760px,calc(100% - 24px));max-height:88dvh;padding:28px;overflow:auto}.tools-dialog h3{font:700 15px Manrope,system-ui;margin:25px 0 12px}.tool-tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:12px 0 16px;margin-bottom:14px}.tool-tabs button{padding:8px 10px;background:#e9eee0;border-radius:5px;font-size:11px}.tool-tabs button.selected{background:var(--pine);color:white}.tool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tool-grid button{border:1px solid #dce3d2;border-radius:6px;padding:13px;font-size:12px;text-align:left;background:white}.tools-dialog table{width:100%;font-size:10px;border-collapse:collapse;margin:16px 0}.tools-dialog td,.tools-dialog th{text-align:left;border-bottom:1px solid var(--line);padding:10px 5px}.search-row{display:flex;gap:10px;align-items:end}.search-row>input,.search-row>label{flex:1;min-width:0}.search-row label{margin:0}.search-row input{margin-top:5px}.search-row button{margin-bottom:0;height:41px}.drawing-banner{position:absolute;z-index:650;left:20px;bottom:155px;background:#173e36f5;color:white;padding:12px;border-radius:8px;display:flex;align-items:center;gap:8px;max-width:calc(100% - 40px);box-shadow:0 3px 18px #173e3640}.drawing-banner[hidden]{display:none}.drawing-banner>span{font-size:11px}.drawing-banner button{border:1px solid #ffffff35;background:#ffffff15;color:white;white-space:nowrap}.markup-dialog textarea{width:100%;min-height:100px;margin-top:8px;resize:vertical}.markup-dialog .checkbox-label{display:flex;align-items:center;gap:8px}.checkbox-label{display:flex;align-items:center;gap:8px;margin:10px 0}.checkbox-label input{width:auto;margin:0}.tools-dialog .checkbox-label{display:flex}.tools-dialog .checkbox-label input{width:auto;margin:0}#markup-preview{max-width:100%;max-height:220px;border-radius:6px;object-fit:contain}.route-details input[type=checkbox]{width:auto;display:inline-block}
 @media(max-width:700px){.tools-dialog{padding:22px 18px;max-height:90dvh}.tool-tabs{gap:4px}.tool-tabs button{font-size:10px;padding:7px}.tool-grid{gap:6px}.tool-grid button{padding:11px;font-size:11px}.map-top{gap:8px}.toolbox-launch{padding:10px;font-size:11px}.location-label{max-width:170px;overflow:hidden;white-space:nowrap}.drawing-banner{left:10px;bottom:105px;max-width:calc(100% - 20px);padding:9px;gap:4px;flex-wrap:wrap}.drawing-banner>span{width:100%}.tools-dialog table{font-size:9px}.search-row{gap:6px}.tools-dialog .inline-fields{gap:7px}}
 @media print{header,aside,.map-top,.layer-picker,.map-hint,.drawing-banner,dialog,#toast{display:none!important}main{height:95vh}.map-shell{width:100vw;height:95vh}#map{width:100%;height:100%}.maplibregl-ctrl-attrib{font-size:9px!important}}
 
@@ -26,7 +26,7 @@ body.shell #map .maplibregl-ctrl-bottom-left,body.shell #map .maplibregl-ctrl-bo
 .shell .map-top>*{pointer-events:auto}
 .shell .chip-wrap{position:relative}
 .shell .chip{height:48px;padding:0 16px 0 12px;border-radius:24px;background:var(--float);box-shadow:var(--shadow);display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px;color:var(--pine);backdrop-filter:blur(8px)}
-.shell .location-label{margin:4px auto 0;padding:7px 12px;border-radius:16px;font-size:12px;background:#ffffffd9;box-shadow:none;border:0;max-width:40vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.shell .location-label{margin:4px auto 0;padding:7px 12px;border-radius:16px;font-size:12px;background:var(--float);color:var(--ink);box-shadow:none;border:0;max-width:40vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .shell .fab-column{display:flex;flex-direction:column;gap:12px}
 .shell .fab-column.top{margin-left:auto}
 .shell .fab{width:52px;height:52px;border-radius:50%;background:var(--float);box-shadow:var(--shadow);display:grid;place-items:center;font-size:22px;color:var(--pine);backdrop-filter:blur(8px)}
@@ -38,8 +38,17 @@ body.shell #map .maplibregl-ctrl-bottom-left,body.shell #map .maplibregl-ctrl-bo
 body.shell[data-sheet="full"] .fab-column.bottom,body.shell[data-sheet="full"] .chip-wrap.create,body.shell[data-sheet="half"] .chip-wrap.create{opacity:0;pointer-events:none}
 .shell .desktop-only{display:none}
 @media(min-width:700px) and (hover:hover){.shell .desktop-only{display:grid}}
-.shell .map-hint{position:absolute;top:calc(72px + var(--safe-t));left:50%;transform:translateX(-50%);max-width:calc(100% - 150px);font-size:13px;padding:9px 14px;border-radius:18px;z-index:550;text-align:center}
-body.shell[data-sheet="closed"] .map-hint{display:none}
+.segment-actions{position:fixed;z-index:705;top:calc(76px + var(--safe-t));left:12px;display:flex;max-width:calc(100% - 24px);flex-wrap:wrap;gap:2px;padding:4px;border:1px solid var(--line);border-radius:16px;background:var(--paper);box-shadow:var(--shadow)}
+body:has(#mode-menu:not([hidden])) .segment-actions{visibility:hidden}
+.segment-actions button{min-width:44px;min-height:44px;padding:0 8px;border-radius:10px;font-weight:600;font-size:13px}
+.segment-actions button[aria-pressed="true"]{background:var(--night-strong,var(--pine));color:var(--paper)}
+@media(max-width:699px){body[data-sheet="full"] .segment-actions{display:none}}
+@media(min-width:700px){.segment-actions{left:calc(var(--panel-w) + 24px)}}
+.shell .map-hint{position:absolute;top:calc(72px + var(--safe-t));left:50%;transform:translateX(-50%);max-width:calc(100% - 24px);font-size:13px;padding:0 0 0 14px;border-radius:18px;z-index:550;text-align:center}
+.shell #map.placing-tool ~ .map-hint{display:none}
+.shell .map-hint button{width:44px;height:44px;color:inherit;font-size:20px}
+.shell #first-point-hint{color:var(--ink);margin:6px 0}
+.shell #editor:has(#first-point-hint:not([hidden])) #mode-help{display:none}
 /* Drawing (measure, area, waypoint): a small pill at the top centre, out of the way of the map and its controls. */
 .shell .drawing-banner{top:calc(12px + var(--safe-t));bottom:auto!important;left:50%!important;right:auto;transform:translateX(-50%);max-width:min(440px,calc(100% - 24px))!important;padding:5px 5px 5px 16px;gap:6px;border-radius:26px;font-size:14px;font-weight:600;white-space:nowrap;flex-wrap:nowrap}
 .shell .drawing-banner span{overflow:hidden;text-overflow:ellipsis}
@@ -58,7 +67,13 @@ body.shell[data-sheet="closed"] .map-hint{display:none}
 .shell .create-menu>*{display:flex;align-items:center;gap:14px;width:100%;padding:13px 14px;border-radius:12px;font-size:16px;text-align:left}
 .shell .create-menu>*:hover{background:#f1f5ea}
 .shell .create-menu span{width:26px;display:grid;place-items:center;color:var(--pine)}
-.shell .layers-popover{bottom:0;right:64px;width:min(340px,calc(100vw - 100px))}
+.shell .popover.layers-popover{--layer-bottom:calc(max(var(--sheet-visible),var(--tabbar-h) + var(--safe-b)) + 16px);position:fixed;bottom:var(--layer-bottom);right:calc(76px + env(safe-area-inset-right));width:min(340px,calc(100vw - 88px - env(safe-area-inset-right) - env(safe-area-inset-left)));min-width:0;max-height:calc(100dvh - var(--layer-bottom) - var(--safe-t) - 12px);overscroll-behavior:contain}
+@media(max-width:699px){.shell .popover.layers-popover{max-height:min(60dvh,calc(100dvh - var(--layer-bottom) - var(--safe-t) - 80px));overflow-y:auto}}
+.shell .layers-popover h2:not(:first-child){margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.shell .layers-popover .toggle-row{margin:0 8px;min-height:44px}
+.shell .layers-popover .blend-row input{height:44px;min-width:0}
+.shell .layers-popover .layer-image{max-width:100%}
+.layer-image.mapbox{background:linear-gradient(125deg,transparent 36%,#587b83 37% 44%,transparent 45%),repeating-linear-gradient(28deg,#5c7155 0 8px,#84936b 8px 17px,#9a986e 17px 24px)}
 .shell .popover-title{margin:6px 8px 8px;font:700 12px Manrope;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
 .shell .layers-popover .layer-picker{position:static;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;box-shadow:none;padding:0;background:none}
 .shell .layers-popover .layer-picker button{min-width:0;font-size:12px;padding:6px;border-radius:12px;justify-items:center}
@@ -190,6 +205,7 @@ body:not([data-page="detail"]) .detail-chip,.detail-chip[hidden]{display:none}
 .shell .trip-name label{font:700 11px Manrope;letter-spacing:1.2px;color:var(--muted);margin:0}
 .shell .trip-name input{font:750 20px Manrope,system-ui!important;border:0!important;background:transparent!important;padding:4px 0!important;color:var(--ink)}
 .shell .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding:12px 0;margin:6px 0 14px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.shell #editor .stats{grid-template-columns:repeat(2,1fr)}
 .shell .stats>div{padding:0 10px;border:0}
 .shell .stats>div+div{border-left:1px solid var(--line)}
 .shell .stats strong{font:750 20px Manrope,system-ui;letter-spacing:-.5px}
@@ -264,7 +280,6 @@ body:not([data-page="detail"]) .detail-chip,.detail-chip[hidden]{display:none}
 .shell .tabbar .ico{width:22px;height:22px}
 @media(max-width:480px){.shell .location-label{display:none}}
 .shell [hidden]{display:none!important}
-body.shell:not([data-page="plan"]) .map-hint{display:none}
 .shell #editor,.shell #library,.shell #activity-panel{padding:0}
 .shell .sheet-header{padding-bottom:4px}
 .shell .sheet[data-state="half"]{height:58dvh}
@@ -286,7 +301,7 @@ button.search-badge{pointer-events:auto;border:0;cursor:pointer;-webkit-tap-high
 .checkpoint-marker span{display:inline-block}
 
 /* ===== Night mode: red light only, dim, no white surfaces ===== */
-body.shell.night{--night-bg:#000;--night-surface:#120000;--night-raised:#1f0302;--night-line:#3a0805;--night-text:#c4271a;--night-dim:#8a1a10;--night-strong:#e2321f;background:#000;color:var(--night-text);color-scheme:dark}
+body.shell.night{--night-bg:#000;--night-surface:#120000;--night-raised:#160201;--night-line:#3a0805;--night-text:#ff3b26;--night-dim:#f02511;--night-strong:#ff4a33;background:#000;color:var(--night-text);color-scheme:dark}
 /* Map: tiles inverted to dark grey, then a red multiply layer passes only red light. */
 /* Night (red light): the flat map is one MapLibre canvas, so the whole map takes a red-on-black filter. */
 body.night #map .maplibregl-canvas{filter:invert(1) grayscale(1) brightness(.6) contrast(1.3) sepia(1) hue-rotate(-50deg) saturate(4)}
@@ -327,7 +342,6 @@ html.night-boot,html.night-boot body{background:#000!important}
 .shell .sheet-close{width:44px!important;height:44px!important}
 .shell .segmented button{min-height:44px}
 .shell .sheet-grip{height:28px}
-.shell .sheet-grip:focus-visible{outline:3px solid #92b449;outline-offset:-3px}
 body.shell{--muted:#5d6861}
 .shell .popover{max-height:calc(100dvh - 160px);overflow-y:auto}
 .shell .map-top{left:calc(12px + env(safe-area-inset-left));right:calc(12px + env(safe-area-inset-right))}
@@ -336,11 +350,16 @@ body.shell{--muted:#5d6861}
 .shell .sheet-body{padding-left:calc(20px + env(safe-area-inset-left));padding-right:calc(20px + env(safe-area-inset-right))}
 @media(max-height:500px){.shell .fab-column.top{flex-direction:row}.shell .fab-column{gap:8px}.shell .fab{width:44px;height:44px}.shell .fab-column.bottom .fab.label{display:none}}
 /* Night leaks: workbench surfaces, badges, charts, focus */
-body.night{--night-text:#f0361f;--night-dim:#c22a19;--night-strong:#ff4630}
 body.night .tool-grid button,body.night .small-action,body.night .library-card,body.night .search-row button,body.night .text-button,body.night details.group,body.night .sheet button:not(.primary):not(.list-row):not(.icon):not(.selected){background:var(--night-raised)!important;color:var(--night-text)!important}
 body.night .segmented b{background:var(--night-line)!important;color:var(--night-strong)!important}
 body.night .profile .profile-axis{fill:var(--night-dim)!important}
-body.night :focus-visible{outline-color:#a3200f!important}
+body.night ::selection{background:#5a0a05;color:var(--night-strong)}
+/* A dark inner edge against the control and a light outline against the map.
+   Using the border and outline leaves elevation, selection and native focus shadows intact. */
+body.shell :focus-visible:not(:where(.map-search input)),body.shell .map-search:has(>input:focus-visible),body.shell label.button:focus-within{
+  border:2px solid var(--focus-inner,var(--pine));outline:2px solid var(--focus-outer,white);outline-offset:0
+}
+body.shell.night{--focus-inner:var(--night-bg);--focus-outer:var(--night-strong)}
 body.night input[type=color]{filter:grayscale(1) brightness(.4) sepia(1) hue-rotate(-50deg) saturate(5)}
 body.night .leaflet-tooltip-popup .maplibregl-popup-content,body.night .rc-popup .maplibregl-popup-content{background:var(--night-surface)!important;color:var(--night-text)!important;border-color:var(--night-line)!important;box-shadow:none!important}
 body.night .rc-popup .maplibregl-popup-tip,body.night .leaflet-tooltip-popup .maplibregl-popup-tip{border-top-color:var(--night-surface)!important;border-bottom-color:var(--night-surface)!important}
@@ -348,7 +367,7 @@ body.night .checkpoint-marker{color:var(--night-strong)}body.night .checkpoint-m
 body.night .start-flag,body.night .search-badge,body.night .drawing-banner{background:var(--night-raised)!important;color:var(--night-strong)!important}
 body.night .sheet-header .icon{color:var(--night-text)!important}
 /* Review fixes (Fable 5.2) */
-body.night .sheet .segmented .selected{background:#4a0b06!important;color:var(--night-strong)!important;box-shadow:inset 0 0 0 1px var(--night-text)!important}
+body.night .sheet .segmented .selected,body.night .layers-popover .segmented .selected{background:#4a0b06!important;color:var(--night-strong)!important;box-shadow:inset 0 0 0 1px var(--night-text)!important}
 body.night .stats .warn{background:#4a0b06!important;border-radius:8px;box-shadow:inset 0 0 0 1px var(--night-strong)}
 body.night .stats .warn strong,body.night .stats .warn span{color:#ff6a50!important;font-weight:800}
 /* Imagery is already dark: inverting it gives a bright photo negative. */
@@ -372,14 +391,12 @@ body.night .shared-by{color:var(--night-strong)!important}
 .shell #map3d .maplibregl-ctrl-bottom-right,.shell #map3d .maplibregl-ctrl-bottom-left{bottom:calc(var(--tabbar-h) + var(--safe-b) + 14px)}
 .shell #map3d .maplibregl-ctrl-top-left{top:calc(72px + var(--safe-t));left:4px}
 .shell #map3d .maplibregl-ctrl-group{border-radius:14px;box-shadow:var(--shadow)}
-.shell #map3d .maplibregl-ctrl-group button{width:40px;height:40px}
-body.shell.is-3d .map-hint{display:none}
+.shell #map3d .maplibregl-ctrl-group button{width:44px;height:44px}
 .shell #view-3d[aria-pressed="true"]{background:var(--pine);color:var(--lime)}
 body.night #map3d{background:#000}
 body.night #map3d canvas{filter:invert(1) grayscale(1) brightness(.6) contrast(1.3)}
 body.night #map3d[data-base=satellite] canvas,body.night #map3d[data-base=hybrid] canvas{filter:grayscale(1) brightness(.45)}
 body.night #view-3d[aria-pressed="true"]{background:#4a0b06!important;color:var(--night-strong)!important}
-@media(max-width:699px){.shell #map3d .maplibregl-ctrl-bottom-right{right:auto;left:72px}.shell #map3d .maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) .maplibregl-ctrl-attrib-inner{display:none}}
 /* Route points: big enough to grab outdoors; start and finish are marked. */
 .route-point-hit{cursor:grab}
 .route-point-hit .route-point{width:18px;height:18px;border-width:3px}
@@ -411,7 +428,7 @@ body.night kbd{background:var(--night-raised)!important;border-color:var(--night
 #map .crossing-mark{cursor:help}.crossing-pill{display:inline-block;background:#173e36;color:#f2f7d9;border:2px solid #f2f7d9;border-radius:10px;padding:1px 7px;font:700 10px/16px 'DM Sans',system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px #0006;transform:translate(-50%,-50%);width:max-content}.crossing-pill.unknown{background:#8a5a12}.terrain-3d-crossing{background:#173e36;color:#f2f7d9;border:2px solid #f2f7d9;border-radius:10px;padding:1px 7px;font:700 10px/16px 'DM Sans',system-ui,sans-serif;box-shadow:0 1px 4px #0006}.terrain-3d-crossing.unknown{background:#8a5a12}
 body.night .crossing-pill,body.night .terrain-3d-crossing{background:#2a0505;color:#ff6b5b;border-color:#ff6b5b}
 path.profile-dot{fill:#e2321f;stroke:#fff;stroke-width:3;filter:drop-shadow(0 1px 3px #0007)}
-.shell .profile svg{touch-action:pan-y;cursor:crosshair;user-select:none}.shell .profile svg:focus-visible{outline:3px solid #92b449;outline-offset:2px;border-radius:6px}
+.shell .profile svg{touch-action:pan-y;cursor:crosshair;user-select:none}.shell .profile svg:focus-visible{border-radius:6px}
 .shell .profile-grid{stroke:#b9c4b1;stroke-width:1;stroke-dasharray:2 4;opacity:.8}
 .shell .profile-cursor line{stroke:#173e36;stroke-width:1.5}.shell .profile-cursor circle{fill:#e2321f;stroke:#fff;stroke-width:2}.shell .profile-cursor text{font:700 12px 'DM Sans',system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:#f9faf6;stroke-width:4px}
 body.night .profile-grid{stroke:#5a1410}body.night path.profile-dot,body.night .profile-cursor circle{fill:#ff3b2a;stroke:#000}body.night .profile-cursor line{stroke:#ff6b5b}body.night .profile-cursor text{fill:#ff6b5b;stroke:#000}
@@ -421,7 +438,7 @@ body.night .profile-grid{stroke:#5a1410}body.night path.profile-dot,body.night .
 .pack-layers{display:grid;gap:8px;margin:10px 0}#pack-progress{width:100%;margin:8px 0}.pack-row{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}.pack-row small{display:block;color:var(--muted);font-size:12px;margin-top:2px}.pack-row .secondary{flex:0 0 auto;padding:8px 12px}
 .crossing-pill.turnaround{background:#7a4b12}#out-back.active{color:var(--pine);font-weight:700;background:#e3efc4;border-radius:8px}
 /* Route pane: calmer layout */
-.shell .edit-hints{margin:2px 0 10px}.shell .edit-hints .helper{margin:0;font-size:13px;line-height:1.45}.shell .edit-hints #route-status:empty{display:none}.shell #route-status{color:#6f7d72;font-size:12px;margin-top:2px}
+.shell .edit-hints{margin:2px 0 10px}.shell .edit-hints .helper{margin:0;font-size:13px;line-height:1.45}.shell .edit-hints #route-status:empty{display:none}.shell #route-status{font-size:12px;margin-top:2px}
 .shell .route-actions{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;padding:0;margin:0 0 12px}
 .shell .route-actions button,.shell .bottom-actions>*{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:56px;padding:6px 2px;border-radius:12px;background:#edf1e7;color:var(--pine);font-size:12.5px;font-weight:650;white-space:nowrap;line-height:1.1;margin:0;border:0;cursor:pointer}
 .shell .route-actions button span,.shell .bottom-actions>* span{font-size:18px;line-height:1;font-weight:500}
@@ -429,7 +446,8 @@ body.night .profile-grid{stroke:#5a1410}body.night path.profile-dot,body.night .
 .shell #out-back.active{background:var(--pine);color:#eef6d8}
 .shell .bottom-actions{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin:16px 0 8px}.shell .bottom-actions>*{background:#f2f4ee}
 .shell .checkpoint-list{min-height:0;max-height:none}.shell .empty-note{margin:4px 0 0;font-size:13px}
-.shell .section-line{margin:18px 0 4px}.shell .fine-print{font-size:12px;margin:4px 0 0}
+.shell .section-line{margin:18px 0 4px}.shell :is(#mode-help,#route-status,.fine-print,.route-details summary){color:var(--muted)}
+.shell .fine-print{font-size:12px;margin:4px 0 0}
 body.night .shell #out-back.active,body.night #out-back.active{background:#5a0d08;color:#ff8a7a}
 .shell #editor .bottom-actions>label.button{display:flex;margin:0;font-size:12.5px;font-weight:650;line-height:1.1}
 .shell .pack-warning{background:#fbeed2;color:#6b4a12;border-radius:10px;padding:8px 10px}body.night .shell .pack-warning{background:#3a0805;color:#ff8a7a}
@@ -476,13 +494,15 @@ body.night .steep-legend,body.night .hide-keyboard{background:var(--night-surfac
 /* The toolbar's blur keeps its menu inside its own layer: while the menu is open, lift the toolbar (and the top controls)
    above the search and lower map buttons. */
 .shell .tools-bar:has(#mode-menu:not([hidden])){position:relative;z-index:2}.shell .map-top:has(#mode-menu:not([hidden])){z-index:700}
-/* A small corner mark says the draw-mode button opens a menu. */
-.shell .mode-tool{position:relative}.shell .mode-tool::after{content:'';position:absolute;right:4px;bottom:4px;border:3px solid transparent;border-right-color:currentColor;border-bottom-color:currentColor;opacity:.6}
-.shell .tools-bar button{width:44px;height:40px;border-radius:10px;display:grid;place-items:center;color:var(--pine);background:none}
+.shell .tools-bar button{width:44px;height:44px;min-width:44px;min-height:44px;border-radius:10px;display:grid;place-items:center;color:var(--pine);background:none}
+.shell .tools-bar .mode-tool{display:flex;align-items:center;gap:5px;width:auto;padding:0 9px;border:1px solid var(--line);border-radius:22px;background:var(--paper);font-size:13px;font-weight:650}
+.shell #mode-tool-icon{display:flex}
 .shell .tools-bar button:hover,.shell .tools-bar button:focus-visible{background:rgba(23,62,54,.08)}
-/* The little corner arrow: there are more tools than the three shown. */
 /* Compass: always shown (2D and 3D); the needle shows which way the map is turned. */
 .shell #compass .needle{transition:transform .08s linear;color:var(--pine)}
+body.shell.dark #compass .needle{color:var(--ink)}
+body.shell.dark #compass .needle path:first-child{fill:#ff9485}
+body.shell.dark #compass .needle path:last-child{opacity:.85}
 /* Drawing-mode chip only while the route card is open (editing). */
 
 .point-menu{display:flex;flex-direction:column;gap:8px;min-width:210px}
@@ -526,11 +546,8 @@ body.night .steep-legend,body.night .hide-keyboard{background:var(--night-surfac
 .shell .waypoint-fact>span:first-child{color:var(--muted);min-width:92px}.shell .waypoint-fact b{font-weight:650;flex:1}
 .shell .wind-arrow{display:inline-block;font-weight:800;color:var(--pine);transition:transform .2s}
 .shell .waypoint-photo{width:100%;border-radius:12px;margin:6px 0}
-.shell .waypoint-actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:16px 0 6px}
 .shell .waypoint-action{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:12px;background:none;font-size:12px;font-weight:650;color:var(--pine)}
 .shell .waypoint-action:hover{background:rgba(23,62,54,.06)}
-.shell .waypoint-action-icon{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:var(--pine);color:#f2f7d9;font-size:17px}
-.shell .waypoint-action.danger{color:#b23b2a}.shell .waypoint-action.danger .waypoint-action-icon{background:#f6e3df;color:#b23b2a}
 
 /* Waypoint page, scoped to win over the sheet's general form styles. */
 body.shell #detail-body .waypoint-hide{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0 0;padding:12px 14px;font-size:14px;font-weight:600}
@@ -538,7 +555,6 @@ body.shell #detail-body .waypoint-hide input{appearance:none;-webkit-appearance:
 body.shell #detail-body .waypoint-hide input::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:white;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .15s}
 body.shell #detail-body .waypoint-hide input:checked{background:var(--pine)}
 body.shell #detail-body .waypoint-hide input:checked::after{transform:translateX(18px)}
-body.shell #detail-body .waypoint-fact .text-button{margin:0;padding:4px 8px;font-size:13px;font-weight:700;color:var(--pine);text-decoration:none}
 .layer-image.terrain{background:radial-gradient(circle at 35% 30%,#f7f3e8 0 12%,transparent 13%),linear-gradient(140deg,#e7d6b0 0%,#c9a77f 40%,#8d7660 58%,#c7dcb8 80%)}
 
 /* Flat map on MapLibre: popups and hover tooltips styled like the rest of the app. */
@@ -588,7 +604,6 @@ body.shell:not([data-page="plan"]) .tool-mode,body.shell[data-page="plan"] #crea
 .shell .gap-card{margin:14px 0;padding:12px 14px;border-radius:14px;background:#f6efe6}.shell .gap-card .grant-row{flex-wrap:wrap;gap:8px}.shell .assumed-note,.shell .weather-now{margin:0 0 8px}
 
 /* ---- Editing a route: the map first ---- */
-.shell .map-hint.quiet{display:none}
 .shell .route-actions button .ico,.shell #save .ico{width:22px;height:22px}
 .shell .route-actions button b{font-weight:600}
 .shell #save{display:flex;align-items:center;justify-content:center;gap:8px}
@@ -623,6 +638,10 @@ body.shell:not([data-page="plan"]) .tool-mode,body.shell[data-page="plan"] #crea
   body.shell[data-page="plan"] .sheet[data-state="peek"] .trip-name .live-presence,body.shell[data-page="plan"] .sheet[data-state="peek"] .trip-name .lines-bar{display:none}
   body.shell[data-page="plan"] .sheet[data-state="peek"] .trip-name input{font-size:17px!important;padding:0!important;height:26px}
   body.shell[data-page="plan"] .sheet[data-state="peek"] #editor>.stats{display:flex;gap:12px;padding:0 44px 6px 0;margin:0;border:0}
+  body.shell[data-page="plan"] .sheet[data-state="peek"] #editor>#first-point-hint:not([hidden]){display:block;grid-column:1/-1;margin:0}
+  body.shell[data-edit-mode="checkpoint"] .sheet[data-state="peek"] #editor>.edit-hints{display:block;grid-column:1/-1}
+  body.shell[data-edit-mode="checkpoint"] .sheet[data-state="peek"] #route-status{display:none}
+  body.shell[data-page="plan"] .sheet[data-state="peek"] #editor:has(#first-point-hint:not([hidden]))>.stats{display:none}
   body.shell[data-page="plan"] .sheet[data-state="peek"] .stats>div{display:block;padding:0;border:0;flex:none}
   body.shell[data-page="plan"] .sheet[data-state="peek"] .stats strong{font-size:13px;font-weight:650;color:var(--muted)}
   body.shell[data-page="plan"] .sheet[data-state="peek"] .stats strong small{font-size:12px}
@@ -630,14 +649,17 @@ body.shell:not([data-page="plan"]) .tool-mode,body.shell[data-page="plan"] #crea
   body.shell[data-page="plan"] .sheet[data-state="peek"] #duration small{display:none}
   /* The elevation chart stays in the collapsed pane, under the stats (shell.js adds its height to the pane). */
   body.shell[data-page="plan"] .sheet[data-state="peek"] #editor>.plan-profile:not([hidden]){display:block;grid-column:1/-1;margin:0 0 4px}
-  /* Distance and time say enough in the strip; the point count is in the full panel. */
-  body.shell[data-page="plan"] .sheet[data-state="peek"] .stats>div:nth-child(3){display:none}
   /* The tools' dock (shell.js): at the pane's bottom in every state, still while the pane is dragged. */
-  body.shell[data-page="plan"] .sheet:not([data-state="closed"]) .plan-dock{display:grid;grid-template-columns:repeat(6,minmax(0,1fr)) minmax(64px,1.4fr);gap:4px;padding:8px 20px calc(8px + var(--safe-b));background:var(--paper);border-top:1px solid var(--line);flex-shrink:0}
+  body.shell[data-page="plan"] .sheet:not([data-state="closed"]) .plan-dock{display:grid;grid-template-columns:repeat(4,minmax(44px,1fr)) minmax(64px,1.4fr);gap:4px;padding:8px 20px calc(8px + var(--safe-b));background:var(--paper);border-top:1px solid var(--line);flex-shrink:0}
   body.shell[data-page="plan"] .plan-dock .route-actions{display:contents}
   body.shell[data-page="plan"] .plan-dock{touch-action:none}
   body.shell[data-page="plan"] .plan-dock .route-actions button{min-height:44px;padding:0;background:#edf1e7;border-radius:12px}
-  body.shell[data-page="plan"] .plan-dock .route-actions button b{display:none}
+  .shell .plan-dock .route-actions button b,.shell #dock-more{font-size:11px}
+  .shell #dock-more{display:grid;place-content:center;min-height:44px;border-radius:12px;background:var(--paper);border:1px solid var(--line);font-weight:650}
+  .shell #dock-more span{font-size:20px;line-height:22px}
+  .shell .dock-options{min-width:160px;position:fixed;inset:auto 16px calc(64px + var(--safe-b)) auto;padding:4px;margin:0;border:1px solid var(--line);border-radius:14px;background:var(--paper);color:var(--ink);box-shadow:var(--shadow)}
+  .shell .dock-options button{display:flex;gap:10px;align-items:center;width:100%;min-height:44px;padding:0 12px;text-align:left}
+  .shell .dock-options button[aria-pressed="true"]{background:var(--night-strong,var(--pine));color:var(--paper);border-radius:10px}
   body.shell[data-page="plan"] .plan-dock #save{display:flex;justify-content:center;align-items:center;width:100%;min-height:44px;margin:0;padding:3px;font-size:12px;border-radius:12px}
   body.shell[data-page="plan"] .sheet-body{padding-bottom:16px}
 }
@@ -673,6 +695,10 @@ body.shell[data-page="detail"] .sheet-header h1:has(.title-input){display:block;
 .shell .markup-menu[hidden]{display:none}
 .shell .markup-menu button{text-align:left;padding:11px 12px;border-radius:9px;background:none;font-size:14px;font-weight:600;color:var(--ink)}
 .shell .markup-menu button:hover{background:#edf1e7}.shell .markup-menu .danger{color:#b4472f}
+.shell .library-filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 6px}
+.shell .library-filters .content-search{margin:0;flex:1 1 6.5rem;min-width:0}
+.shell .library-filters input,.shell .library-filters select{height:44px;margin:0;min-width:0}
+.shell .library-filters select{width:auto;field-sizing:content;max-width:100%}
 [data-content-pane="markups"] .search-row{display:flex;gap:8px;margin:4px 0 6px}
 [data-content-pane="markups"] .search-row label{flex:1;margin:0}[data-content-pane="markups"] .search-row label[hidden]{display:none}
 [data-content-pane="markups"] .search-row label:first-child:not([hidden]){flex:0 0 38%}
@@ -696,7 +722,8 @@ body.shell{--panel-w:clamp(360px,46vw,400px)}
 .shell .round-action.danger .ring{color:#b4472f}.shell .round-action .label{line-height:1.15;text-align:center}
 .shell .stat-tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 16px}
 .shell .stat-tiles .tile{background:#eef1ea;border-radius:12px;padding:10px 14px}
-.shell .stat-tiles .tile.wide{grid-column:1/-1}
+.shell .stat-tiles .tile.wide,
+.shell .stat-tiles .tile:has(#detail-time):has(+ .tile:last-child[hidden]){grid-column:1/-1}
 .shell .stat-tiles .tile>span{display:block;font-size:12.5px;color:var(--muted)}
 .shell .stat-tiles .tile strong{display:flex;align-items:center;gap:8px;margin-top:3px;font:700 21px Manrope,system-ui;color:var(--ink)}
 .shell .stat-tiles .tile strong svg{flex:none;color:var(--muted)}
@@ -730,6 +757,7 @@ body.shell.card-tall .fab-column.bottom,body.shell.card-tall .chip-wrap.create{o
 .shell #detail-body .detail-actions{position:sticky;bottom:0;z-index:3;background:var(--paper);margin:14px -20px 0;padding:10px 14px 12px;border-top:1px solid var(--line)}
 body.night #detail-body .detail-actions{background:var(--night-surface)!important}
 .shell #detail-profile{margin-top:6px}
+.shell #detail-profile .skeleton-chart{height:auto;margin:0;aspect-ratio:600/190}
 .shell .tabbar .tab-handle{display:none}
 @media(max-width:699px){
   /* Compact stats: three across, small labels. */
@@ -753,7 +781,8 @@ body.night #detail-body .detail-actions{background:var(--night-surface)!importan
   body.shell[data-sheet="closed"]:not(.tabs-open) .tabbar .tab-handle{opacity:1;pointer-events:auto;transform:none;transition:opacity .25s ease .2s,transform .5s cubic-bezier(.34,1.56,.64,1) .1s}
 }
 @media(prefers-reduced-motion:reduce){body.shell .tabbar,body.shell .tabbar *{transition:none!important}}
-@media(max-width:699px){.shell .stat-tiles .tile:last-child:nth-child(3n+2){grid-column:span 2}}
+@media(max-width:699px){.shell .stat-tiles .tile:last-child:nth-child(3n+2),
+  .shell .stat-tiles .tile:has(#detail-time):has(+ .tile:last-child[hidden]){grid-column:span 2}}
 /* Unfolding: the bar springs open from the round button and the tabs arrive one after another, left to right. */
 @media(max-width:699px) and (prefers-reduced-motion:no-preference){
   body.shell .tabbar [data-tab]{transform-origin:left center;transition:opacity .3s ease var(--d,0s),transform .55s cubic-bezier(.34,1.45,.64,1) var(--d,0s),flex-basis .5s cubic-bezier(.32,.72,0,1)}
@@ -809,11 +838,6 @@ body.night .map-search input{color:var(--night-strong)!important}
 .shell .more-menu button:hover{background:#edf1e7}
 .shell .more-menu button.danger,.shell .more-menu button.danger svg{color:#b4472f}
 .shell .round-action[aria-expanded="true"] .ring{background:#edf1e7}
-/* Fact rows: label, value, action. */
-.shell .fact-row{display:flex;align-items:center;gap:10px;padding:12px 2px;border-bottom:1px solid var(--line);font-size:14px}
-.shell .fact-row .fact-label{font-weight:700;color:var(--ink)}
-.shell .fact-row .fact-value{flex:1;color:var(--muted);font-variant-numeric:tabular-nums}
-.shell .fact-row .text-button{margin:0;padding:4px 8px;font-size:14px;font-weight:700;color:var(--pine);text-decoration:none}
 body.night .more-menu{background:var(--night-surface)!important;box-shadow:0 0 0 1px var(--night-line)!important}
 
 /* My Content: Import and Select. */
@@ -837,6 +861,7 @@ body.night .more-menu{background:var(--night-surface)!important;box-shadow:0 0 0
 .shell #select-actions .round-action:disabled{opacity:.4}
 body.night #select-actions{background:var(--night-surface)!important}
 @media(max-width:699px){body.shell[data-page="select"] .sheet-body{padding-bottom:0}body.shell[data-page="select"] #select-actions{padding:8px 10px calc(10px + var(--safe-b))}}
+.shell .library-actions .chip-button{min-height:44px}
 .shell .library-actions label.chip-button{display:inline-flex!important;margin:0!important;font-size:14px;color:var(--ink)!important}
 .shell #select-actions .round-action .label{white-space:nowrap;font-size:11px}
 /* The Select actions stay at the pane's bottom even when the list is short. */
@@ -858,6 +883,7 @@ body.night .library-actions .primary-chip{background:var(--night-raised)!importa
 .shell .set-label small{display:block;margin-top:3px;font-weight:400;font-size:13px;line-height:1.4;color:var(--muted)}
 .shell .set-chev{font-size:24px;line-height:1;color:#a7b0a6}
 .shell .set-row kbd{font:600 13px ui-monospace,monospace;padding:3px 8px;border-radius:6px;background:#edf1e7;color:var(--pine)}
+.shell #server-address{min-width:0;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .shell .set-value{width:auto!important;max-width:55%;text-align:right;border:0!important;background:none!important;padding:0!important;color:var(--muted);font-size:14px!important;text-overflow:ellipsis}
 .shell .set-segmented{flex:none;margin:0!important;padding:3px!important}
 .shell .set-segmented button{padding:6px 12px!important;font-size:13px!important}
@@ -893,12 +919,16 @@ body.dark .round-action.primary .ring{background:#2f5d43!important;border-color:
 body.dark .round-action.primary .label{color:var(--night-text)!important}
 body.night .sheet .detail-actions button.round-action.round-action.round-action.round-action,body.night .sheet .detail-actions button.round-action.round-action.round-action.round-action:hover{background:none!important;box-shadow:none!important}
 
-/* Copy coordinates: an icon. */
-.shell .fact-row .copy-button{display:grid;place-items:center;width:36px;height:36px;margin:0;padding:0;border-radius:10px;color:var(--pine);background:#edf1e7}
-body.night .fact-row .copy-button{background:var(--night-raised)!important;color:var(--night-strong)!important}
+/* The full coordinates row copies its value. */
+.shell .coordinates{min-height:44px;padding-block:0;cursor:pointer}
+.shell .coordinates b{-webkit-user-select:all;user-select:all;font-variant-numeric:tabular-nums}
+.shell .coordinates .copy-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;background:none;color:inherit}
+body.night .coordinates .copy-icon{color:var(--night-strong)!important}
 /* Details and Select on a phone: the unfolded tab bar rises above the pinned actions (nothing hidden) and keeps a
    ▾ at its left to fold it again. */
-.shell .tabbar .tab-handle .handle-close{display:none}
+.shell .tabbar .tab-handle .handle-close,.shell .tabbar .menu-label{display:none}
+body.shell[data-sheet="closed"]:not(.recording,.tabs-open) .tab-handle{align-content:center;gap:1px}
+body.shell[data-sheet="closed"]:not(.recording,.tabs-open) .tab-handle .menu-label{display:block;font-size:10px;line-height:12px}
 @media(max-width:699px){
   body.shell[data-sheet="closed"].tabs-open .tabbar .tab-handle{position:static;flex:0 0 48px;opacity:1;pointer-events:auto;transform:none;border-radius:26px}
   body.shell[data-sheet="closed"].tabs-open .tabbar .tab-handle .handle-open{display:none}
@@ -949,6 +979,7 @@ body.dark .set-group .set-switch:checked{background:#3e7c4f!important}
 .shell .pack-text b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shell .pack-text small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 .shell .pack-row .more-menu{top:calc(100% - 8px);bottom:auto;right:0}
+.shell .offline-help{min-height:44px;padding:0 10px;color:var(--pine);text-decoration:underline}
 .shell .pack-empty{padding:16px 2px}
 .shell .pack-editing .offline-head,.shell .pack-editing #pack-new-card,.shell .pack-editing .pack-list,.shell .pack-editing #pack-storage{display:none}
 .shell #pack-edit .pack-field{display:block;margin:6px 0 4px!important;font-size:13px!important;color:var(--muted)!important}
@@ -1012,7 +1043,6 @@ body.night .sheet .more-menu button:not(.x1):not(.x2):not(.x3):not(.x4):not(.x5)
 body.night .sheet .more-menu button:not(.x1):not(.x2):not(.x3):not(.x4):not(.x5):hover{background:var(--night-raised)!important}
 body.night .sheet .more-menu button.danger,body.night .sheet .more-menu button.danger *{color:#ff8a7a!important}
 /* Phones: the credits ⓘ sits left of the button column, never behind the locate button. */
-@media(max-width:699px){body.shell #map .maplibregl-ctrl-bottom-right{right:76px!important}body.shell #map .maplibregl-ctrl-attrib.maplibregl-compact{max-width:calc(100vw - 110px)}}
 .route-point-hit .route-point.start.loop{background:linear-gradient(90deg,#3e7c4f 50%,#b4472f 50%)}
 
 /* In-app confirmation: a bottom sheet on phones, a small card on desktop. */
@@ -1043,9 +1073,6 @@ body.night .round-action .dl-track{stroke:var(--night-line)!important}
 body.night .round-action .dl-stop{fill:var(--night-text)!important}
 body.night .round-action.saved .ring{background:var(--night-raised)!important}
 body.night .round-action .dl-bar{stroke:#ff3b2a}
-/* 3D: the credits ⓘ in the same place as on the flat map (left of the button column, level with locate). */
-@media(max-width:699px){body.shell #map3d .maplibregl-ctrl-bottom-right{left:auto!important;right:76px!important;bottom:0!important;margin-bottom:calc(var(--tabbar-h) + var(--safe-b) + 10px)!important}
-  body.shell #map3d .maplibregl-ctrl-attrib.maplibregl-compact{max-width:calc(100vw - 110px)}}
 body.dark #map3d .maplibregl-ctrl-attrib,body.dark #map3d .maplibregl-ctrl-attrib.maplibregl-compact{background:#1a201dcc!important;color:#98a59d!important}
 body.dark #map3d .maplibregl-ctrl-attrib a{color:#b9c4bd!important}
 body.dark #map .maplibregl-ctrl-attrib-button,body.dark #map3d .maplibregl-ctrl-attrib-button{filter:invert(1)}
@@ -1056,22 +1083,24 @@ body.night .map-search-results .search-row-item.quiet{color:var(--night-strong)!
 body.night .map-search-results .search-row-item:hover,body.night .map-search-results .search-row-item:focus-visible,body.night .map-search-results .search-row-item.active{background:var(--night-raised)!important}
 body.night .map-search-results .search-icon{background:var(--night-raised)!important;color:var(--night-strong)!important}
 body.night .point-menu .pm-action{background:var(--night-raised);color:var(--night-text)}body.night .point-menu .pm-action.primary{background:#4a0b06;color:var(--night-strong)}body.night .point-menu .pm-meta{color:var(--night-dim)}
-/* Map credits (the ⓘ), phones: with the tab bar folded, in the bottom-right corner, level with the folded tab button and
-   under the map buttons (credits are required by the map providers, so they stay, out of the way). */
-@media(max-width:699px){body.shell[data-sheet="closed"]:not(.tabs-open) :is(#map,#map3d) .maplibregl-ctrl-bottom-right{left:auto!important;right:14px!important;bottom:0!important;margin-bottom:calc(var(--safe-b) + 30px)!important}}
-/* …and the scale below it, flush with the right edge and the bottom of the window. */
-@media(max-width:699px){body.shell[data-sheet="closed"]:not(.tabs-open) #map .maplibregl-ctrl-bottom-left{left:auto!important;right:0!important;bottom:0!important}
-  body.shell[data-sheet="closed"]:not(.tabs-open) #map .maplibregl-ctrl-scale{margin:0!important;border-right:0}}
-/* Map credits on wider screens: a round button like the others, in the next slot of the button column under the
-   locate button (folded at first); tapped, the credits open to its left as a pill of the same height. */
+/* Expanded credits sit beside the button column. Keep the toggle in place as the text wraps. */
 @media(min-width:700px){
-  body.shell :is(#map,#map3d) .maplibregl-ctrl-bottom-right{left:auto!important;right:12px!important;bottom:0!important;margin:0 0 calc(var(--tabbar-h) - 24px) 0!important}
-  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact{margin:0!important;min-height:52px;padding:0 52px 0 0!important;border-radius:26px;background:var(--float)!important;box-shadow:var(--shadow);display:flex;align-items:center;max-width:min(520px,calc(100vw - 120px));backdrop-filter:blur(8px)}
-  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact-show{padding-left:18px!important}
-  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) .maplibregl-ctrl-attrib-inner{display:none}
-  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{font-size:11px;line-height:1.4;padding-right:6px}
-  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-button{width:52px;height:52px;border-radius:50%;top:0;right:0;background-color:transparent!important;background-size:22px;background-position:center;background-repeat:no-repeat}
-  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-button:hover{background-color:#0000000d!important}}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-bottom-right{left:auto!important;right:12px!important;bottom:0!important;margin:0 0 calc(var(--tabbar-h) - 24px)!important}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact{box-sizing:border-box;width:52px;height:52px;padding:0;margin:0;border-radius:50%;background:var(--night-surface,var(--float))!important;box-shadow:var(--shadow)}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-button{inset:0;width:52px;height:52px;border-radius:50%;background-color:transparent!important;background-size:22px;background-repeat:no-repeat;background-position:center}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{position:absolute;right:calc(100% + 12px);top:50%;transform:translateY(-50%);width:max-content;max-width:min(30rem,calc(50vw - 112px));max-height:52px;overflow:auto;overflow-wrap:anywhere;white-space:normal;padding:6px 10px;border-radius:14px;background:var(--night-surface,var(--paper));color:var(--night-text,var(--ink));box-shadow:var(--shadow);font:12px/1.5 'DM Sans',system-ui,sans-serif}
+  body.shell.night :is(#map,#map3d) .maplibregl-ctrl-attrib-button{filter:invert(.75)}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-button:hover{background-color:#0000000d!important}
+}
+/* At tablet widths the unfolded navigation and the credits share the bottom row.
+   Use the space below the side panel for navigation and keep the legend in the row above. */
+@media(min-width:700px) and (max-width:1199px){
+  body.shell:is(.tabs-open,:not([data-sheet="closed"])):has(.maplibregl-compact-show) .tabbar{left:8px;width:min(460px,58vw)}
+  body.shell:is(.tabs-open,:not([data-sheet="closed"])) :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{max-width:calc(100vw - min(460px,58vw) - 96px)}
+}
+@media(min-width:1200px){
+  body.shell:is(.tabs-open,:not([data-sheet="closed"])) :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{max-width:min(30rem,calc(50vw - 314px))}
+}
 /* Desktop: + and − as one pill at the foot of the button column, just above the map credits (wheel and trackpad zoom too). */
 .shell .zoom-group{flex-direction:column;width:52px;border-radius:26px;background:var(--float);box-shadow:var(--shadow);backdrop-filter:blur(8px);overflow:hidden}
 @media(min-width:700px) and (hover:hover){.shell .zoom-group.desktop-only{display:flex}}
@@ -1079,17 +1108,6 @@ body.night .point-menu .pm-action{background:var(--night-raised);color:var(--nig
 .shell .zoom-group .fab+.fab{border-top:1px solid var(--line)}
 .shell .zoom-group .fab:hover{background:#0000000a}
 body.night .zoom-group{background:var(--night-surface)!important;box-shadow:0 0 0 1px var(--night-line)!important}body.night .zoom-group .fab{background:transparent!important;box-shadow:none!important}body.night .zoom-group .fab+.fab{border-color:var(--night-line)}
-/* Appearance in the map layers popover: one round button (tap: next choice; hold: all three), the same setting as Settings › Appearance. */
-.shell .theme-row{position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 8px 4px;font-size:13px;font-weight:600}
-.shell .theme-row small{font-weight:500;color:var(--muted);margin-left:4px}
-.shell .theme-cycle{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#e9ede3;color:var(--pine);flex-shrink:0;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-.shell .theme-cycle:hover{background:#dfe6d6}
-.shell .theme-menu{position:absolute;right:0;bottom:46px;z-index:5;display:flex;flex-direction:column;gap:2px;padding:6px;min-width:150px;border-radius:14px;background:var(--paper);box-shadow:var(--shadow)}
-.shell .theme-menu[hidden]{display:none}
-.shell .theme-menu button{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:9px;font-size:14px;font-weight:600;color:var(--ink);text-align:left}
-.shell .theme-menu button:hover{background:#eef2e6}
-.shell .theme-menu button[aria-checked="true"]{background:#e4ebd7;color:var(--pine)}
-body.night .theme-cycle{background:var(--night-raised)!important;color:var(--night-strong)!important}body.night .theme-menu{background:var(--night-surface)!important;box-shadow:0 0 0 1px var(--night-line),0 8px 24px #0008!important}body.night .theme-menu button{color:var(--night-text)!important}body.night .theme-menu button:hover{background:var(--night-raised)!important}body.night .theme-menu button[aria-checked="true"]{background:#4a0b06!important;color:var(--night-strong)!important}body.night .theme-row small{color:var(--night-dim)!important}
 /* Desktop: the tab bar folds into a round button at the bottom centre, where the bar sits; the menu button unfolds it
    again, the bar growing out from the middle with its tabs. Nothing slides across the screen. */
 @media(min-width:700px){
@@ -1148,7 +1166,7 @@ body.night .tabbar [data-tab].new-sent::after,body.night .tabbar [data-tab].new-
 .shell .offline-head .primary-chip,.shell .offline-sort,.shell .offline-head .offline-more{height:44px}
 .shell .offline-head .offline-more{width:44px;flex:none;display:grid;place-items:center;border-radius:50%}
 .shell .offline-sort{position:relative;padding:0 12px!important;gap:8px}
-.shell .offline-sort span{font-size:13px;line-height:1}
+.shell .offline-head .offline-sort[hidden]{display:none!important}
 .shell .offline-sort select{appearance:none;-webkit-appearance:none;height:100%;padding:0 22px 0 0!important;line-height:normal;cursor:pointer}
 .shell .offline-sort .sort-chev{position:absolute;right:12px;top:50%;margin-top:-8px;pointer-events:none;color:var(--ink)}
 body.night .offline-sort .sort-chev{color:var(--night-strong)!important}
@@ -1162,29 +1180,27 @@ body.night /* New map on a computer: Cancel, To phone and Download; the phone me
 .shell .pack-buttons{position:relative}
 .shell .pack-buttons>button{white-space:nowrap;padding-left:8px;padding-right:8px}
 .shell .pack-buttons .send-menu{right:0;bottom:calc(100% + 6px)}
-/* Phones: the map credits as plain, faint text in the very bottom-left corner of the screen, always shown and never
-   moving (no ⓘ to open or fold), opposite the scale in the bottom-right corner. Providers require the credits, so they
-   stay readable but out of the way. Last here, and with the class repeated, so it wins over the earlier ⓘ placements. */
+/* On phones the provider credits stay visible. Reserve the Menu button on the left and
+   the full 110px scale plus the safe inset on the right. Long lists scroll within this strip. */
 @media(max-width:699px){
-  html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-bottom-right{pointer-events:none;left:0!important;right:auto!important;top:auto!important;bottom:0!important;margin:0!important;transform:none!important;max-width:calc(100vw - 112px)}
-  html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib,html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact,html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact-show{display:block;float:none!important;width:calc(100vw - 112px)!important;height:auto!important;pointer-events:none;margin:0!important;padding:0!important;min-height:0!important;max-width:calc(100vw - 112px)!important;background:none!important;box-shadow:none!important;border:0!important;border-radius:0!important}
-  html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-button{display:none!important}
-  /* The credits are a <details> that MapLibre closes in compact mode: its text is shown whether open or closed. */
-  html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib::details-content{content-visibility:visible;display:contents}
-  html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{display:block!important;position:absolute;left:8px;bottom:3px;width:calc(100vw - 120px)!important;padding:0!important;font-size:8.5px;line-height:1.25;color:#1d2a24;opacity:.45}
-  html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib a{color:inherit!important;text-decoration:none;pointer-events:auto}
-  html body.dark.dark.dark.dark :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{color:#fff}
-  html body.night.night.night.night :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{color:var(--night-text)}
-  /* The scale: always the bottom-right corner, flush with the edges. */
-  html body.shell.shell.shell.shell #map .maplibregl-ctrl-bottom-left{left:auto!important;right:0!important;bottom:0!important;margin:0!important}
-  html body.shell.shell.shell.shell #map .maplibregl-ctrl-scale{margin:0!important;border-right:0}}
-
-/* Phones: the screen's rounded corners clip the very corners, so the credits and the scale sit in from them: above the
-   bottom edge in the home-indicator strip, and in from the sides past the curve (iPhone corners are ~55 pt). */
-@media(max-width:699px){
-  html body.shell.shell.shell.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{left:max(22px,var(--safe-l,0px))!important;bottom:max(3px,calc(var(--safe-b) - 16px))!important;width:calc(100vw - 150px)!important}
-  html body.shell.shell.shell.shell #map .maplibregl-ctrl-bottom-left{right:max(22px,var(--safe-r,0px))!important;bottom:max(0px,calc(var(--safe-b) - 18px))!important}
-  html body.shell.shell.shell.shell #map .maplibregl-ctrl-scale{border-right:2px solid!important}}
+  body.shell{--credit-bottom:max(3px,calc(var(--safe-b) - 16px));--scale-inset:max(22px,env(safe-area-inset-right))}
+  body.shell.tabs-open,body.shell:not([data-sheet="closed"]){--credit-bottom:calc(max(var(--sheet-visible),var(--tabbar-h) + var(--safe-b)) + 6px)}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-bottom-right{
+    left:calc(76px + env(safe-area-inset-left));right:calc(var(--scale-inset) + 118px);bottom:var(--credit-bottom);margin:0!important
+  }
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact{
+    float:none;min-height:0;margin:0;padding:0;background:transparent!important;box-shadow:none
+  }
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-button{display:none}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib::details-content{content-visibility:visible;display:contents}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{
+    display:block;max-height:44px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;white-space:normal;
+    font:10px/1.3 'DM Sans',system-ui,sans-serif;color:var(--ink);background:var(--paper);border-radius:4px;padding:2px 4px
+  }
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib a{color:inherit!important}
+  body.shell #map .maplibregl-ctrl-bottom-left{left:auto;right:var(--scale-inset);bottom:max(0px,calc(var(--safe-b) - 18px))}
+  body.shell #map .maplibregl-ctrl-scale{margin:0!important}
+}
 /* Phones: with a pane open, the floating pill stretches into a bar across the bottom of the screen, edge to edge, joined
    to the pane above it (same surface, a hairline between); closing the pane folds it back to the single round button.
    One easing for every edge so the shape moves as a whole: quick, with a soft landing. */
@@ -1366,16 +1382,17 @@ body.shell .sheet .set-row input.set-value[readonly]{background:none!important;p
 body.night .hike-history-list .history-row{color:var(--night-text)!important;border-color:var(--night-line)!important}
 /* Map layers menu: custom maps and the link to Settings → Maps. */
 .layer-image.custom{display:grid;place-items:center;background:linear-gradient(135deg,#e8eedc,#cfdcc0);font:700 15px Manrope,system-ui;color:var(--pine)}
-.shell .layers-popover .map-settings-link{display:block;width:100%;margin:10px 0 2px;padding:9px 12px;border-radius:11px;background:#eef2e6;font-weight:650;font-size:13px;color:var(--pine);text-align:center}
-.shell .layers-popover .map-settings-link:hover{background:#e4ebd7}
+.shell .layers-popover .map-settings-link{display:block;width:100%;min-height:44px;margin-top:10px;padding:8px;border-top:1px solid var(--line);color:var(--accent);font-weight:650;text-align:left;text-decoration:underline;text-underline-offset:3px}
+body.shell.night .layers-popover .map-settings-link{color:var(--night-strong)}
+body.shell.dark .layers-popover .layer-picker .selected{background:#2f5d43!important;color:#fff!important;border-color:#a9d8b0!important}
 .shell .set-remove{flex:none;padding:6px 10px;border-radius:8px;font-size:13px;font-weight:650;color:#a34336}
 .shell .set-remove:hover{background:#f6e9e6}
-body.night .layers-popover .map-settings-link,body.night .layer-image.custom{background:var(--night-raised);color:var(--night-text)}body.night .set-remove{color:var(--night-strong)}
+body.night .layer-image.custom{background:var(--night-raised);color:var(--night-text)}body.night .set-remove{color:var(--night-strong)}
 /* A waypoint made on a route point: its pin sits on the point and they move as one marker. */
 .route-point-hit .checkpoint-marker.joined{position:absolute;left:10px;top:-4px;pointer-events:none}
 
 /* Recreation.gov places (public/recgov.js) */
-.recgov-title{margin-top:12px}.toggle-row .recgov-dot{width:12px;height:12px;flex:none}
+.recgov-overlays{min-width:0;margin:4px 8px 0;padding:0;border:0}.recgov-overlays legend{padding:0;font-size:13px;font-weight:600;color:var(--ink)}.toggle-row .recgov-dot{width:12px;height:12px;flex:none}
 #map .recgov-mark{cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:50%}#map .recgov-mark:focus-visible{outline:3px solid #fff;outline-offset:-3px}.recgov-dot{display:block;width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4);background:#2f6f4e}
 .recgov-dot.recarea{background:#1f5f8b}.recgov-dot.permit-entrance{background:#b5651d;border-radius:3px}
 .recgov-card{max-width:280px;max-height:min(32vh,260px);overflow-y:auto;overflow-wrap:anywhere;font-size:13px;line-height:1.35}.recgov-card b{display:block;font-size:14px}.recgov-card small{display:block;opacity:.75;margin-bottom:4px}
@@ -1419,7 +1436,16 @@ body.night .skeleton{background:color-mix(in srgb,var(--night-dim) 18%,transpare
 .permit{display:grid;gap:2px}.permit p{margin:0;font-size:13px;line-height:1.35}
 .permit-need{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--muted,#6b7280)}
 .permit.needed .permit-need{color:#b45309}
-.permit-link{font-size:13px;font-weight:600}
+.shell .permits-trip button{min-height:44px;padding:0 12px}
+.shell .permits-trip .selected{background:var(--ink);color:var(--paper)}
+.permits>summary,:is(.permit-entrance,.permit-private)>summary{min-height:44px}
+:is(.permit-entrance,.permit-private)>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none}
+:is(.permit-entrance,.permit-private)>summary::-webkit-details-marker{display:none}
+:is(.permit-entrance,.permit-private)>summary::after{content:'›';font-size:20px}
+:is(.permit-entrance,.permit-private)[open]>summary::after{transform:rotate(90deg)}
+.permits-body select{min-height:44px}
+.permit-link{display:flex;align-items:center;min-height:44px;padding:0 10px;border-bottom:1px solid var(--line);color:var(--ink);font-size:14px;font-weight:600;text-decoration:none}
+.permit-link:hover{text-decoration:underline}
 .permits-empty{font-size:13px;color:var(--muted,#6b7280)}
 .permits-note{display:block;margin-top:8px;font-size:11px;color:var(--muted,#6b7280)}
 .permit-controls{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}
@@ -1451,15 +1477,19 @@ body[data-edit-mode=trace] :is(#map,#map3d) .route-point-hit:has(.route-point.fi
 .space-pan,.space-pan *{cursor:grab!important}.hand-panning,.hand-panning *{cursor:grabbing!important}
 
 /* Share from the editor (plan together live, even before the first point). */
-.shell .sheet-share{background:#eceee8;width:36px!important;height:36px!important;display:grid;place-items:center;padding:0!important}
+.shell .sheet-share{background:#eceee8;width:44px!important;height:44px!important;display:grid;place-items:center;padding:0!important}
 /* Share and Send to phone belong to the route editor: hidden on every other page (beating .sheet-header .icon). */
 body.shell:not([data-page="plan"]) .sheet-header .sheet-share{display:none}
 body.night .sheet-share{background:#2a1010;color:#ff6b6b}
+body.shell.dark .sheet-header .sheet-share{background:#2f5d43;color:#dcefdc!important}
 
 /* Record: the route being tracked, with an icon button to choose one (shell.js pickTrackRoute). */
 .shell .nav-card .nav-route-text{flex:1;min-width:0}
 .shell .nav-card .nav-pick{flex:none;width:40px!important;height:40px!important;border-radius:50%;display:grid;place-items:center;padding:0!important;background:color-mix(in srgb,var(--pine) 12%,transparent);color:var(--pine)}
-.shell .nav-card.none .nav-swatch{background:var(--line)}
+.shell .nav-card.none .nav-swatch{display:none}
+.shell #nav-stats{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}
+.shell #nav-stats>div{border-left:0}
+.shell #nav-stats>div:not([hidden])~div:not([hidden]){border-left:1px solid var(--line)}
 .shell .nav-card.none b{color:var(--muted);font-weight:600}
 body.shell.recording .nav-pick,body.shell.pending-recording .nav-pick{display:none}
 body.night .nav-card .nav-pick{background:#2a1010;color:var(--night-text,#ff6b6b)}
@@ -1492,8 +1522,9 @@ body.shell.night[data-page="plan"] .sheet::before{background:none;box-shadow:ins
 body.shell[data-page="detail"] .sheet[data-detail="hike"]::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;background:linear-gradient(#f5e6dc,#f5e6dc00 96px);box-shadow:inset 0 3px 0 #c06942}
 body.shell.night[data-page="detail"] .sheet[data-detail="hike"]::before{background:none;box-shadow:inset 0 3px 0 #ff6b6b}
 body.night[data-page="plan"] #panel-title::before{background:#ff6b6b}
+body.shell.dark[data-page="plan"] #sidebar::before{box-shadow:inset 0 3px 0 #8fcf9a}
+body.shell.dark[data-page="plan"] #panel-title::before{background:#8fcf9a}
 
-#ridb-credit{position:absolute;z-index:405;left:8px;bottom:calc(var(--tabbar-h,0px) + var(--safe-b,0px) + 6px);padding:2px 5px;border-radius:3px;background:var(--paper);color:var(--ink);font-size:10px}
 #map3d button.recgov-mark{width:32px;height:32px;background:transparent;border:0;padding:0;cursor:pointer}
 
 #server-banner{position:fixed;z-index:10000;top:calc(var(--safe-t,0px) + 64px);left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);display:flex;align-items:center;gap:8px;padding:6px 10px 6px 14px;background:var(--paper);color:var(--night-strong,var(--ink));border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 12px #0003}
@@ -1629,7 +1660,7 @@ body.night .export-menu{background:var(--night-surface);color:var(--night-text)}
 .group-pane .gh-title h3{margin:0;font:750 19px Manrope,system-ui;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .group-pane .gh-title small{color:var(--muted);font-size:12.5px}
 .gh-control{display:inline-flex;gap:2px;padding:3px;border-radius:14px;background:color-mix(in srgb,var(--ink) 8%,transparent);flex:none}
-.gh-control button{width:44px;height:44px;border-radius:11px;display:grid;place-items:center;color:var(--muted)}
+.gh-control button{min-width:54px;min-height:44px;padding:4px 6px;border-radius:11px;display:grid;place-items:center;align-content:center;gap:2px;color:var(--muted);font-size:12px;font-weight:600}
 .gh-control button.selected{background:var(--paper);color:var(--pine);box-shadow:0 1px 4px #263b3220}
 .gh-control button[aria-disabled=true]{cursor:default}.gh-control button[aria-disabled=true]:not(.selected){opacity:.45}
 .gh-controls{display:flex;gap:10px;align-items:center;margin:4px 0 14px}
@@ -1799,8 +1830,11 @@ body.shell.night #save.pending{background:var(--night-strong)!important;color:va
    clutter; the planner's strip has its own Fit. */
 body.shell:not([data-page="detail"]) #north,body.shell[data-sheet="closed"] #north{display:none}
 
-/* Every banner is one line: long text ends in an ellipsis (its whole text is the tooltip and what a screen reader reads). */
-#toast{display:flex;align-items:center;justify-content:center;gap:4px;width:max-content}#toast[hidden]{display:none}#toast .toast-text{min-width:0;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}#toast button{flex:none}
+/* Toast advice wraps, including long provider errors and URLs. */
+#toast{display:flex;align-items:center;justify-content:center;gap:4px;width:max-content}#toast[hidden]{display:none}#toast .toast-text{min-width:0;overflow-wrap:anywhere}#toast button{flex:none}
+@media(max-width:699px){
+  .shell #toast{left:calc(12px + env(safe-area-inset-left));right:calc(76px + env(safe-area-inset-right));margin-inline:auto;transform:none;align-items:safe center;max-width:calc(100% - 88px - env(safe-area-inset-left) - env(safe-area-inset-right));bottom:calc(max(min(var(--sheet-visible),50dvh),var(--tabbar-h) + var(--safe-b)) + 20px);max-height:42dvh;overflow:auto}
+}
 .shell .map-hint,.share-notice span,#server-banner [role=status],.drawing-banner>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 #server-banner [role=status]{flex:1}#server-banner [data-retry]{font-size:20px}
 @media(max-width:700px){.drawing-banner>span{width:auto}}
@@ -1888,4 +1922,146 @@ body.night .permit-week button[aria-pressed=true],body.night .permit-book:not(.q
 .entry-date-row{display:flex;align-items:center;gap:10px}.entry-date-row .time-button{margin-left:auto}
 
 .cal-key[hidden]{display:none}
+/* Permit availability as tiles (as on the landing page): each day is a rounded square filled by its state, the chosen
+   day outlined. Colours mix into the panel so they hold in light, dark and night. */
+.calendar-dialog.marked .cal-grid{gap:4px}
+.calendar-dialog.marked .cal-grid button{max-width:none;width:100%;aspect-ratio:auto;height:42px;border-radius:10px;background:color-mix(in srgb,var(--ink) 6%,transparent);font-weight:600}
+.calendar-dialog.marked .cal-grid button[data-mark=open]{background:color-mix(in srgb,#2f9e4e 26%,transparent)}
+.calendar-dialog.marked .cal-grid button[data-mark=few]{background:color-mix(in srgb,#e0a420 34%,transparent)}
+.calendar-dialog.marked .cal-grid button[data-mark=full]{background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--muted)}
+.calendar-dialog.marked .cal-grid button[aria-pressed=true]{color:var(--ink);font-weight:800;box-shadow:inset 0 0 0 2px var(--ink)}
+.calendar-dialog.marked .cal-grid button[aria-pressed=true]:not([data-mark]){background:color-mix(in srgb,var(--ink) 10%,transparent)}
+.calendar-dialog.marked .cal-grid button.today:not([aria-pressed=true]){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 35%,transparent)}
+.calendar-dialog.marked .cal-grid button.past{background:transparent}
+.calendar-dialog.marked .cal-grid button::after,.calendar-dialog.marked .cal-grid.loading button:not(.past)::after{display:none}
+.calendar-dialog.marked .cal-grid.loading button:not(.past){animation:cal-pulse .9s ease-in-out infinite alternate}
+.calendar-dialog.marked .cal-key span::before{width:10px;height:10px;border-radius:3px;box-shadow:none}
+.calendar-dialog.marked .cal-key [data-mark=open]::before{background:color-mix(in srgb,#2f9e4e 40%,transparent)}
+.calendar-dialog.marked .cal-key [data-mark=few]::before{background:color-mix(in srgb,#e0a420 50%,transparent)}
+.calendar-dialog.marked .cal-key [data-mark=full]::before{background:color-mix(in srgb,var(--ink) 12%,transparent)}
+@media(prefers-reduced-motion:reduce){.calendar-dialog.marked .cal-grid.loading button{animation:none}}
+/* The permit card's week strip in the same language: a coloured bar under each day, the chosen day outlined. */
+.permit-week button{border:0;background:color-mix(in srgb,var(--ink) 4%,transparent);border-radius:10px;padding:6px 0 13px;min-height:52px}
+.permit-week button[data-mark]::after{left:22%;right:22%;width:auto;height:4px;bottom:5px;margin:0;border-radius:4px;box-shadow:none!important}
+.permit-week button[data-mark=open]::after{background:#5fae73}
+.permit-week button[data-mark=few]::after{background:#d6a13e}
+.permit-week button[data-mark=full]::after{background:color-mix(in srgb,var(--ink) 22%,transparent)}
+.permit-week button[aria-pressed=true]{background:color-mix(in srgb,var(--ink) 8%,transparent);border-color:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.permit-week button[aria-pressed=true] small{color:var(--muted)}
+.permit-week button[data-mark=open][aria-pressed=true]::after{background:#5fae73}
+.permit-week button[data-mark=few][aria-pressed=true]::after{background:#d6a13e}
+.permit-week button[data-mark=full][aria-pressed=true]::after{background:color-mix(in srgb,var(--ink) 22%,transparent)}
+body.night .calendar-dialog.marked .cal-key [data-mark=open]::before,body.night .calendar-dialog.marked .cal-grid button[data-mark=open],body.night .permit-week button[data-mark=open]::after{background:color-mix(in srgb,var(--night-strong) 34%,transparent)!important}
+body.night .calendar-dialog.marked .cal-key [data-mark=few]::before,body.night .calendar-dialog.marked .cal-grid button[data-mark=few],body.night .permit-week button[data-mark=few]::after{background:color-mix(in srgb,var(--night-text) 20%,transparent)!important}
+body.night .calendar-dialog.marked .cal-key [data-mark=full]::before,body.night .calendar-dialog.marked .cal-grid button[data-mark=full],body.night .permit-week button[data-mark=full]::after{background:color-mix(in srgb,var(--night-dim) 14%,transparent)!important}
+body.night .permit-week button[aria-pressed=true]{background:color-mix(in srgb,var(--night-text) 10%,transparent)!important;color:var(--night-text)!important;box-shadow:inset 0 0 0 2px var(--night-text)!important}
+body.night .permit-week button[data-mark=open]::after{background:var(--night-strong)!important}
+body.night .permit-week button[data-mark=few]::after{background:color-mix(in srgb,var(--night-text) 55%,transparent)!important}
+body.night .permit-week button[data-mark=full]::after{background:color-mix(in srgb,var(--night-dim) 28%,transparent)!important}
+/* Dark mode keeps the availability colours (dark.css, generated from the night rules above, would grey them). */
+body.shell.dark .calendar-dialog.marked .cal-key [data-mark=open]::before,body.shell.dark .calendar-dialog.marked .cal-grid button[data-mark=open]{background:color-mix(in srgb,#3fbf63 32%,transparent)!important}
+body.shell.dark .calendar-dialog.marked .cal-key [data-mark=few]::before,body.shell.dark .calendar-dialog.marked .cal-grid button[data-mark=few]{background:color-mix(in srgb,#e8ad2c 36%,transparent)!important}
+body.shell.dark .calendar-dialog.marked .cal-key [data-mark=full]::before,body.shell.dark .calendar-dialog.marked .cal-grid button[data-mark=full]{background:color-mix(in srgb,var(--ink) 8%,transparent)!important}
+body.shell.dark .permit-week button[data-mark=open]::after{background:#5fbf78!important}
+body.shell.dark .permit-week button[data-mark=few]::after{background:#e0a83f!important}
+body.shell.dark .permit-week button[data-mark=full]::after{background:color-mix(in srgb,var(--ink) 30%,transparent)!important}
 @media(pointer:coarse){.calendar-dialog{box-sizing:border-box;width:min(380px,100vw);max-width:100vw;padding-inline:clamp(4px,calc((100vw - 308px)/2),18px)}.cal-nav,.cal-grid button{width:44px;height:44px}.cal-time input{min-height:44px}}
+
+/* Unchecked water points (poi-info.js): a plain amber note above the details. */
+.poi-warning{margin:0 0 10px;padding:9px 11px;border-radius:12px;background:#fbeed2;color:#6b4a12;font-size:13px;line-height:1.35}
+body.night .poi-warning{background:var(--night-raised)!important;color:var(--night-text)!important}
+
+/* Days that cannot be chosen: past days, and full days (a tap shows "Full" and the watch action instead). */
+.cal-grid button:disabled,.cal-grid button[aria-disabled=true]{cursor:default}
+.cal-grid button:disabled{opacity:.55}
+.cal-key .cal-pick .cal-full-action{display:block;margin-top:8px;width:100%;min-height:40px;border-radius:12px;border:1px solid var(--line,#d9ded3);background:var(--paper);color:var(--ink);font:600 14px 'DM Sans',system-ui,sans-serif}
+.permit-week button:disabled{cursor:default}
+/* Toolbar tools are icons; each shows its name as a tooltip on hover or keyboard focus, beside the bar so it never
+   changes size. The drawing tool's tip is its current mode (shell.js). */
+.shell .tools-bar .mode-tool{width:44px;padding:0;gap:0;justify-content:center;border-color:transparent;background:none}
+.shell .tools-bar .mode-tool>span:not(#mode-tool-icon){display:none}
+.shell .tools-bar button[data-tip]{position:relative}
+.shell .tools-bar button[data-tip]::before{content:attr(data-tip);display:none;position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%);z-index:5;
+  padding:5px 10px;border-radius:999px;background:var(--paper);border:1px solid var(--line);box-shadow:0 4px 14px #0002;color:var(--pine);font:650 13px 'DM Sans',system-ui,sans-serif;white-space:nowrap;pointer-events:none}
+@media (hover:hover){.shell .tools-bar button[data-tip]:hover::before{display:block}}
+.shell .tools-bar button[data-tip]:focus-visible::before{display:block}
+/* The permit entry point: a trailhead post; a tap opens its details (a popup on the flat map, a card in 3D). */
+.entry-post{background:none;border:0;padding:0;cursor:pointer;filter:drop-shadow(0 1px 1px #0005)}
+.entry-post svg{display:block}
+.entry-post-3d{position:relative;transform:translateY(-16px)}
+.entry-post-card{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);width:min(260px,70vw);padding:10px 12px;border-radius:14px;background:var(--paper);color:var(--ink);box-shadow:0 10px 30px #0004;text-align:left;cursor:auto;font:400 13px 'DM Sans',system-ui,sans-serif}
+/* The detail pane's bottom bar runs edge to edge: its side margins match the pane's own padding (16 px on desktop, 20 px
+   plus the safe area on phones), so it never makes the pane scroll sideways. */
+.shell #detail-body .detail-actions{margin-left:calc(-20px - env(safe-area-inset-left));margin-right:calc(-20px - env(safe-area-inset-right))}
+@media(min-width:700px){.shell #detail-body .detail-actions{margin-left:-16px;margin-right:-16px}}
+/* A permit entrance's page text: paragraphs, the agency map to download, and Need to know. */
+.recgov-card .recgov-about p{margin:6px 0;line-height:1.45}
+.recgov-card .recgov-map{display:block;margin:10px 0;padding:9px 12px;border-radius:12px;background:var(--pine);color:#fff!important;text-align:center;font-weight:650;text-decoration:none}
+.recgov-card .recgov-notes{margin:10px 0 6px;padding-top:8px;border-top:1px solid var(--line)}
+.recgov-card .recgov-notes h4{margin:0 0 4px;font-size:14px}
+.recgov-card .recgov-notes p{margin:4px 0}
+.recgov-card .recgov-notes ul{margin:4px 0 0;padding-left:18px}.recgov-card .recgov-notes li{margin:3px 0;line-height:1.4}
+.entry-post-card{animation:entry-card-in .16s ease-out}.entry-post-card.closing{opacity:0;transition:opacity .18s ease-in}
+@keyframes entry-card-in{from{opacity:0;transform:translate(-50%,4px)}to{opacity:1;transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.entry-post-card{animation:none}.entry-post-card.closing{transition:none}}
+/* Entrance cards in a popup or the 3D card scroll inside a capped height (the guide text can be long). */
+.entry-post-card{max-height:min(60vh,440px);overflow-y:auto;overscroll-behavior:contain}
+.leaflet-popup-content .recgov-card,.maplibregl-popup-content .recgov-card{max-height:min(55vh,420px);overflow-y:auto;overscroll-behavior:contain}
+/* Not yet released (Recreation.gov's NR): a tan dashed tile; the key's i explains it. */
+.calendar-dialog.marked .cal-grid button[data-mark=nr]{background:color-mix(in srgb,#c9a96e 18%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,#a8864a 45%,transparent);color:var(--ink)}
+.calendar-dialog.marked .cal-grid button[data-mark=nr][aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--ink)}
+.calendar-dialog.marked .cal-key [data-mark=nr]::before{background:color-mix(in srgb,#c9a96e 30%,transparent);box-shadow:inset 0 0 0 1px #a8864a}
+.cal-key .cal-info{display:inline-grid;place-items:center;width:24px;height:24px;margin:-4px 0 -4px 2px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.cal-key .cal-info:hover,.cal-key .cal-info[aria-expanded=true]{color:var(--ink)}
+.cal-key .cal-info svg{display:block}
+.cal-key .cal-info-text{flex-basis:100%;font-size:12px;line-height:1.4;color:var(--ink);margin:2px 0 4px}
+.permit-week button[data-mark=nr]::after{background:color-mix(in srgb,#c9a96e 70%,transparent)}
+.permit-count.is-nr{color:var(--muted)}
+/* The four key entries and the info icon on one row. */
+.cal-key{column-gap:9px;font-size:11.5px}
+.cal-key>span{white-space:nowrap;gap:4px}
+.cal-key .cal-info{width:20px;height:20px;margin:-3px 0 -3px 0}
+.cal-key .cal-info svg{width:15px;height:15px}
+/* On every screen the detail pane ends at its action bar: no bottom padding for content to show through beneath it. */
+body.shell[data-page="detail"] .sheet-body{padding-bottom:0}
+/* When a route's details are shorter than the pane, the page still fills it and the action bar sits at the bottom. */
+body.shell[data-page="detail"] .sheet-body{display:flex;flex-direction:column}
+body.shell[data-page="detail"] .sheet-body>.sheet-page:not([hidden]){flex:1 0 auto;display:flex;flex-direction:column}
+body.shell[data-page="detail"] #detail-body{flex:1 0 auto;display:flex;flex-direction:column}
+body.shell[data-page="detail"] #detail-body>*{flex:none}
+body.shell[data-page="detail"] #detail-body .detail-actions{margin-top:auto}
+
+/* An active hike on the map: no planning tools (create, draw, measure, search), only what a hike needs. */
+body.shell.recording .map-search,body.shell.recording .fab-column.top .tools-bar{display:none}
+/* Phones, pane closed: the right-hand buttons end level with the round menu (red while recording) button, and the
+   map credits mirror the scale bar (same inset and height, the opposite corner), quiet text with no background. */
+@media(max-width:699px){
+  body.shell[data-sheet="closed"]:not(.tabs-open) .fab-column.bottom{bottom:calc(26px + var(--safe-b))}
+  body.shell[data-sheet="closed"]:not(.tabs-open) :is(#map,#map3d) .maplibregl-ctrl-bottom-right{left:max(22px,env(safe-area-inset-left));bottom:max(0px,calc(var(--safe-b) - 18px))}
+  body.shell[data-sheet="closed"]:not(.tabs-open) :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{background:transparent;color:var(--ink);opacity:.5;padding:2px 0;text-shadow:0 0 3px var(--paper),0 0 3px var(--paper)}
+}
+
+/* Settings: a device row is a rename button (icon, name, last opened) and a remove ×. */
+.shell .device-row{padding:0 8px 0 16px!important}
+.shell .device-row .device-name{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:12px 0;background:none;border:0;text-align:left;color:var(--ink)}
+.shell .device-row .set-label{display:flex;flex-direction:column}.shell .device-row .set-label small{font-weight:400;color:var(--muted);font-size:13px}
+.shell .device-row .device-remove{width:44px;height:44px;flex:none;border-radius:50%;background:none;border:0;color:var(--muted);font-size:22px}
+.shell .device-row .device-remove:hover{background:#0000000d}
+.send-menu .send-manage{display:block;width:100%;margin-top:4px;padding:10px 12px;border:0;border-top:1px solid var(--line);background:none;text-align:left;font-weight:600;color:var(--pine)}
+body.dark .send-menu .send-manage{color:#9fd4b0}
+/* Devices: a bar with Select, and in select mode All / Not opened this month / Remove (n) / Done; rows get a check. */
+.shell .device-bar{gap:8px;flex-wrap:wrap;min-height:48px}
+.shell .device-bar .set-label{font-size:14px!important;font-weight:600;color:var(--muted)!important}
+.shell .device-action{border:0;background:none;padding:8px 6px;font-weight:600;color:var(--pine);font-size:14px}
+.shell .device-action.danger{color:#c0392b}.shell .device-action:disabled{opacity:.4}
+.shell .device-check{width:22px;height:22px;flex:none;border-radius:50%;border:2px solid var(--muted)}
+.shell .device-row.picked .device-check{border-color:var(--pine);background:var(--pine) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7'/%3E%3C/svg%3E") center/14px no-repeat}
+.shell .device-row.picked{background:#2f7d4a12}
+body.dark .shell .device-action,body.dark .device-action{color:#9fd4b0}
+/* Your color: the chosen swatch, and a small palette popover under it on tap (every screen size). */
+.color-pick{position:relative;flex:none}
+.color-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:50;display:grid!important;grid-template-columns:repeat(4,40px);gap:10px;padding:12px;border-radius:16px;background:var(--paper);box-shadow:0 10px 30px #0f2b2233,0 1px 3px #0f2b221a}
+.color-pop[hidden]{display:none!important}
+.color-pop .color-swatch{width:40px;height:40px}
+body.dark .color-pop{background:#1f2622}body.night .color-pop{background:var(--night-surface)}
+.shell .set-group:has(#my-color){overflow:visible}

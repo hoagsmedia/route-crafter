@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import WatchConnectivity
 import CoreLocation
 import WatchKit
 
@@ -25,7 +26,7 @@ import WatchKit
         let status: RecordingState.Phase = phase == .starting || phase == .running ? .running : phase == .paused ? .paused : .ended
         return RecordingState(device: .watch, workoutSessionUUID: backup.workoutSessionUUID, alternateSession: backup.phoneSession,
                               watchHealth: healthStatus, phase: status,
-                              routeId: backup.routeId, routeName: backup.routeName, started: (started ?? backup.start).timeIntervalSince1970,
+                              routeId: backup.routeId, routeName: backup.routeName, turnaround: backup.turnaround, started: (started ?? backup.start).timeIntervalSince1970,
                               elapsed: elapsed(at: .now), distance: covered, gain: climb)
     }
     var healthStatus: RecordingState.WatchHealth? {
@@ -38,7 +39,6 @@ import WatchKit
     }
     @Published private(set) var heartRate = 0.0
     @Published private(set) var energy = 0.0
-    @Published private(set) var distance = 0.0
     @Published private(set) var climb = 0.0
     /// Metres from the route while off it.
     @Published private(set) var offBy: Double?
@@ -67,7 +67,7 @@ import WatchKit
     private var lap = PaceState.Lap()
     /// The ground covered fix to fix, and the part of it (and the time) spent actually moving: pace without the stops.
     @Published private(set) var path = 0.0
-    @Published private(set) var moving = (metres: 0.0, seconds: 0.0)
+    @Published private(set) var movingSeconds = 0.0
     @Published private(set) var verticalRate: Double?
     // A bounded overlay; the backup retains the entire track independently.
     private(set) var breadcrumb: [Wireframe.BreadcrumbLeg] = []
@@ -77,11 +77,11 @@ import WatchKit
     private static let paceAfter = 200.0, lowBattery: Float = 0.2, checkEvery: TimeInterval = 30, usualGap = 15.0, saverGap = 90.0
     /// The time left at your moving pace (stops not counted); nil without a route or before a pace is known.
     var timeLeft: TimeInterval? {
-        guard let line, moving.metres >= Self.paceAfter else { return nil }
-        return max(0, line.length - progress) * moving.seconds / moving.metres
+        guard let line, covered >= Self.paceAfter, movingSeconds > 0 else { return nil }
+        return max(0, line.length - progress) * movingSeconds / covered
     }
-    /// The distance walked: Health's figure, or the fixes' own when Health has none.
-    var covered: Double { distance > 0 ? distance : path }
+    /// The distance walked: accepted GPS legs, reset at every pause.
+    var covered: Double { path }
     /// "Sunset 4:52 PM: turn back by 3:10 PM to finish in daylight", once the time left runs past sunset.
     @Published private(set) var sunsetNote: String?
     private var sunset: Date?, sunsetAsked = Date.distantPast, sunsetWarned = false, checked = Date.distantPast
@@ -93,6 +93,9 @@ import WatchKit
     @Published private(set) var saver = false
     static let saverKey = WatchPreferences.saverKey
     /// The last hike reached Apple Health (its details may be unreadable until the Watch is unlocked).
+    @Published private(set) var finishedBackupName: String?
+    var finishedBackup: URL? { finishedBackupName.map { Self.folder.appendingPathComponent($0) } }
+    @Published private(set) var retryMessage: String?
     @Published private(set) var saved = false
     @Published private(set) var duration: TimeInterval = 0
     /// Tracks kept on the Watch whose save did not complete.
@@ -119,15 +122,27 @@ import WatchKit
     /// Metres along the route you have reached (never goes back): what is left is line.length - progress.
     @Published private(set) var progress = 0.0
     private var turn: CLLocation?
-    private var straying = Straying(), turned = false
+    private var turnAlong: Double?
+    private var straying = Straying()
+    /// Past the turnaround: an out & back's, or where you turned round (`turnAround`).
+    @Published private(set) var turned = false
+    /// Walking back along the route you came by: asked "Turning around?" (with a tap on the wrist).
+    @Published private(set) var askTurn = false
+    private var reversal = Reversal()
+    /// Keep the original beside the track. Recovery folds it at the saved distance along this path.
+    private var plannedRoute: WatchRoute?
     private var runningSince = Date.distantPast
-    private var climbRef: Double?
+    private let altimeter = HikingAltimeter()
+    private var walked = WalkedTrack()
+    private var lastAnchorTime: Date?
     private var dryStart: Date?
     private var backup = TrackBackup()
     private var lastBackup = Date.distantPast
     /// Asking HealthKit for a workout to carry on (it may also hand one back a little later, by itself).
     private var recovering = false
-    @Published private(set) var savingBackups = Set<URL>()
+    // HealthKit can deliver historical transitions after reattaching the delegate.
+    private var phaseHapticsAfter = Date.distantPast
+    @Published private(set) var savingBackups = Set<String>()
     /// The track shelved when HealthKit said there was no workout, should one turn up after all; and a hike whose unreadable backup could not be moved aside
     /// (it writes none, rather than write over it).
     private var shelved: URL?, backupBlocked = false
@@ -228,7 +243,7 @@ import WatchKit
     }
 
     private func beganRunning() {
-        location.startUpdatingLocation()
+        altimeter.start(); location.startUpdatingLocation()
         phase = .running
         completePhaseChange()
         RecordingLink.shared.reconcileCurrent()
@@ -245,8 +260,9 @@ import WatchKit
             backup.routeId = id
             if let name = state.routeName { backup.routeName = name }
             if route?.id != id {
+                backup.turnaround = nil; backup.turnaroundAlong = nil
                 setRoute(routes.first { $0.id == id })
-                progress = 0; joined = false; turned = false; straying = Straying(); offBy = nil
+                progress = 0; joined = false; turned = false; askTurn = false; reversal = Reversal(); straying = Straying(); offBy = nil
                 if session != nil { writeRoute() }
             }
         }
@@ -255,16 +271,25 @@ import WatchKit
 
     /// The route is part of the workout (a series of its builder), so finishing the workout saves it too.
     private func attach(_ session: HKWorkoutSession, _ builder: HKLiveWorkoutBuilder) {
+        builder.dataSource?.disableCollection(for: HKQuantityType(.distanceWalkingRunning))
         session.delegate = self; builder.delegate = self
         self.session = session; self.builder = builder
         routeBuilder = builder.seriesBuilder(for: HKSeriesType.workoutRoute()) as? HKWorkoutRouteBuilder
     }
 
     private func setRoute(_ route: WatchRoute?) {
+        plannedRoute = route
+        installRoute(route)
+        if let point = backup.turnaround { fold(at: point, along: backup.turnaroundAlong) }
+    }
+
+    private func installRoute(_ route: WatchRoute?) {
         self.route = route
         line = route.flatMap { RouteLine($0.coordinates) }
-        // An out & back turns round half way along (one definition, here and where progress is capped).
-        turn = route?.outAndBack == true ? line.map { $0.point(at: $0.length / 2) }.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) } : nil
+        let apex = route?.turnaround.flatMap(WatchRoute.coordinate) ?? line.map { $0.point(at: $0.length / 2) }
+        turn = route?.outAndBack == true ? apex.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) } : nil
+        turnAlong = turn.flatMap { line?.nearest($0.coordinate).along }
+
     }
 
     /// Keep the chosen path for the duration of a hike, including recovery. A later download
@@ -272,15 +297,20 @@ import WatchKit
     func refreshRoute(from routes: [WatchRoute]) {
         if route == nil, let id = backup.routeId, let next = routes.first(where: { $0.id == id }), phase != .idle {
             setRoute(next)
-            if session != nil { writeRoute() }
+            if session != nil {
+                writeRoute()
+                if backup.turnaroundAlong != nil { writeBackup() }
+            }
             return
         }
-        guard let route, let next = routes.first(where: { $0.id == route.id }),
+        guard let route = plannedRoute, let next = routes.first(where: { $0.id == route.id }),
               next.samePath(as: route), next != route else { return }
         var updated = next
         updated.terrain = next.terrain ?? route.terrain
         updated.profile = next.profile ?? route.profile
-        self.route = updated
+        let reached = progress
+        setRoute(updated)
+        progress = reached
         backup.routeName = next.name; writeRoute()
     }
 
@@ -333,6 +363,9 @@ import WatchKit
                     if self.backup.workoutSessionUUID == nil { self.backup.workoutSessionUUID = UUID() }
                     self.started = saved.start
                     let routes = PhoneLink.savedRoutes(), kept = (try? Data(contentsOf: Self.routeURL)).flatMap { try? JSONDecoder().decode(WatchRoute.self, from: $0) }
+                    if saved.turnaround != nil, saved.turnaroundAlong == nil, let state = saved.state {
+                        self.progress = state.progress; self.joined = state.joined
+                    }
                     self.setRoute(kept.flatMap { $0.id == saved.routeId ? $0 : nil } ?? saved.route ?? routes.first { $0.id == saved.routeId })
                     self.refreshRoute(from: routes)
                     let recent = saved.fixes.suffix(Self.breadcrumbLimit + 1)
@@ -341,15 +374,20 @@ import WatchKit
                     }
                     self.here = saved.fixes.last?.location
                     if let state = saved.state {
-                        self.climb = state.climb; self.climbRef = state.climbRef
-                        self.progress = state.progress; self.joined = state.joined; self.turned = state.turned
+                        self.climb = state.climb
+                        // A peer's turn can reach the backup before the route download does.
+                        if saved.turnaround == nil || state.turned {
+                            self.progress = state.progress; self.joined = state.joined; self.turned = state.turned
+                        }
                         self.straying = state.straying; self.offBy = state.straying.off
-                        if let pace = state.pace { self.laps = pace.laps; self.lap = pace.lap; self.path = pace.path; self.moving = (pace.movingMetres, pace.movingSeconds); self.sunsetWarned = pace.sunsetWarned }
+                        if let pace = state.pace { self.laps = pace.laps; self.lap = pace.lap; self.path = pace.path; self.movingSeconds = pace.movingSeconds; self.sunsetWarned = pace.sunsetWarned }
                     } else {
                         // Older backups only have fixes. Reconstruct guidance without playing historical alerts.
-                        for fix in saved.fixes { self.addClimb(fix.alt); self.follow(fix.location, notify: false) }
+                        for fix in saved.fixes { self.follow(fix.location, notify: false) }
                     }
                 }
+                self.walked = self.backup.workoutTrack.walked
+                self.path = self.walked.metres; self.climb = self.walked.climb.total
                 self.writeBackup()
                 self.updateMetrics(builder)
                 if session.state == .ended {
@@ -360,8 +398,9 @@ import WatchKit
                     await self.finish(at: session.endDate ?? Date())
                     return
                 }
+                self.phaseHapticsAfter = Date()
                 self.phase = session.state == .paused ? .paused : .running
-                if self.phase == .running { self.location.startUpdatingLocation() }
+                if self.phase == .running { self.altimeter.start(); self.location.startUpdatingLocation() }
                 RecordingLink.shared.reconcileCurrent()
             }
         }
@@ -391,19 +430,21 @@ import WatchKit
         if let target, target != phase { requestPhase(target) }
     }
     private func didPause(at date: Date) {
+        if !recovering && date > phaseHapticsAfter { WKInterfaceDevice.current().play(.stop) }
         backup.pauses = (backup.pauses ?? []) + [.init(from: date)]
-        verticalRate = nil; phase = .paused; useCompass(false); straying.pause()
-        location.stopUpdatingLocation(); writeBackup(); completePhaseChange()
+        verticalRate = nil; phase = .paused; useCompass(false); straying.pause(); reversal.reset()
+        altimeter.stop(); location.stopUpdatingLocation(); writeBackup(); completePhaseChange()
     }
     private func didResume(at date: Date) {
+        if !recovering && date > phaseHapticsAfter { WKInterfaceDevice.current().play(.start) }
         if let i = backup.pauses?.indices.last, backup.pauses?[i].to == nil { backup.pauses?[i].to = date; writeBackup() }
-        phase = .running; runningSince = date; climbRef = nil; lastFix = nil; location.startUpdatingLocation(); completePhaseChange()
+        phase = .running; runningSince = date; walked.resume(); lastAnchorTime = nil; lastFix = nil; altimeter.start(); location.startUpdatingLocation(); completePhaseChange()
     }
 
     func discardHike(notifyPeer: Bool = true) {
         guard let state = recordingState, state.phase != .ended, let id = state.workoutSessionUUID else { return }
         if notifyPeer { RecordingLink.shared.sendDiscard(id) }
-        location.stopUpdatingLocation(); useCompass(false)
+        altimeter.stop(); location.stopUpdatingLocation(); useCompass(false)
         session?.end()
         dropDiscarded()
         RecordingLink.shared.backupDiscarded(session: id)
@@ -426,14 +467,14 @@ import WatchKit
             backup.endRequested = true; writeBackup()
             RecordingLink.shared.userControl(.ended)
         }
-        location.stopUpdatingLocation(); useCompass(false)
+        altimeter.stop(); location.stopUpdatingLocation(); useCompass(false)
         if let session { phase = .saving; session.end() }
         else if phase == .starting { dismiss() }
         else { dryStart = nil; phase = .done }
     }
 
     /// Back to the start screen after the summary.
-    func dismiss() { phase = .idle; saved = false; route = nil; here = nil; approximate = nil; heading = nil; striding = false; useCompass(false) }
+    func dismiss() { phase = .idle; saved = false; setRoute(nil); here = nil; approximate = nil; heading = nil; striding = false; useCompass(false) }
     /// Turns the compass on or off (the wireframe view asks for it only while it shows): it costs battery.
     func useCompass(_ on: Bool) {
         let on = on && phase == .running && !saver && CLLocationManager.headingAvailable()
@@ -451,11 +492,12 @@ import WatchKit
 
     private func reset() {
         pendingPhase = nil
-        heartRate = 0; energy = 0; distance = 0; climb = 0; offBy = nil; joined = false; saved = false; duration = 0; error = nil
-        straying = Straying(); turned = false; progress = 0; climbRef = nil
+        finishedBackupName = nil; retryMessage = nil
+        heartRate = 0; energy = 0; climb = 0; offBy = nil; joined = false; saved = false; duration = 0; error = nil
+        straying = Straying(); turned = false; askTurn = false; reversal = Reversal(); progress = 0; walked = WalkedTrack(); lastAnchorTime = nil
         here = nil; approximate = nil; heading = nil; striding = false; backup = TrackBackup(); runningSince = Date()
-        averageHeartRate = 0; restingEnergy = 0; started = Date(); laps = []; lap = PaceState.Lap(); path = 0; moving = (0, 0); lastFix = nil; verticalRate = nil; breadcrumb = []
-        sunsetNote = nil; sunset = nil; sunsetWarned = false; checked = .distantPast; backupBlocked = false; shelved = nil; judgeSaver()
+        averageHeartRate = 0; restingEnergy = 0; started = Date(); laps = []; lap = PaceState.Lap(); path = 0; movingSeconds = 0; lastFix = nil; verticalRate = nil; breadcrumb = []
+        sunsetNote = nil; sunsetHidden = nil; sunset = nil; sunsetWarned = false; checked = .distantPast; backupBlocked = false; shelved = nil; judgeSaver()
     }
 
     // ---- Saving ----
@@ -476,8 +518,15 @@ import WatchKit
         }
         routeWrite = nil
         do {
-            if builder.endDate == nil { try await builder.endCollection(at: end) }
-            var metadata: [String: Any] = [HKMetadataKeyElevationAscended: HKQuantity(unit: .meter(), doubleValue: climb)]
+            if builder.endDate == nil {
+                await addDistance(backup.workoutTrack, to: builder)
+                try await builder.endCollection(at: end)
+            }
+            var metadata: [String: Any] = [:]
+            if let origin = backup.elevationSource {
+                metadata[WatchMetadata.elevationSource] = origin
+                metadata[HKMetadataKeyElevationAscended] = HKQuantity(unit: .meter(), doubleValue: climb)
+            }
             metadata[WatchMetadata.session] = backup.workoutSessionUUID?.uuidString
             metadata[WatchMetadata.phoneSession] = backup.phoneSession?.uuidString
             metadata[HKMetadataKeySyncIdentifier] = "route-crafter-" + (backup.workoutSessionUUID ?? backup.watchTrackID).uuidString
@@ -486,49 +535,88 @@ import WatchKit
             metadata[WatchMetadata.fixCount] = backup.fixes.count
             metadata[WatchMetadata.routeId] = backup.routeId
             metadata[WatchMetadata.routeName] = backup.routeName
+            metadata.merge(Self.weatherMetadata(backup.weather)) { a, _ in a }
             try await builder.addMetadata(metadata)
             duration = builder.elapsedTime(at: end)
             // nil without an error: saved, but unreadable while the Watch is locked.
-            _ = try await builder.finishWorkout()
-            if routeBuilder != nil, (backup.confirmedFixes ?? 0) == backup.fixes.count {
+            let workout = try await builder.finishWorkout()
+            // Fitness draws the map from the route attached to the workout: check Health really has it. Without it the
+            // track is kept and attached just below (as Retry would), so the workout never stays without its map.
+            var routed = routeBuilder != nil && (backup.confirmedFixes ?? 0) == backup.fixes.count
+            if routed, let workout {
+                // The live route can become readable a moment after the workout: look a few times before calling it
+                // missing (attaching a second, recovered route otherwise).
+                for attempt in 0..<4 {
+                    let routes: [HKWorkoutRoute]? = try? await samples(HKSeriesType.workoutRoute(), matching: HKQuery.predicateForObjects(from: workout))
+                    routed = routes.map { !$0.isEmpty } ?? true// unreadable (Watch locked): trust the confirmed writes
+                    if routed || attempt == 3 { break }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            if routed {
                 saved = true
+                WKInterfaceDevice.current().play(.success)
                 if !backupBlocked {
                     try? FileManager.default.removeItem(at: Self.activeURL)
                     try? FileManager.default.removeItem(at: Self.routeURL)
                 }
             } else {
                 backup.inHealth = true
-                error = "Saved, but the GPS route may be incomplete."
             }
         } catch {
-            self.error = "Couldn't save to Apple Health."
+            // The summary shows the save outcome. Leave unrelated recorder errors intact.
+            saved = false
         }
         if !saved {
-            do { try keepFinishedBackup(); error = (error ?? "") + " The track is kept under Unsaved hikes." }
-            catch { self.error = (self.error ?? "") + " Could not archive the GPS track. The active backup was kept." }
+            do { finishedBackupName = try keepFinishedBackup().lastPathComponent }
+            catch { self.error = [self.error, "Could not archive the GPS track."].compactMap { $0 }.joined(separator: " ") }
         }
         if let state = recordingState {
             RecordingLink.shared.finishedOnWatch(state.sessions)
             if saved { for id in Set(state.sessions) { RecordingLink.shared.confirmHealthSave(id) } }
         }
         session = nil; self.builder = nil; routeBuilder = nil; phase = .done
+        // The route did not reach Health with the workout: attach it now from the kept track (Retry stays if this fails).
+        if !saved, let url = finishedBackup { await save(url) }
+    }
+    /// Weather and Humidity for the workout in Apple Health (Fitness shows them).
+    static func weatherMetadata(_ weather: HikeWeather?) -> [String: Any] {
+        guard let weather else { return [:] }
+        var out: [String: Any] = [HKMetadataKeyWeatherTemperature: HKQuantity(unit: .degreeCelsius(), doubleValue: weather.celsius)]
+        if let h = weather.humidity { out[HKMetadataKeyWeatherHumidity] = HKQuantity(unit: .percent(), doubleValue: h / 100) }
+        return out
+    }
+    private var weatherAsked = Date.distantPast
+    /// Asks the iPhone (which asks your server) for the weather where you are, once it has a fix; again every five
+    /// minutes until it has an answer.
+    private func askWeather(_ fix: CLLocation) {
+        guard backup.weather == nil, Date().timeIntervalSince(weatherAsked) > 300, WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isReachable else { return }
+        weatherAsked = Date()
+        let hike = backup.start
+        session.sendMessage(["weatherRequest": true, "weatherLat": fix.coordinate.latitude, "weatherLng": fix.coordinate.longitude], replyHandler: { reply in
+            let weather = HikeWeather(current: reply["current"] as? [String: Any])
+            Task { @MainActor in if let weather, self.backup.start == hike, self.backup.weather == nil { self.backup.weather = weather; self.writeBackup() } }
+        }, errorHandler: nil)
     }
 
-    private func keepFinishedBackup() throws {
+    private func keepFinishedBackup() throws -> URL {
         // Write all fixes before moving the active file. An older unreadable active file belongs to another recovery.
         if backupBlocked {
             let url = Self.folder.appendingPathComponent("unsaved-" + UUID().uuidString + ".json")
             try JSONEncoder().encode(backup).write(to: url, options: .atomic)
             refreshUnsaved()
+            return url
         } else {
             try JSONEncoder().encode(backup).write(to: Self.activeURL, options: .atomic)
-            try archiveActive()
+            return try archiveActive()
         }
     }
 
     /// Removes a track kept on the Watch (one that cannot be read, or that Health already has).
     func discard(_ url: URL) {
-        guard !savingBackups.contains(url) else { return }
+        guard !savingBackups.contains(url.lastPathComponent) else { return }
         let track = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(TrackBackup.self, from: $0) }
         do {
             try FileManager.default.removeItem(at: url)
@@ -540,8 +628,10 @@ import WatchKit
 
     /// Saves a track kept on the Watch as a hiking workout with its route.
     func save(_ url: URL) async {
-        guard savingBackups.insert(url).inserted else { return }
-        defer { savingBackups.remove(url); refreshUnsaved() }
+        let name = url.lastPathComponent
+        guard savingBackups.insert(name).inserted else { return }
+        if finishedBackupName == name { retryMessage = nil }
+        defer { savingBackups.remove(name); refreshUnsaved() }
         do {
             guard var track = try? JSONDecoder().decode(TrackBackup.self, from: Data(contentsOf: url)) else { throw Failure("This track cannot be read") }
             if track.workoutSessionUUID == nil { track.workoutSessionUUID = UUID() }
@@ -577,13 +667,20 @@ import WatchKit
                      HKWorkoutEvent(type: .resume, dateInterval: DateInterval(start: min(pause.to ?? last.timestamp, last.timestamp), duration: 0), metadata: nil)]
                 }
                 if !events.isEmpty { try await builder.addWorkoutEvents(events) }
+                let measured = track.workoutTrack
+                await addDistance(measured, to: builder)
                 try await builder.endCollection(at: last.timestamp)
                 var metadata: [String: Any] = [WatchMetadata.watchTrack: track.watchTrackID.uuidString, WatchMetadata.fixCount: fixes.count,
                                                HKMetadataKeySyncIdentifier: "route-crafter-" + (track.workoutSessionUUID ?? track.watchTrackID).uuidString,
                                                HKMetadataKeySyncVersion: 1]
+                if let origin = track.elevationSource {
+                    metadata[WatchMetadata.elevationSource] = origin
+                    metadata[HKMetadataKeyElevationAscended] = HKQuantity(unit: .meter(), doubleValue: measured.walked.climb.total)
+                }
                 metadata[WatchMetadata.session] = track.workoutSessionUUID?.uuidString
                 metadata[WatchMetadata.phoneSession] = track.phoneSession?.uuidString
                 if let id = track.routeId, let name = track.routeName { metadata[WatchMetadata.routeId] = id; metadata[WatchMetadata.routeName] = name }
+                metadata.merge(Self.weatherMetadata(track.weather)) { a, _ in a }
                 try await builder.addMetadata(metadata)
                 let finished = try await builder.finishWorkout()
                 track.inHealth = true
@@ -603,8 +700,16 @@ import WatchKit
             }
             if let id = track.workoutSessionUUID { RecordingLink.shared.backupSaved(session: id, workoutSession: workout.metadata?[WatchMetadata.session] as? String) }
             try FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: Self.route(of: url))
-        } catch let failure as Failure { self.error = "Not saved yet: \(failure.message)." }
-        catch { self.error = "Not saved yet. The track stays on this Watch." }
+            if phase == .done, finishedBackupName == name {
+                saved = true
+                finishedBackupName = nil
+            }
+            WKInterfaceDevice.current().play(.success)
+        } catch {
+            let message = (error as? Failure).map { "\($0.message)." } ?? "Couldn’t save to Apple Health."
+            if phase == .done, finishedBackupName == name { retryMessage = message }
+            else { self.error = message }
+        }
     }
 
     private func samples<T: HKSample>(_ type: HKSampleType, matching predicate: NSPredicate) async throws -> [T] {
@@ -620,8 +725,8 @@ import WatchKit
     private func writeBackup() {
         // A dry run (simulator checks) records nothing, so it keeps nothing either.
         guard dryStart == nil, session != nil, !backupBlocked else { return }
-        backup.state = .init(climb: climb, climbRef: climbRef, progress: progress, joined: joined, turned: turned, straying: straying,
-                             pace: .init(laps: laps, lap: lap, path: path, movingMetres: moving.metres, movingSeconds: moving.seconds, sunsetWarned: sunsetWarned))
+        backup.state = .init(climb: climb, climbRef: walked.climb.reference, progress: progress, joined: joined, turned: turned, straying: straying,
+                             pace: .init(laps: laps, lap: lap, path: path, movingSeconds: movingSeconds, sunsetWarned: sunsetWarned))
         do {
             try JSONEncoder().encode(backup).write(to: Self.activeURL, options: .atomic)
             lastBackup = Date()
@@ -631,7 +736,7 @@ import WatchKit
     /// bigger than the track's regular backups need to carry.
     private func writeRoute() {
         guard !backupBlocked else { return }
-        guard dryStart == nil, session != nil, let route, let data = try? JSONEncoder().encode(route) else { try? FileManager.default.removeItem(at: Self.routeURL); return }
+        guard dryStart == nil, session != nil, let plannedRoute, let data = try? JSONEncoder().encode(plannedRoute) else { try? FileManager.default.removeItem(at: Self.routeURL); return }
         try? data.write(to: Self.routeURL, options: .atomic)
     }
     /// The active track becomes an unsaved hike (kept, listed on the start screen); returns where it went. Its route
@@ -660,16 +765,19 @@ import WatchKit
         // Starting at the car park away from the trail is not "off route": alerts begin once you have joined it.
         if d <= RouteLine.joinWithin {
             joined = true
-            let halfway = route?.outAndBack == true ? line.length / 2 : nil
+            let halfway = turnAlong
             if let ahead = line.progress(fix.coordinate, from: progress, within: RouteLine.joinWithin, through: turned ? line.length : halfway ?? line.length) {
                 progress = max(progress, ahead)
             }
             if let halfway, !turned, progress >= halfway * 0.8,
                (turn.map { fix.distance(from: $0) <= RouteLine.turnRadius } ?? (halfway - progress <= RouteLine.turnRadius)) {
-                turned = true
+                turned = true; askTurn = false; reversal.reset()
                 if notify { WKInterfaceDevice.current().play(.notification) }
             }
-        }
+            if notify, canTurnAround, !askTurn, reversal.shouldAsk(fix, on: line, progress: progress) {
+                askTurn = true; WKInterfaceDevice.current().play(.notification)
+            }
+        } else { reversal.reset() }
         guard joined else { return }
         // A tap on the wrist on leaving the route and, ever more rarely, while you stay off it; none on coming back.
         let event = straying.update(d, fix: fix)
@@ -681,7 +789,46 @@ import WatchKit
         offBy = straying.off
     }
 
+    var canTurnAround: Bool {
+        guard let line, joined, !turned, phase == .running || phase == .paused else { return false }
+        return Reversal.possible(progress: progress, end: route?.outAndBack == true ? line.length / 2 : line.length)
+    }
+    func declineTurn() { askTurn = false; reversal.reset(); reversal.declinedAt = progress }
+
+    func turnAround() {
+        guard canTurnAround, let line else { return }
+        applyTurnaround(TurnaroundPoint(line.point(at: progress), fraction: progress / line.length), along: progress)
+        WKInterfaceDevice.current().play(.success)
+    }
+
+    func applyTurnaround(_ point: TurnaroundPoint, along: Double? = nil) {
+        guard !turned, backup.turnaround == nil, CLLocationCoordinate2DIsValid(point.coordinate) else { return }
+        // The route download may arrive after the recording summary. Keep the point for setRoute.
+        backup.turnaround = point
+        fold(at: point, along: along)
+        writeBackup(); RecordingLink.shared.publish()
+    }
+
+    private func fold(at point: TurnaroundPoint, along: Double?) {
+        guard var route = plannedRoute, let line else { return }
+        let at = along ?? line.turnaroundAlong(point, near: joined ? progress : nil, through: route.outAndBack ? line.length / 2 : line.length)
+        // A point that cannot fold this route (it maps to its start) is dropped, so the Watch neither claims a turn it
+        // did not make nor blocks its own Turn around.
+        guard let folded = line.folded(at: at) else { backup.turnaround = nil; return }
+        backup.turnaroundAlong = at
+        route.points = folded.points.map { [$0.latitude, $0.longitude] }
+        let tip = line.point(at: at)
+        route.turnaround = [tip.latitude, tip.longitude]; route.outAndBack = true
+        route.profile = nil // Resampled on the folded line from the terrain.
+        route.checkpoints = route.checkpoints.filter { line.nearest($0.coordinate).along <= at + RouteLine.turnRadius }
+        installRoute(route)
+        progress = folded.length / 2
+        if let here, let along = folded.progress(here.coordinate, from: progress, within: RouteLine.joinWithin) { progress = along }
+        joined = true; turned = true; askTurn = false; reversal.reset()
+    }
+
     private func record(_ fixes: [CLLocation]) {
+        if let fix = fixes.last { askWeather(fix) }
         let firstIndex = backup.fixes.count
         backup.fixes.append(contentsOf: fixes.map(TrackBackup.Fix.init))
         if let routeBuilder {
@@ -696,7 +843,20 @@ import WatchKit
             }
         }
         for (i, fix) in fixes.enumerated() {
-            addClimb(fix.verticalAccuracy >= 0 ? fix.altitude : nil)
+            if walked.add(fix.coordinate, altitude: fix.verticalAccuracy >= 0 ? fix.altitude : nil, speed: fix.speed, accuracy: fix.horizontalAccuracy) {
+                let previous = path
+                path = walked.metres; climb = walked.climb.total
+                let now = elapsed(at: fix.timestamp), unit = UnitsChoice.metric ? 1000.0 : 1609.344
+                let interval = lastAnchorTime.map { fix.timestamp.timeIntervalSince($0) } ?? 0
+                if path > previous, interval > 0, interval <= (saver ? Self.saverGap : Self.usualGap) { movingSeconds += interval }
+                while let mark = Splits.advance(path: path, mark: lap.mark, unit: unit), path > previous {
+                    let crossing = max(lap.began, now - interval * min(1, (path - mark) / (path - previous)))
+                    laps.append(Lap(seconds: crossing - lap.began, metres: unit, heartRate: lap.samples > 0 ? lap.beats / lap.samples : 0))
+                    lap = PaceState.Lap(began: crossing, mark: mark)
+                }
+            }
+            // A rest belongs to the lap in progress. Interpolate only the final fix interval.
+            lastAnchorTime = fix.timestamp
             follow(fix)
             if let leg = pace(fix) {
                 backup.fixes[firstIndex + i].drawsFromPrevious = true
@@ -718,19 +878,13 @@ import WatchKit
             verticalRate = nil
             return nil
         }
-        let d = fix.distance(from: last)
+        let d = TrackMath.distance(last.coordinate, fix.coordinate)
         guard d / dt >= 0.4 else { verticalRate = nil; return nil }
         if last.verticalAccuracy >= 0, fix.verticalAccuracy >= 0 {
             let rate = (fix.altitude - last.altitude) / dt
             let weight = 1 - exp(-dt / 30)
             verticalRate = verticalRate.map { $0 + weight * (rate - $0) } ?? rate
         } else { verticalRate = nil }
-        path += d; moving.metres += d; moving.seconds += dt
-        // A lap for each kilometre or mile since the last one (so a change of units mid-hike adds none).
-        let unit = UnitsChoice.metric ? 1000.0 : 1609.344, now = elapsed(at: fix.timestamp)
-        if path - lap.mark >= unit {
-            laps.append(Lap(seconds: now - lap.began, metres: path - lap.mark, heartRate: lap.samples > 0 ? lap.beats / lap.samples : 0)); lap = PaceState.Lap(began: now, mark: path)
-        }
         return .init(from: last.coordinate, to: fix.coordinate)
     }
 
@@ -773,22 +927,36 @@ import WatchKit
         #endif
         if down { sunsetNote = "Sun has set · \(minutes(left)) to finish" }
         else if let sunset, now.addingTimeInterval(left) > sunset {
-            let clock = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }, back = progress * moving.seconds / moving.metres
+            let clock = { (d: Date) in d.formatted(date: .omitted, time: .shortened) }, back = progress * movingSeconds / covered
             let turn = now.addingTimeInterval((sunset.timeIntervalSince(now) - back) / 2)
             if turned || progress > line.length / 2 { sunsetNote = "Sunset \(clock(sunset)): about \(minutes(left - sunset.timeIntervalSince(now))) of dark at this pace" }
             else { sunsetNote = turn > now.addingTimeInterval(60) ? "Sunset \(clock(sunset)): turn back by \(clock(turn)) to finish in daylight" : "Sunset \(clock(sunset)): turn back now to finish in daylight" }
         } else { sunsetNote = nil; return }
+        // Hidden by a tap: it stays hidden until it says something new (turn back, dark ahead, or the sun has set).
+        if let note = sunsetNote, sunsetHidden == Self.sunsetKind(note) { sunsetNote = nil; return }
         // Its own tap (not the turnaround's).
         if !sunsetWarned { sunsetWarned = true; WKInterfaceDevice.current().play(.retry) }
     }
 
-    private func addClimb(_ altitude: Double?) {
-        guard let altitude, (-12_000...100_000).contains(altitude) else { return }
-        if let ref = climbRef {
-            if altitude > ref + 3 { climb += altitude - ref; climbRef = altitude }
-            else if altitude < ref - 3 { climbRef = altitude }
-        } else { climbRef = altitude }
+    private var sunsetHidden: String?
+    private static func sunsetKind(_ note: String) -> String { note.hasPrefix("Sun has set") ? "set" : note.contains("of dark") ? "dark" : "turn" }
+    /// A tap on the sunset note hides it.
+    func hideSunsetNote() { if let note = sunsetNote { sunsetHidden = Self.sunsetKind(note) }; sunsetNote = nil }
+
+    /// Write only distance still missing from this builder when recovering a workout.
+    private func addDistance(_ track: WorkoutTrack, to builder: HKWorkoutBuilder) async {
+        let type = HKQuantityType(.distanceWalkingRunning)
+        let metres = track.walked.metres
+        let existing = builder.statistics(for: type)?.sumQuantity()?.doubleValue(for: .meter()) ?? 0
+        guard metres - existing > 0.001 else { return }
+        let remaining = (metres - existing) / metres
+        let samples = track.intervals.filter { $0.metres > 0 }.map { leg in
+            HKQuantitySample(type: type, quantity: HKQuantity(unit: .meter(), doubleValue: leg.metres * remaining), start: leg.start, end: leg.end)
+        }
+        do { try await builder.addSamples(samples) }
+        catch { NSLog("Optional walking distance samples could not be saved: %@", error.localizedDescription) }
     }
+
 }
 
 private struct Failure: Error { let message: String; init(_ m: String) { message = m } }
@@ -797,7 +965,7 @@ private struct Failure: Error { let message: String; init(_ m: String) { message
 struct PaceState: Codable {
     /// The lap under way: when it began (workout seconds), where (metres of `path`), and its heart-rate samples.
     struct Lap: Codable { var began = 0.0, mark = 0.0, beats = 0.0, samples = 0.0 }
-    var laps: [WorkoutManager.Lap], lap: Lap, path: Double, movingMetres: Double, movingSeconds: Double, sunsetWarned: Bool
+    var laps: [WorkoutManager.Lap], lap: Lap, path: Double, movingSeconds: Double, sunsetWarned: Bool
 }
 
 /// Every GPS fix of the hike in progress, on the Watch's own storage. Reading one back asks only for its fixes: a
@@ -805,13 +973,30 @@ struct PaceState: Codable {
 struct TrackBackup: Encodable {
     struct Fix: Codable {
         var lat: Double, lng: Double, alt: Double?, t: Date, acc: Double
+        var speed: Double?
         var drawsFromPrevious: Bool?
-        init(_ l: CLLocation) { lat = l.coordinate.latitude; lng = l.coordinate.longitude; alt = l.verticalAccuracy >= 0 && l.altitude.isFinite ? l.altitude : nil; t = l.timestamp; acc = l.horizontalAccuracy }
-        var location: CLLocation { CLLocation(coordinate: .init(latitude: lat, longitude: lng), altitude: alt ?? 0, horizontalAccuracy: acc, verticalAccuracy: alt == nil ? -1 : 10, timestamp: t) }
+        init(_ l: CLLocation) { lat = l.coordinate.latitude; lng = l.coordinate.longitude; alt = l.verticalAccuracy >= 0 && l.altitude.isFinite ? l.altitude : nil; t = l.timestamp; acc = l.horizontalAccuracy; speed = l.speed }
+        var location: CLLocation { CLLocation(coordinate: .init(latitude: lat, longitude: lng), altitude: alt ?? 0, horizontalAccuracy: acc, verticalAccuracy: alt == nil ? -1 : 10, course: -1, speed: speed ?? -1, timestamp: t) }
     }
+    /// Replay the stored fixes for recovery, applying the live recorder's movement and pause rules.
+    var workoutTrack: WorkoutTrack {
+        var track = WorkoutTrack(), index = 0
+        let intervals = (pauses ?? []).filter { pause in pause.to.map { $0 > pause.from } ?? true }
+        for fix in fixes {
+            while index < intervals.count, let end = intervals[index].to, fix.t >= end {
+                index += 1; track.resume()
+            }
+            if index < intervals.count && fix.t > intervals[index].from { continue }
+            track.add(fix.location.coordinate, altitude: elevationSource == nil ? nil : fix.alt, at: fix.t, speed: fix.speed, accuracy: fix.acc)
+        }
+        return track
+    }
+    var elevationSource: String?
     var watchTrackID = UUID()
     var workoutSessionUUID: UUID?
     var endRequested: Bool?
+    var turnaround: TurnaroundPoint?, turnaroundAlong: Double?
+    var weather: HikeWeather?
     var phoneSession: UUID?
     var start = Date(), routeId: String? = nil, routeName: String? = nil, fixes: [Fix] = []
     struct State: Codable {
@@ -833,10 +1018,14 @@ extension TrackBackup: Decodable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         self.init(watchTrackID: (try? fields.decode(UUID.self, forKey: .watchTrackID)) ?? UUID(), workoutSessionUUID: try? fields.decode(UUID.self, forKey: .workoutSessionUUID), start: (try? fields.decode(Date.self, forKey: .start)) ?? Date(), routeId: try? fields.decode(String.self, forKey: .routeId), routeName: try? fields.decode(String.self, forKey: .routeName),
                   fixes: try fields.decode([Fix].self, forKey: .fixes))
+        elevationSource = try fields.decodeIfPresent(String.self, forKey: .elevationSource)
+        turnaround = try? fields.decode(TurnaroundPoint.self, forKey: .turnaround)
+        turnaroundAlong = try? fields.decode(Double.self, forKey: .turnaroundAlong)
         endRequested = try? fields.decode(Bool.self, forKey: .endRequested)
         phoneSession = try? fields.decode(UUID.self, forKey: .phoneSession)
         route = try? fields.decode(WatchRoute.self, forKey: .route); state = try? fields.decode(State.self, forKey: .state); confirmedFixes = try? fields.decode(Int.self, forKey: .confirmedFixes); inHealth = try? fields.decode(Bool.self, forKey: .inHealth)
         pauses = try? fields.decode([Pause].self, forKey: .pauses)
+        weather = try? fields.decode(HikeWeather.self, forKey: .weather)
     }
 }
 
@@ -855,7 +1044,7 @@ extension WorkoutManager: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate
                 self.didPause(at: date)
             }
             // Also when watchOS ends it (another workout started): stop GPS and save, at the moment it really ended.
-            case .ended: self.useCompass(false); self.location.stopUpdatingLocation()
+            case .ended: self.useCompass(false); self.altimeter.stop(); self.location.stopUpdatingLocation()
                 if self.backup.endRequested == true, let id = self.backup.workoutSessionUUID, !RecordingLink.shared.isClosed(id) { RecordingLink.shared.userControl(.ended) }
                 self.phase = .saving; await self.finish(at: date)
             default: break
@@ -882,7 +1071,6 @@ extension WorkoutManager: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate
         if let bpm = builder.statistics(for: HKQuantityType(.heartRate))?.averageQuantity()?.doubleValue(for: beats), bpm.isFinite { averageHeartRate = bpm }
         if let kcal = builder.statistics(for: HKQuantityType(.basalEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()), kcal.isFinite { restingEnergy = kcal }
         if let kcal = builder.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()), kcal.isFinite { energy = kcal }
-        if let metres = builder.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.doubleValue(for: .meter()), metres.isFinite { distance = metres }
     }
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let fixes = locations.filter { CLLocationCoordinate2DIsValid($0.coordinate) && $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= 50 && abs($0.timestamp.timeIntervalSinceNow) < 30 }
@@ -901,13 +1089,14 @@ extension WorkoutManager: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate
                 return true
             }
             guard !fixes.isEmpty else { return }
-            #if DEBUG
-            // Simulator checks: `-simAltitude YES` gives each fix the terrain grid's height (the Simulator sends
-            // none), so the climb can be seen to count.
-            if UserDefaults.standard.bool(forKey: "simAltitude"), let grid = self.route?.terrain {
-                fixes = fixes.map { fix in grid.height(fix.coordinate).map { CLLocation(coordinate: fix.coordinate, altitude: $0, horizontalAccuracy: fix.horizontalAccuracy, verticalAccuracy: 5, course: fix.course, courseAccuracy: fix.courseAccuracy, speed: fix.speed, speedAccuracy: fix.speedAccuracy, timestamp: fix.timestamp) } ?? fix }
+            fixes = fixes.map { fix in
+                let grid = self.route?.terrain?.height(fix.coordinate) ?? PhoneLink.shared.terrain?.height(fix.coordinate)
+                let sample = self.altimeter.sample(fix, source: self.backup.elevationSource, terrain: grid)
+                self.backup.elevationSource = sample.source
+                return CLLocation(coordinate: fix.coordinate, altitude: sample.height ?? 0, horizontalAccuracy: fix.horizontalAccuracy,
+                                  verticalAccuracy: sample.height == nil ? -1 : 1, course: fix.course, courseAccuracy: fix.courseAccuracy,
+                                  speed: fix.speed, speedAccuracy: fix.speedAccuracy, timestamp: fix.timestamp)
             }
-            #endif
             if let last = fixes.last {
                 self.here = last
                 PhoneLink.shared.updateTerrain()

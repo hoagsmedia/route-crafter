@@ -140,3 +140,13 @@ test('calendar keeps focus on the chosen day and announces only marks from the m
   assert.equal(parts.get('.cal-note').textContent,'Live');if(last!==today)assert.equal(parts.get('.cal-pick').hidden,true);
   end.onclick();assert.match(parts.get('.cal-pick').textContent,/ · 1 of 8 left$/);assert.equal(parts.get('.cal-pick').hidden,false);
 });
+
+test('hike start omits the device zone and names a remote zone in local words',async()=>{
+  const {scheduleZoneLabel}=await import('../public/schedule.js');
+  assert.equal(scheduleZoneLabel(null,'UTC'),'');
+  assert.equal(scheduleZoneLabel('Unknown/Zone','UTC'),'');
+  assert.equal(scheduleZoneLabel('America/Los_Angeles','America/Los_Angeles'),'');
+  const remote=scheduleZoneLabel('America/Los_Angeles','UTC');
+  assert.ok(remote.length>0);
+  assert.doesNotMatch(remote,/[/_]/);
+});

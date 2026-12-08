@@ -1,14 +1,38 @@
 // Route editor and route detail use the same panel above either map.
 import {recgovCard} from './recgov.js';
+import {formatLength as defaultFormatLength} from './units.js';
 import {openCalendar} from './date-picker.js';
 // Live availability (server.mjs /api/permit-availability, Recreation.gov's own feed): a permit's id from its booking link,
 // one request per permit and month (kept here a few minutes too), and a day's state for the calendar's dots.
+// The booking grid opens on the entry date with ?date=YYYY-MM-DD.
+export const bookingWithDate=(url,date)=>typeof url==='string'&&/^https:\/\/www\.recreation\.gov\/permits\/\d{1,12}\/registration\/detailed-availability$/.test(url)&&typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)?url+'?date='+date:url;
 const permitIdOf=url=>/^https:\/\/www\.recreation\.gov\/permits\/(233262|445860)(?:\/registration\/detailed-availability)?\/?$/.exec(url)?.[1]||'';
 const liveCache=new Map();
 function liveMonth(api,permit,month){const key=permit+'/'+month,hit=liveCache.get(key);if(hit&&Date.now()-hit.at<5*60000)return hit.value;
   if(liveCache.size>=48)liveCache.delete(liveCache.keys().next().value);
   const value=api('permit-availability?permit='+permit+'&month='+month).catch(()=>({}));liveCache.set(key,{at:Date.now(),value});return value;}
-export const dayState=d=>!d?null:d.remaining<=0?'full':d.remaining<=Math.max(2,Math.ceil(d.total*.2))?'few':'open';
+// The next days with spots left at an entrance, from today: months are asked one at a time (each answer is shared
+// and cached), stopping at the first `limit` days or after `months` months. [] when nothing is counted (off, or out of season).
+export async function openDates(api,permit,entrance,today,limit=3,months=7){
+  const out=[];let [y,m]=today.split('-').map(Number);
+  for(let i=0;i<months&&out.length<limit;i++){const month=y+'-'+String(m).padStart(2,'0');
+    const days=(await liveMonth(api,permit,month))?.entrances?.[entrance]?.days;
+    if(days)for(const [date,v] of Object.entries(days).sort(([a],[b])=>a<b?-1:1))if(date>=today&&v.remaining>0&&out.length<limit)out.push({date,...v});
+    if(++m>12){m=1;y++;}}
+  return out;}
+// Why a month of the entry-date calendar has no counts (or only some): not released yet, no quota, or released part way.
+export function monthNote(r,days,month){
+  const [y,m]=month.split('-').map(Number),last=month+'-'+String(new Date(Date.UTC(y,m,0)).getUTCDate()).padStart(2,'0');
+  if(!r.released)return 'Not released yet. Dates open 6 months ahead.';
+  const listed=Object.values(days||{});
+  if(!listed.length&&!r.quota)return 'No quota this month.';
+  if(listed.length&&listed.every(v=>v.nr)){const first=listed.map(v=>v.release).filter(Boolean).sort()[0];return 'Not yet released'+(first?'. Opens '+releaseText(first):'')+'.';}
+  if(r.released<last)return 'Released through '+new Date(r.released+'T12:00Z').toLocaleDateString([],{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'})+'. Later dates open 6 months ahead.';
+  return '';}
+// When a not-yet-released day opens on Recreation.gov, in Pacific time ("Thu, Mar 18, 7 AM").
+export const releaseText=iso=>new Date(iso).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Los_Angeles'}).replace(':00','');
+export const dayText=v=>v.nr?'Not yet released'+(v.release?' · opens '+releaseText(v.release):''):v.remaining>0?v.remaining+' of '+v.total+' left':'Full';
+export const dayState=d=>!d?null:d.nr?'nr':d.remaining<=0?'full':d.remaining<=Math.max(2,Math.ceil(d.total*.2))?'few':'open';
 // Entry dates are Pacific civil dates (both supported permits are in California).
 const pacificDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'});
 const civil=(date,options)=>new Date(date).toLocaleDateString([],{timeZone:'UTC',...options});
@@ -40,7 +64,10 @@ export function syncFullWatch(api,route,permit,entrance,checkedAt){
   if(!route.id||!route.updatedAt||route.sharedBy||route.grantId||!route.entryDate)return;
   let sent=watchSent.get(route);if(sent?.version!==route.updatedAt)watchSent.set(route,sent={version:route.updatedAt,keys:new Map()});
   const key=[permit,entrance,route.entryDate].join('/'),had=sent.keys.get(key);if(had?.at===checkedAt)return had.job;
-  const job=api('permit-watch','PUT',{route:route.id,permit,entrance,date:route.entryDate,updatedAt:route.updatedAt}).then(r=>r?.watching===true)
+  const job=api('permit-watch','PUT',{route:route.id,permit,entrance,date:route.entryDate,updatedAt:route.updatedAt}).then(r=>{
+    if(r?.watching===true)globalThis.webkit?.messageHandlers?.routecrafter?.postMessage({type:'permitWatch'});
+    return r?.watching===true;
+  })
     .catch(()=>{if(sent.keys.get(key)?.job===job)sent.keys.delete(key);return false;});
   sent.keys.set(key,{at:checkedAt,job});return job;
 }
@@ -97,16 +124,22 @@ function privateNote(api,routeId,item){
   };return box;
 }
 
-export function permitsAccordion(state,{route,trip,onChange,onEdit,open,api,watchSaved=true}){
+export function permitsAccordion(state,{route,trip,formatLength=defaultFormatLength,onChange,onEdit,open,api,watchSaved=true}){
   const items=state.items||[],needed=items.filter(i=>i.need==='needed').length,check=items.length-needed;
   const noWild=state.sources?.wilderness===false,noEntry=state.sources?.recgov===false,partial=noWild||noEntry;
-  const sum=state.loading?'Checking…':state.failed?'Unavailable right now':(needed?needed+' permit'+(needed===1?'':'s')+' to get'+(check?' · '+check+' to check':''):check?check+' to check':partial?'':'None found')+
-    (partial?(items.length?' · ':'')+'Incomplete check':'');
+  const counts=[needed&&needed+' needed',check&&check+' may be needed'].filter(Boolean);
+  if(partial)counts.push('Incomplete check');
+  const sum=state.loading?'Checking…':state.failed?'Unavailable right now':counts.join(' · ')||'None found';
   const summary=el('summary',{},el('span',{className:'permits-title',textContent:'Permits'}),el('span',{className:'permits-sum'+(needed?' needed':''),textContent:sum}));
-  const seg=el('div',{className:'segmented permits-trip',role:'group'});seg.setAttribute('aria-label','Trip length');
-  for(const [v,label] of [['day','Day hike'],['overnight','Overnight']]){const b=button(label,()=>onChange('trip',v));b.disabled=!onChange;
-    b.classList.toggle('selected',trip===v);b.setAttribute('aria-pressed',String(trip===v));seg.append(b);}
-  const body=el('div',{className:'permits-body'},el('div',{className:'permit-controls'},seg,route.trip?null:el('small',{textContent:'Estimated from distance'})));
+  let tripControl;
+  if(onChange){
+    tripControl=el('div',{className:'segmented permits-trip',role:'group'});tripControl.setAttribute('aria-label','Trip length');
+    for(const [v,label] of [['day','Day hike'],['overnight','Overnight']]){
+      const b=button(label,()=>onChange('trip',v));
+      b.classList.toggle('selected',trip===v);b.setAttribute('aria-pressed',String(trip===v));tripControl.append(b);
+    }
+  }else tripControl=el('b',{textContent:trip==='overnight'?'Overnight':'Day hike'});
+  const body=el('div',{className:'permits-body'},el('div',{className:'permit-controls'},tripControl,route.trip?null:el('small',{textContent:'Estimated from distance'})));
 
   // The entry date beside its label; the calendar marks open and full days for the permit this route needs.
   // Live counts follow every entrance on a permit Recreation.gov counts, not only the ones the check could confirm: a
@@ -114,34 +147,39 @@ export function permitsAccordion(state,{route,trip,onChange,onEdit,open,api,watc
   const counted=i=>!!(i.entrance&&permitIdOf(i.url));
   const watched=items.find(i=>i.need==='needed'&&counted(i))||items.find(counted);
   const short={weekday:'short',month:'short',day:'numeric'},shownDate=route.entryDate?civil(route.entryDate,short):'',today=pacificDay.format(new Date());
-  const dateButton=el('button',{type:'button',className:'time-button'+(shownDate?'':' unset'),disabled:!onChange});
+  const dateButton=el('button',{type:'button',className:'time-button secondary',disabled:!onChange});
   dateButton.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
   dateButton.append(shownDate||'Set');dateButton.setAttribute('aria-label','Entry date: '+(shownDate||'not set'));
   dateButton.onclick=()=>openCalendar({value:route.entryDate||'',title:'Entry date',dateOnly:true,onDone:v=>onChange('entryDate',v),onClear:route.entryDate?()=>onChange('entryDate',''):null,fromToday:true,
-    ...(watched&&api?{note:'Live availability for '+watched.entrance+' from Recreation.gov.',marks:async(y,m0)=>{const month=y+'-'+String(m0+1).padStart(2,'0');
+    ...(watched&&api?{note:'Live availability for '+watched.entrance+' from Recreation.gov.',
+      // With no date yet, open on the first month that has spots (December has no quota at all).
+      fullAction:{label:'Watch for an opening',run:v=>onChange('entryDate',v)},
+      jumpTo:route.entryDate?null:openDates(api,permitIdOf(watched.url),watched.entrance,today,1).then(a=>a[0]?.date.slice(0,7)||null),marks:async(y,m0)=>{const month=y+'-'+String(m0+1).padStart(2,'0');
       const r=await liveMonth(api,permitIdOf(watched.url),month),days=r?.entrances?.[watched.entrance]?.days||{};
-      return Object.fromEntries(Object.entries(days).map(([d,v])=>[d,{state:dayState(v),text:v.remaining>0?v.remaining+' of '+v.total+' left':'Full'}]));}}:{})});
-  body.append(el('div',{className:'entry-date-row'},el('span',{className:'time-label',textContent:'Entry date'}),dateButton));if(onEdit)body.append(button('Edit trip details',onEdit));
+      return {...Object.fromEntries(Object.entries(days).map(([d,v])=>[d,{state:dayState(v),text:dayText(v)}])),
+        ...(r?.checkedAt?{note:monthNote(r,days,month)}:{})};}}:{})});
+  if(onChange||shownDate)body.append(el('div',{className:'entry-date-row'},el('span',{className:'time-label',textContent:'Entry date'}),onChange?dateButton:el('b',{textContent:shownDate})));
+  if(onEdit)body.append(el('button',{type:'button',className:'secondary',textContent:'Edit trip details',onclick:onEdit}));
   if(noWild)body.append(el('p',{textContent:'Wilderness boundaries weren’t checked.'}));
   if(noEntry)body.append(el('p',{textContent:"Permit entrances weren't checked. Recreation.gov entrance data is unavailable."}));
   if(state.entryMissing)body.append(el('p',{textContent:'The saved entrance is unavailable near this start. Review the suggested entrance.'}));
   const choices=state.choices||[],entry=state.entry;
   if(onChange&&(choices.length||route.permitEntry)){
     const select=el('select',{onchange:()=>onChange('permitEntry',select.value)},el('option',{value:'',textContent:'Use suggested entrance'}));
-    for(const e of choices)select.append(el('option',{value:e.id,textContent:e.name+' · '+e.metres+' m'}));
+    for(const e of choices)select.append(el('option',{value:e.id,textContent:e.name+(Number.isFinite(e.metres)?' · '+formatLength(e.metres):'')}));
     if(state.entryMissing)select.append(el('option',{value:route.permitEntry,textContent:'Saved entrance unavailable',disabled:true}));
     select.value=route.permitEntry&&!state.entryMissing&&entry?entry.id:route.permitEntry||'';body.append(el('label',{},'Entry trailhead ',select));
   }
-  if(entry)body.append(el('details',{},el('summary',{textContent:(route.permitEntry&&!state.entryMissing?'Selected':'Suggested')+' entrance · '+entry.name+' · '+entry.metres+' m from start'}),recgovCard(entry,{link:false})));
+  if(entry)body.append(el('details',{className:'permit-entrance'},el('summary',{textContent:(route.permitEntry&&!state.entryMissing?'Selected':'Suggested')+' entrance · '+entry.name+(Number.isFinite(entry.metres)?' · '+formatLength(entry.metres)+' from start':'')}),recgovCard(entry,{link:false,api})));
   const list=el('ul',{className:'permits-list'});
   if(state.failed||state.loading||!items.length&&!partial)list.append(el('li',{className:'permits-empty',textContent:state.failed?'Permit check unavailable right now.':state.loading?'Checking…':'No known permit zone'}));
   for(const i of items){
-    const li=el('li',{className:'permit '+i.need},el('strong',{textContent:i.permit}),el('span',{className:'permit-need',textContent:i.need==='needed'?'Permit needed':'Check with the agency'}));
+    const li=el('li',{className:'permit '+i.need},el('strong',{textContent:i.permit}),el('span',{className:'permit-need',textContent:i.need==='needed'?'Needed':'May be needed'}));
     for(const r of i.reasons)li.append(el('p',{},el('b',{textContent:r.title+' · '}),r.why));
     // The link opens the permit's booking grid; it cannot pick the entrance or date, so they are named here to choose there.
     const day=shownDate;
     if(i.trail)li.append(el('p',{className:'permit-pick'},i.need==='needed'?'Choose ':'Possible entry ',el('b',{textContent:'“'+i.trail+'”'}),day&&i.need==='needed'?' for '+day+'.':'.'));
-    const book=i.url?link(i.url,i.url.startsWith('https://www.recreation.gov/')?'Book on Recreation.gov ↗':'Rules and permits ↗'):null;
+    const book=i.url?link(bookingWithDate(i.url,route.entryDate),i.url.startsWith('https://www.recreation.gov/')?'Book on Recreation.gov ↗':'Rules and permits ↗'):null;
     // Live, from the one answer for the entry date's month (nothing shown when Recreation.gov has no count): the week
     // around the entry date (a tap on a day makes it the entry date), how many of the entrance's spots are left that
     // day, and when it is full the nearest day with room and the other entrances by this start that have room.
@@ -150,14 +188,15 @@ export function permitsAccordion(state,{route,trip,onChange,onEdit,open,api,watc
       liveMonth(api,permit,entryDate.slice(0,7)).then(r=>{const days=r?.entrances?.[i.entrance]?.days;if(!days||!live.isConnected||route.entryDate!==entryDate||route.updatedAt!==updatedAt)return;
         const v=days[entryDate],week=weekAround(entryDate,today),parts=[];
         if(week.filter(d=>days[d]).length>1){const strip=el('div',{className:'permit-week',role:'group'});strip.setAttribute('aria-label','Availability by day');
-          for(const date of week){const d=days[date],mark=dayState(d),b=el('button',{type:'button',disabled:!onChange,onclick:()=>onChange('entryDate',date)},
+          for(const date of week){const d=days[date],mark=dayState(d),b=el('button',{type:'button',disabled:!onChange||(mark==='full'&&date!==entryDate),onclick:()=>onChange('entryDate',date)},
               el('small',{textContent:civil(date,{weekday:'narrow'})}),el('b',{textContent:String(Number(date.slice(8)))}));
             if(mark)b.dataset.mark=mark;b.setAttribute('aria-pressed',String(date===entryDate));
-            b.setAttribute('aria-label',civil(date,{weekday:'long',month:'long',day:'numeric'})+(d?', '+(d.remaining>0?d.remaining+' of '+d.total+' left':'Full'):''));strip.append(b);}
+            b.setAttribute('aria-label',civil(date,{weekday:'long',month:'long',day:'numeric'})+(d?', '+dayText(d):''));strip.append(b);}
           parts.push(strip);}
         if(v&&i.need!=='needed'){li.classList.replace('check','needed');li.querySelector('.permit-need').textContent='Permit needed';
           li.querySelector('.permit-pick')?.replaceChildren('Choose ',el('b',{textContent:'“'+i.trail+'”'}),' for '+day+'.');}
-        if(v){const full=v.remaining<=0,at=new Date(r.checkedAt),sameDay=at.toDateString()===new Date().toDateString();
+        if(v?.nr)parts.push(el('p',{className:'permit-count is-nr'},'Not yet released for '+day+(v.release?' · opens '+releaseText(v.release):'')));
+        else if(v){const full=v.remaining<=0,at=new Date(r.checkedAt),sameDay=at.toDateString()===new Date().toDateString();
           const bell=el('span',{className:'permit-bell',role:'img',hidden:true,innerHTML:BELL});bell.setAttribute('aria-label','Watching for an opening');
           if(watchSaved&&v.remaining===0)syncFullWatch(api,route,permit,i.entrance,r.checkedAt)?.then(on=>{bell.hidden=!on;});
           parts.push(el('p',{className:'permit-count'+(full?' is-full':'')},full?'Full for '+day:v.remaining+' of '+v.total+' left for '+day,bell,
@@ -168,12 +207,18 @@ export function permitsAccordion(state,{route,trip,onChange,onEdit,open,api,watc
             for(const c of roomNearby(state.choices,r.entrances,i.entrance,entryDate,permit))alts.append(button(c.name+' · '+c.remaining+' left',()=>onChange('permitEntry',c.id)));
             if(alts.childElementCount)parts.push(alts);}}
         if(parts.length){live.replaceChildren(...parts);live.hidden=false;}});}
+    // No entry date yet: the entrance's next days with spots left, each a tap to make it the entry date.
+    else if(api&&onChange&&counted(i)){const permit=permitIdOf(i.url),live=el('div',{className:'permit-live'});live.hidden=true;li.append(live);
+      book?.classList.add('permit-book');
+      openDates(api,permit,i.entrance,today,3).then(list=>{if(!list.length||!live.isConnected||route.entryDate)return;
+        const alts=el('div',{className:'permit-alts'});
+        for(const d of list)alts.append(button(civil(d.date,short)+' · '+d.remaining+' left',()=>onChange('entryDate',d.date)));
+        live.replaceChildren(el('p',{className:'permit-count'},'Next open dates'),alts);live.hidden=false;});}
     if(book)li.append(book);
     for(const r of i.reasons)if(r.info&&r.info!==i.url)li.append(link(r.info,'About '+r.title+' ↗'));
     if(i.calendar)li.append(calendar(i,route.entryDate));
-    else if(route.entryDate&&i.need==='needed')li.append(el('small',{textContent:'Check the managing agency for this permit’s schedule.'}));
     if(!route.sharedBy&&!route.grantId&&api&&i.need==='needed')li.append(route.id&&route.updatedAt?privateNote(api,route.id,i):el('small',{textContent:'Save this route to track private permit progress.'}));
     list.append(li);}
-  body.append(list,el('small',{className:'permits-note',textContent:'Check current rules with the managing agency before you go.'}));
+  body.append(list);if(!state.loading&&!state.failed)body.append(el('small',{className:'permits-note',textContent:'Check current rules with the managing agency before you go.'}));
   return el('details',{className:'permits'+(needed?' has-needed':''),open:!!open},summary,body);
 }
