@@ -151,7 +151,9 @@ export function permitsAccordion(state,{route,trip,formatLength=defaultFormatLen
   dateButton.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
   dateButton.append(shownDate||'Set');dateButton.setAttribute('aria-label','Entry date: '+(shownDate||'not set'));
   dateButton.onclick=()=>openCalendar({value:route.entryDate||'',title:'Entry date',dateOnly:true,onDone:v=>onChange('entryDate',v),onClear:route.entryDate?()=>onChange('entryDate',''):null,fromToday:true,
-    ...(watched&&api?{note:'Live availability for '+watched.entrance+' from Recreation.gov.',
+    // No fixed note: each month's own note comes with its live counts, so a server without the availability feed
+    // (PERMIT_AVAILABILITY off) says nothing about live availability.
+    ...(watched&&api?{
       // With no date yet, open on the first month that has spots (December has no quota at all).
       fullAction:{label:'Watch for an opening',run:v=>onChange('entryDate',v)},
       jumpTo:route.entryDate?null:openDates(api,permitIdOf(watched.url),watched.entrance,today,1).then(a=>a[0]?.date.slice(0,7)||null),marks:async(y,m0)=>{const month=y+'-'+String(m0+1).padStart(2,'0');
