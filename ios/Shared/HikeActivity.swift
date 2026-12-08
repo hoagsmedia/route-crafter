@@ -11,7 +11,9 @@ struct HikeActivityAttributes: ActivityAttributes {
         var climb: Double
         /// Metres from the planned route while off it; nil when on it, or with no route to follow.
         var offRoute: Double?
-        /// GPS stopped (permission lost): the clock is frozen at this many seconds.
+        enum Status: String, Codable { case paused, gpsStopped, signalLost }
+        var status: Status? = nil
+        /// Elapsed seconds while the recording clock is frozen.
         var stoppedAfter: TimeInterval?
         /// Seconds in pauses that have ended: the running clock leaves them out, as the app's does. nil (a card from an
         /// older version) counts none.
@@ -37,14 +39,17 @@ struct HikeActivityAttributes: ActivityAttributes {
     var guided: Bool
 }
 
+// Older widgets can still display the clock and metrics for a newer recording status.
+private extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: HikeActivityAttributes.ContentState.Status.Type, forKey key: Key) throws -> HikeActivityAttributes.ContentState.Status? {
+        try decodeIfPresent(String.self, forKey: key).flatMap(type.init(rawValue:))
+    }
+}
+
 extension HikeActivityAttributes.ContentState {
     private var isMetric: Bool { metric == true }
     /// "3.42 mi" / "5.50 km" (one decimal from 10 mi / 10 km).
-    var distanceText: String {
-        isMetric ? String(format: distance >= 10_000 ? "%.1f km" : "%.2f km", distance / 1000)
-                 : String(format: distance >= 16_093 ? "%.1f mi" : "%.2f mi", distance / 1609.344)
-    }
-    var climbText: String { height(climb) }
-    var offText: String { offRoute.map(height) ?? "" }
-    private func height(_ m: Double) -> String { isMetric ? "\(Int(m.rounded()).formatted()) m" : "\(Int((m * 3.28084).rounded()).formatted()) ft" }
+    var distanceText: String { Units.long(distance, metric: isMetric) }
+    var climbText: String { Units.height(climb, metric: isMetric) }
+    var offText: String { offRoute.map { Units.height($0, metric: isMetric) } ?? "" }
 }

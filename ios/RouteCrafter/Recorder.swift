@@ -1,16 +1,20 @@
 import Foundation
 import CoreLocation
 import UIKit
+import UserNotifications
 
 @MainActor final class Recorder: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     @Published var active: RouteDocument?
     @Published var recording = false
     @Published var error: String?
+    @Published private(set) var signalLost = false
     @Published private(set) var locationSettingsReason: String?
     /// The way the phone faces (degrees from north), while the Record map shows it; nil when unknown or not asked for.
     @Published private(set) var heading: Double?
     private let manager = CLLocationManager()
     private var backgroundSession: CLBackgroundActivitySession?
+    private var lossCheck: Task<Void, Never>?
+    private var pendingNotice: String?
     private var hasRecordingFix = false
     private var fixesSince = Date.distantPast
     private var foreground: Bool { UIApplication.shared.applicationState == .active }
@@ -31,11 +35,33 @@ import UIKit
         RecordingLink.shared.reconcileCurrent()
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
         else { beginUpdates() }
+        checkGuidePermission()
         showLiveActivity()
     }
+
+    private var checkingGuidePermission = false
+    private func checkGuidePermission(reportDenial: Bool = false) {
+        guard foreground, active?.guideId != nil, let id = active?.id, !checkingGuidePermission else { return }
+        checkingGuidePermission = true
+        Task {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            guard foreground, active?.id == id, settings.authorizationStatus == .notDetermined else {
+                if reportDenial, foreground, active?.id == id, settings.authorizationStatus == .denied {
+                    error = "Turn on notifications for route alerts"
+                }
+                checkingGuidePermission = false
+                return
+            }
+            RouteGuide.requestPermission { granted in
+                self.checkingGuidePermission = false
+                if !granted, self.active?.id == id { self.error = "Turn on notifications for route alerts" }
+            }
+        }
+    }
+
     private func showLiveActivity() {
         guard foreground, let active else { return }
-        live.start(active, guided: guide != nil, startedAt: active.startedAt.flatMap(Self.iso.date(from:)) ?? Date(), state: liveState())
+        live.start(active, guided: guide != nil, startedAt: active.startedAt.flatMap(TrackTime.parse) ?? Date(), state: liveState())
     }
     private var store: Store?
     /// Off-route and turnaround alerts for the planned route this hike follows, if any.
@@ -43,8 +69,35 @@ import UIKit
     /// Lock screen and Dynamic Island while recording.
     private let live = LiveHike()
     /// Climb so far with a 3 m hysteresis (GPS altitude jitters), kept up as fixes arrive.
-    private var climb = 0.0, climbRef: Double?
-    private static let iso = ISO8601DateFormatter()
+    private let altimeter = HikingAltimeter()
+    private var terrainGrid: TerrainGrid?
+    private var terrainRequest: Task<Void,Never>?
+    private var nextTerrainAttempt = Date.distantPast
+    private func terrainHeight(_ coordinate: CLLocationCoordinate2D) -> Double? {
+        if let height = terrainGrid?.height(coordinate) { return height }
+        guard terrainRequest == nil, Date() >= nextTerrainAttempt, let store, let id = active?.id,
+              active?.recordedBy == nil || active?.recordedBy == store.account,
+              let box = WatchSync.box(south: coordinate.latitude, north: coordinate.latitude,
+                                      west: coordinate.longitude, east: coordinate.longitude, padding: 800) else { return nil }
+        let owner = store.account, server = store.server
+        nextTerrainAttempt = Date().addingTimeInterval(30)
+        terrainRequest = Task {
+            defer { terrainRequest = nil }
+            let grid: TerrainGrid? = try? await store.request("terrain-grid?bbox=\(box)&adaptive=1")
+            guard let grid, active?.id == id, store.account == owner, store.server == server else { return }
+            terrainGrid = grid
+            if active?.elevationSource != "barometer", var hike = active {
+                for i in hike.points.indices where hike.points[i].terrainAltitude == nil {
+                    hike.points[i].terrainAltitude = grid.height(hike.points[i].coordinate)
+                }
+                if hike.elevationSource == "terrain" { active = hike; restoreMetrics(hike); pushLive() }
+            }
+        }
+        return nil
+    }
+    private var walked = WalkedTrack()
+    var climb: Double { walked.climb.total }
+    private static let iso = TrackTime.fractional
     private var lastSave = Date.distantPast
     private let activeURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("active-hike.json")
     override init() {
@@ -91,8 +144,9 @@ import UIKit
             watchRecordsHealth: watchID == nil ? nil : true, recordingBeganAt: now, needsWatchTrack: peer.map { now.timeIntervalSince1970 > $0.started },
             pausedForLocation: locationSettingsReason != nil && peer?.sharedPause != true, pendingUploadServer: store.server
         )
-        guide = route.flatMap(RouteGuide.init)
-        if guide != nil, foreground { RouteGuide.requestPermission { [weak self] granted in if !granted { self?.error = "Turn on notifications for route alerts" } } }
+        guide = route.flatMap { RouteGuide(route: $0, hikeID: id.uuidString) }
+        if let peer, let local = recordingState, let point = peer.turnaround(for: local) { turnAround(at: point) }
+        checkGuidePermission(reportDenial: true)
         saveActive(force: true)
         holdBackgroundSession()
         if manager.authorizationStatus == .notDetermined { if foreground { manager.requestWhenInUseAuthorization() } }
@@ -113,7 +167,7 @@ import UIKit
         if !recording, !(active?.points.isEmpty ?? true), !continuousResume { resumedAfterGap = true }
         continuousResume = false
         fixesSince = Date()
-        recording = true; manager.startUpdatingLocation(); updateGroupWatch(); RecordingLink.shared.publish()
+        altimeter.start(); recording = true; manager.startUpdatingLocation(); updateGroupWatch(); RecordingLink.shared.publish()
         // The card appears once GPS is really recording (not while permission is pending or denied).
         showLiveActivity()
     }
@@ -149,11 +203,26 @@ import UIKit
         refreshLocationAccess()
         if locationSettingsReason != nil {
             // Permission revoked mid-hike: stop honestly and keep every point recorded so far.
-            if active != nil, active?.pausedAt == nil {
+            if let hikeID = active?.id, active?.pausedAt == nil {
                 active?.pausedForLocation = true
                 if active?.watchRecordsHealth == true { active?.needsWatchTrack = true }
                 pause(from: nil, notifyPeer: false)
-                error = "Allow location in Settings to resume."
+                let message = "Recording paused. " + (locationSettingsReason ?? "Check location access.")
+                error = message
+                if UIApplication.shared.applicationState == .background {
+                    Task {
+                        let center = UNUserNotificationCenter.current()
+                        let settings = await center.notificationSettings()
+                        guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus),
+                              UIApplication.shared.applicationState == .background,
+                              active?.id == hikeID, active?.pausedForLocation == true else { return }
+                        let content = UNMutableNotificationContent()
+                        content.title = "Route Crafter"
+                        content.body = message
+                        content.sound = .default
+                        try? await center.add(UNNotificationRequest(identifier: "location-paused-" + hikeID, content: content, trigger: nil))
+                    }
+                }
             }
         } else if manager.authorizationStatus != .notDetermined, active != nil && !recording {
             retryLocationPause()
@@ -171,10 +240,17 @@ import UIKit
         heading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // locationUnknown is transient (canyons, tree cover); Core Location keeps trying, so do not alert mid-hike.
-        if let clError = error as? CLError, clError.code == .locationUnknown { return }
-        if let clError = error as? CLError, clError.code == .denied { locationManagerDidChangeAuthorization(manager); return }
-        self.error = "GPS lost. Recording resumes with signal."
+        guard let code = (error as? CLError)?.code else { return }
+        if code == .denied { locationManagerDidChangeAuthorization(manager); return }
+        guard code == .locationUnknown, recording, !signalLost, lossCheck == nil else { return }
+        // A stationary hiker may get no callbacks. Only start this grace period on a location error.
+        lossCheck = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(25)) } catch { return }
+            guard !Task.isCancelled, let self, self.recording else { return }
+            self.lossCheck = nil
+            self.signalLost = true
+            self.pushLive()
+        }
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         // Kept with the recording and the account it was taken for: never shared as another account's.
@@ -182,6 +258,13 @@ import UIKit
         // Paused in a live group: these coarse fixes only keep the app awake to hear the group. Nothing is recorded.
         if !recording { if listening, let store { GroupHike.shared.poll(store: store) }; return }
         guard active != nil else { return }
+        var updateCard = false
+        defer { if updateCard { pushLive() } }
+        if (lossCheck != nil || signalLost), locations.contains(where: { $0.timestamp >= fixesSince && $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSinceNow) < 30 }) {
+            lossCheck?.cancel(); lossCheck = nil
+            updateCard = signalLost
+            signalLost = false
+        }
         // A live group sees this position even while the phone is locked (the planner is suspended then).
         if let latest = locations.last, let store, groupRefusal == nil { GroupHike.shared.recorded(latest, recorder: self, store: store) }
         if let store { GroupHike.shared.poll(store: store) }
@@ -197,6 +280,7 @@ import UIKit
             guard abs(latest.timestamp.timeIntervalSinceNow) < 30, latest.horizontalAccuracy >= 0, latest.horizontalAccuracy <= 25, latest.distance(from: anchor) > max(25, latest.horizontalAccuracy) else { return }
             setPrecision(.trail)
         }
+        restoreGuide()
         for location in locations where location.timestamp >= fixesSince && location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 50 && abs(location.timestamp.timeIntervalSinceNow) < 30 {
             if let previous = active?.points.last?.location, !resumedAfterGap {
                 guard location.timestamp > previous.timestamp else { continue }
@@ -212,42 +296,78 @@ import UIKit
             }
             record(location, after: active?.points.last?.location)
         }
-        saveActive(); pushLive()
+        saveActive(); updateCard = true
+    }
+    private var weatherAsked: (id: String, at: Date)?
+    /// The weather where the hike started, for its workout in Apple Health: asked at a fix, again every five minutes until known.
+    private func askWeather(_ location: CLLocation) {
+        guard let id = active?.id, let store, store.weather(for: id) == nil,
+              weatherAsked.map({ $0.id != id || Date().timeIntervalSince($0.at) > 300 }) ?? true else { return }
+        weatherAsked = (id, Date())
+        Task { @MainActor in
+            if let weather = HikeWeather(current: await store.currentWeather(lat: location.coordinate.latitude, lng: location.coordinate.longitude)) { store.setWeather(weather, for: id) }
+        }
     }
     private func record(_ location: CLLocation, after previous: CLLocation?) {
+        askWeather(location)
             if let previous {
                 guard location.timestamp > previous.timestamp else { return }
                 if resumedAfterGap {
                     // Resume already saved an explicit pause. Infer the gap only after an unplanned interruption.
-                    let explicit = active?.pauses?.last.flatMap { Self.iso.date(from: $0.to) }.map { $0 >= previous.timestamp } ?? false
+                    let explicit = active?.pauses?.last.flatMap { TrackTime.parse($0.to) }.map { $0 >= previous.timestamp } ?? false
                     let from = previous.timestamp.addingTimeInterval(1), to = location.timestamp.addingTimeInterval(-1)
                     if !explicit, to > from { active?.pauses = (active?.pauses ?? []) + [Pause(from: Self.iso.string(from: from), to: Self.iso.string(from: to))] }
-                } else { active?.distance += location.distance(from: previous) }
+                }
             }
             let draw = !resumedAfterGap && HikeMotion.duration(from: previousSample, to: location, maximumGap: 90) != nil
             previousSample = location
+            let newSegment = resumedAfterGap
             resumedAfterGap = false
-            guide?.update(location)
-            if location.verticalAccuracy >= 0 { addClimb(location.altitude) }
-            active?.points.append(RoutePoint(lat: location.coordinate.latitude, lng: location.coordinate.longitude, altitude: location.verticalAccuracy >= 0 ? location.altitude : nil, time: Self.iso.string(from: location.timestamp), drawsFromPrevious: draw))
+            guide?.update(location, asksAboutTurns: active?.watchRecordsHealth != true)
+            let asking = guide?.asking == true
+            let source = active?.elevationSource
+            let height = altimeter.sample(location, source: source, terrain: source == "barometer" ? nil : terrainHeight(location.coordinate))
+            if source == nil, height.source == "terrain", let grid = terrainGrid, var hike = active {
+                hike.elevationSource = "terrain"
+                for i in hike.points.indices { hike.points[i].terrainAltitude = grid.height(hike.points[i].coordinate) }
+                active = hike
+                restoreMetrics(hike)
+            }
+            active?.elevationSource = height.source
+            if newSegment { walked.resume() }
+            walked.add(location.coordinate, altitude: height.height, speed: location.speed, accuracy: location.horizontalAccuracy)
+            active?.distance = walked.metres
+            active?.points.append(RoutePoint(lat: location.coordinate.latitude, lng: location.coordinate.longitude,
+                altitude: height.source == "barometer" ? height.height : nil, time: Self.iso.string(from: location.timestamp),
+                speed: location.speed, accuracy: location.horizontalAccuracy, terrainAltitude: height.source == "terrain" ? height.height : nil,
+                drawsFromPrevious: draw))
+            if asking != (active?.turnQuestionPending == true) {
+                active?.turnQuestionPending = asking ? true : nil
+                saveActive(force: true)
+            }
             if !hasRecordingFix { hasRecordingFix = true; RecordingLink.shared.publish() }
     }
-    private func addClimb(_ a: Double) {
-        guard let ref = climbRef else { climbRef = a; return }
-        if a > ref + 3 { climb += a - ref; climbRef = a } else if a < ref - 3 { climbRef = a }
+    private func restoreMetrics(_ hike: RouteDocument) {
+        walked = hike.measuredTrack(with: hike.pauses ?? [], openFrom: hike.pausedAt)
+        active?.distance = walked.metres
     }
     /// When the clock on the card stopped: the pause's start, else (waiting for location access) the last fix. Frozen,
     /// so a paused card is not redrawn every time something else asks for an update.
     private var stoppedAt: Date {
-        active?.pausedAt ?? active?.points.last?.time.flatMap { Self.iso.date(from: $0) } ?? active?.startedAt.flatMap { Self.iso.date(from: $0) } ?? Date()
+        active?.pausedAt ?? active?.points.last?.time.flatMap { TrackTime.parse($0) } ?? active?.startedAt.flatMap { TrackTime.parse($0) } ?? Date()
     }
     private func liveState() -> HikeActivityAttributes.ContentState {
-        let started = active?.startedAt.flatMap { Self.iso.date(from: $0) } ?? Date()
+        let started = active?.startedAt.flatMap { TrackTime.parse($0) } ?? Date()
+        let peer = active?.watchMetrics(RecordingLink.shared.remote)
         let notice = groupNotice.flatMap { $0.until > Date() ? $0.text : nil }, paused = active?.pausedSeconds ?? 0
         // The group's turnaround time, or sunset here when that comes first (the earlier one wins).
         var turnBack = GroupHike.shared.turnaround, label = turnBack == nil ? nil : "Turnaround"
         if let turn = turnBack, let sunset = sunsetHere(), sunset < turn { turnBack = sunset; label = "Sunset" }
-        return .init(distance: active?.distance ?? 0, climb: climb, offRoute: guide?.off == true ? guide?.distance : nil, stoppedAfter: recording ? nil : max(0, stoppedAt.timeIntervalSince(started) - paused), paused: paused, joined: guide?.joined ?? false, metric: UnitsChoice.metric, notice: notice,
+        let status: HikeActivityAttributes.ContentState.Status?
+        if active?.pausedForLocation == true { status = .gpsStopped }
+        else if active?.pausedAt != nil { status = .paused }
+        else { status = signalLost ? .signalLost : nil }
+        return .init(distance: peer?.distance ?? active?.distance ?? 0, climb: peer?.gain ?? climb, offRoute: guide?.off == true ? guide?.distance : nil, status: status, stoppedAfter: recording ? nil : peer?.elapsed ?? max(0, stoppedAt.timeIntervalSince(started) - paused), paused: peer.map { $0.updated - started.timeIntervalSince1970 - $0.elapsed } ?? paused, joined: guide?.joined ?? false, metric: UnitsChoice.metric, notice: notice,
                      alert: GroupHike.shared.liveAlert, turnBack: turnBack, turnBackLabel: label)
     }
     private func pushLive() { if active != nil { live.update(liveState()) } }
@@ -317,6 +437,7 @@ import UIKit
         return hike.points.count < 2 && hike.watchRecordsHealth != true ? "Waiting for a second GPS point" : nil
     }
     func stop(store: Store, fromWatch: Bool = false) throws {
+        let pausedBeforeStop = active?.pausedAt
         if fromWatch {
             // Keep even a single fix on a remote finish. A different account can never file it.
             pause(from: nil, notifyPeer: false)
@@ -330,13 +451,14 @@ import UIKit
         // GPS has stopped: the card says so at once, and ends only once the hike is safely saved below.
         pushLive()
         guard var hike = active else { return }
-        // Finished during a group pause that reached this phone late: the fixes after it began stay out of distance.
-        if let paused = hike.pausedAt, hike.hasFixes(after: paused), let last = hike.points.last?.time {
-            hike.pauses = (hike.pauses ?? []) + [Pause(from: Self.iso.string(from: paused), to: last)]
-            hike.distance = hike.trackDistance(with: hike.pauses ?? [])
+        let end = Date()
+        hike.endedAt = Self.iso.string(from: end)
+        if let paused = pausedBeforeStop, paused < end {
+            hike.pauses = (hike.pauses ?? []) + [Pause(from: Self.iso.string(from: paused), to: Self.iso.string(from: end))]
         }
-        hike.pausedAt = nil
+        hike.pausedAt = nil; hike.turnDeclinedAt = nil; hike.turnQuestionPending = nil
         hike.endedAt = hike.points.last?.time ?? Self.iso.string(from: Date())
+        hike.distance = hike.trackDistance(with: hike.pauses ?? [])
         // Recorded on the Watch too: its track becomes the hike's once it reaches Health (Store.waitingForWatchTrack,
         // HealthBridge). The phone's track is saved now and uploads as it is if the Watch's never comes.
         if hike.watchRecordsHealth == true { hike.needsWatchTrack = true }
@@ -362,10 +484,13 @@ import UIKit
         try? FileManager.default.removeItem(at: activeURL)
         backgroundSession?.invalidate(); backgroundSession = nil
         UserDefaults.standard.removeObject(forKey: "backgroundLocationHike")
+        lossCheck?.cancel(); lossCheck = nil
         hasRecordingFix = false
+        altimeter.stop(); terrainGrid = nil; nextTerrainAttempt = .distantPast
         stopRestWatch(); manager.stopUpdatingLocation(); recording = false
-        groupPaused = false; active = nil; guide = nil; heldJump = nil; groupNotice = nil
-        live.end(); climb = 0; climbRef = nil
+        guide?.clearQuestion()
+        signalLost = false; groupPaused = false; active = nil; guide = nil; heldJump = nil; groupNotice = nil
+        live.end(); walked = WalkedTrack()
         updateGroupWatch(); RecordingLink.shared.publish(); GroupHike.shared.recorderChanged()
     }
     /// `end`: when the pause ended (a live group resume's server time), never later than now; nil is now.
@@ -382,13 +507,14 @@ import UIKit
         active?.pausedForLocation = nil
         if let paused = active?.pausedAt, let hike = active {
             let now = Date(), interval = Pause(from: Self.iso.string(from: paused), to: Self.iso.string(from: max(paused, min(end ?? now, now))))
-            active?.pauses = (hike.pauses ?? []) + [interval]
+            if interval.from != interval.to { active?.pauses = (hike.pauses ?? []) + [interval] }
             active?.pausedAt = nil
             // Fixes recorded inside the pause (a group pause that arrived late) no longer count: measure as the server will.
-            if hike.hasFixes(after: paused), let updated = active { active?.distance = updated.trackDistance(with: updated.pauses ?? []) }
+            if interval.from == interval.to || hike.hasFixes(after: paused), let updated = active { restoreMetrics(updated) }
             // A group pause and resume that both arrived late: the track already carries on after the pause's end, so
             // the moment GPS was stopped is not a second, inferred pause.
-            if let end, let updated = active, updated.hasFixes(after: end) { continuousResume = true }
+            if interval.from == interval.to { continuousResume = true }
+            else if let end, let updated = active, updated.hasFixes(after: end) { continuousResume = true }
         }
         groupNotice = notice.map { ($0, Date().addingTimeInterval(120)) }
         groupPaused = false
@@ -399,9 +525,13 @@ import UIKit
     /// `start`: when the pause began (a live group pause's server time); nil is now.
     private func pause(from start: Date?, notice: String? = nil, notifyPeer: Bool = true) {
         guard recording || (active != nil && active?.pausedAt == nil) else { return }
+        guide?.pause()
         // In a live group the location session stays on at low power (below), so a locked phone still hears the group.
+        altimeter.stop()
         stopRestWatch(); if !wantsGroupWatch { manager.stopUpdatingLocation() }; active?.pausedAt = start ?? Date(); recording = false; updateGroupWatch()
+        lossCheck?.cancel(); lossCheck = nil
         hasRecordingFix = false
+        signalLost = false
         groupNotice = notice.map { ($0, .distantFuture) }
         groupPaused = notice != nil
         saveActive(force: true); pushLive()
@@ -437,10 +567,10 @@ import UIKit
     func groupInterval(from: Date, to: Date) -> String? {
         guard let hike = active else { return nil }
         if let refusal = groupRefusal { return refusal }
-        let started = hike.startedAt.flatMap(Self.iso.date(from:)) ?? .distantPast
+        let started = hike.startedAt.flatMap(TrackTime.parse) ?? .distantPast
         var free = [(max(started, min(from, Date())), min(to, Date()))].filter { $0.0 < $0.1 }
         var covered = (hike.pauses ?? []).compactMap { p -> (Date, Date)? in
-            guard let a = Self.iso.date(from: p.from), let b = Self.iso.date(from: p.to) else { return nil }
+            guard let a = TrackTime.parse(p.from), let b = TrackTime.parse(p.to) else { return nil }
             return (a, b)
         }
         if let open = hike.pausedAt { covered.append((open, .distantFuture)) }
@@ -454,8 +584,8 @@ import UIKit
         free = free.filter { $0.1.timeIntervalSince($0.0) >= 1 }
         guard !free.isEmpty else { return nil }
         let added = free.map { Pause(from: Self.iso.string(from: $0.0), to: Self.iso.string(from: $0.1)) }
-        active?.pauses = ((hike.pauses ?? []) + added).sorted { (Self.iso.date(from: $0.from) ?? .distantPast) < (Self.iso.date(from: $1.from) ?? .distantPast) }
-        if let updated = active { active?.distance = updated.trackDistance(with: updated.pauses ?? [], openFrom: updated.pausedAt) }
+        active?.pauses = ((hike.pauses ?? []) + added).sorted { (TrackTime.parse($0.from) ?? .distantPast) < (TrackTime.parse($1.from) ?? .distantPast) }
+        if let updated = active { restoreMetrics(updated) }
         saveActive(force: true); pushLive()
         return nil
     }
@@ -499,8 +629,8 @@ import UIKit
     func groupPause(at: Date, by name: String) -> String? {
         guard let hike = active else { return nil }
         if let refusal = groupRefusal { return refusal }
-        let started = hike.startedAt.flatMap(Self.iso.date(from:)) ?? .distantPast
-        let lastEnd = hike.pauses?.last.flatMap { Self.iso.date(from: $0.to) } ?? .distantPast
+        let started = hike.startedAt.flatMap(TrackTime.parse) ?? .distantPast
+        let lastEnd = hike.pauses?.last.flatMap { TrackTime.parse($0.to) } ?? .distantPast
         let start = max(started, lastEnd, min(at, Date()))
         if recording { pause(from: start, notice: "Paused by \(name)") }
         else {
@@ -514,7 +644,7 @@ import UIKit
         }
         // The live total drops the fixes now inside the pause at once.
         if let hike = active, let paused = hike.pausedAt, hike.hasFixes(after: paused) {
-            active?.distance = hike.trackDistance(with: hike.pauses ?? [], openFrom: paused)
+            restoreMetrics(hike)
             saveActive(force: true); pushLive()
         }
         return nil
@@ -531,13 +661,14 @@ import UIKit
     /// For the planner's live group (the native-recording event): the phase and the numbers a member may share.
     /// Average moving pace (s per km, from 100 m), distance (m) and the current elevation (m).
     var groupVitals: (pace: Double?, distance: Double, elevation: Double?) {
-        let distance = (active?.distance).flatMap { $0.isFinite ? $0.rounded() : nil } ?? 0
-        var pace: Double?
-        if let hike = active, let start = hike.startedAt.flatMap(Self.iso.date(from:)), distance >= 100 {
-            let seconds = hike.elapsed(since: start, at: Date()) / (distance / 1000)
-            if seconds.isFinite, seconds > 0 { pace = seconds.rounded() }
-        }
-        return (pace, distance, active?.points.last?.altitude.flatMap { $0.isFinite ? $0.rounded() : nil })
+        guard let hike = active, let start = hike.startedAt.flatMap(TrackTime.parse) else { return (nil, 0, nil) }
+        let now = Date(), peer = hike.watchMetrics(RecordingLink.shared.remote)
+        let distance = peer?.distance ?? hike.distance
+        let elapsed = peer.map { $0.elapsed + ($0.phase == .running ? max(0, now.timeIntervalSince1970 - $0.updated) : 0) }
+            ?? hike.elapsed(since: start, at: now)
+        let pace = distance >= 100 && elapsed > 0 ? (elapsed * 1000 / distance).rounded() : nil
+        let height = hike.elevationSource == "barometer" ? hike.points.last?.altitude : hike.points.last?.terrainAltitude
+        return (pace, distance.rounded(), height?.rounded())
     }
     var groupDetail: (phase: String, json: String) {
         let phase = recording ? "running" : active == nil ? "idle" : "paused"
@@ -577,21 +708,23 @@ import UIKit
         return ownedFixes(account: account).max(by: { $0.timestamp < $1.timestamp }).map { ($0, true) }
     }
     var recordingState: RecordingState? {
-        guard let active, let start = active.startedAt.flatMap(Self.iso.date(from:)) else { return nil }
+        guard let active, let start = active.startedAt.flatMap(TrackTime.parse) else { return nil }
         let route = active.guideId ?? active.routeId
         return RecordingState(device: .iPhone, workoutSessionUUID: active.workoutSessionUUID ?? UUID(uuidString: active.id), alternateSession: UUID(uuidString: active.id),
                               waitingForLocation: active.pausedForLocation == true || (active.pausedAt == nil && !hasRecordingFix),
                               phase: recording && hasRecordingFix ? .running : .paused, routeId: route,
-                              routeName: route == nil ? nil : active.name, started: (active.recordingBeganAt ?? start).timeIntervalSince1970,
+                              routeName: route == nil ? nil : active.name, turnaround: active.turnaround, started: (active.recordingBeganAt ?? start).timeIntervalSince1970,
                               elapsed: active.elapsed(since: start, at: Date()), distance: active.distance, gain: climb)
     }
     /// Called at launch: a recording recovered from disk resumes on its own, so it needs the store for its route alerts.
     func attach(_ store: Store) {
         self.store = store; restoreGuide()
+        if let pendingNotice { store.inform(pendingNotice); self.pendingNotice = nil }
         GroupHike.shared.recorder = self; GroupHike.shared.store = store
         defer { updateGroupWatch() }
         RecordingLink.shared.isRecovering = { [weak self] in self?.recoveryNotice != nil }
         RecordingLink.shared.snapshot = { [weak self] in self?.recordingState }
+        RecordingLink.shared.applyTurnaround = { [weak self] point in self?.turnAround(at: point) }
         RecordingLink.shared.observePeer = { [weak self] state in
             guard let self, let uuid = state.workoutSessionUUID else { return }
             if self.active == nil {
@@ -601,17 +734,20 @@ import UIKit
                 return
             }
             self.restoreGuide()
+            defer { self.pushLive() }
             self.retryLocationPause()
             guard let hike = self.active,
                   hike.watchRecordsHealth != true || hike.workoutSessionUUID == uuid,
                   state.alternateSession == nil || self.recordingState?.matches(state) == true,
-                  let start = hike.startedAt.flatMap(Self.iso.date(from:)), state.updated >= start.timeIntervalSince1970,
+                  let start = hike.startedAt.flatMap(TrackTime.parse), state.updated >= start.timeIntervalSince1970,
                   !store.containsSession(uuid), !store.previouslyRemoved(uuid.uuidString) else { return }
             // Concurrent starts converge on the Watch identity. The phone document keeps its stable file/server ID.
             guard let local = self.recordingState else { return }
             let takeRoute = state.suppliesRoute(over: local)
             guard hike.watchRecordsHealth != true || takeRoute else { return }
+            self.guide?.clearQuestion(); self.active?.turnQuestionPending = nil
             if takeRoute {
+                self.active?.turnaround = nil; self.active?.turnaroundAlong = nil; self.active?.turnDeclinedAt = nil
                 let route = store.routes.first { $0.id == state.routeId }
                 self.active?.guideId = state.routeId
                 self.active?.routeId = route?.sharedBy == nil ? route?.id : nil
@@ -669,14 +805,40 @@ import UIKit
         RecordingLink.shared.reconcileCurrent()
         // A recording recovered after a restart: rebuild the climb and bring its Live Activity back.
         guard let active else { live.end(); return }
-        climb = 0; climbRef = nil; active.points.compactMap(\.altitude).forEach(addClimb)
+        restoreMetrics(active)
         if recording || active.pausedAt != nil { showLiveActivity() }
         else if active.pausedAt == nil { beginUpdates() }
     }
     private func restoreGuide() {
-        guard guide == nil, let id = active?.guideId ?? active?.routeId, let route = store?.routes.first(where: { $0.id == id }) else { return }
-        guide = RouteGuide(route: route)
-        guide?.prime(with: active?.points ?? [])
+        guard guide == nil, let hike = active, let id = hike.guideId ?? hike.routeId,
+              let route = store?.routes.first(where: { $0.id == id }) else { return }
+        guide = RouteGuide(route: route, hikeID: hike.id)
+        // A legacy coordinate-only turn needs the recorded progress to distinguish overlapping passes.
+        if let point = hike.turnaround, let at = hike.turnaroundAlong { _ = guide?.fold(at: point, along: at) }
+        guide?.prime(with: hike.points, declinedAt: hike.turnDeclinedAt, questionPending: hike.turnQuestionPending == true)
+        if let point = hike.turnaround, hike.turnaroundAlong == nil, let at = guide?.fold(at: point, along: nil) {
+            active?.turnaroundAlong = at
+            saveActive(force: true)
+        }
+    }
+
+    var canTurnAround: Bool { active?.turnaround == nil && guide?.canTurnAround == true }
+    func turnAround() {
+        guard canTurnAround, let point = guide?.turnaroundPoint else { return }
+        turnAround(at: point, along: guide?.progress)
+    }
+    private func turnAround(at point: TurnaroundPoint, along: Double? = nil) {
+        guard active != nil, active?.turnaround != point, CLLocationCoordinate2DIsValid(point.coordinate) else { return }
+        // A Watch can start the hike before its route is in the phone's cache. Restore folds it when available.
+        let at = guide?.fold(at: point, along: along)
+        guard guide == nil || at != nil else { return }
+        active?.turnaround = point; active?.turnaroundAlong = at; active?.turnQuestionPending = nil
+        saveActive(force: true); pushLive(); RecordingLink.shared.publish()
+    }
+    func answerTurn(_ accept: Bool, hike: String, route: String) {
+        guard active?.id == hike, (active?.guideId ?? active?.routeId) == route, active?.watchRecordsHealth != true, active?.turnQuestionPending == true, canTurnAround else { return }
+        if accept { turnAround() }
+        else { guide?.decline(); active?.turnQuestionPending = nil; active?.turnDeclinedAt = guide?.declinedAt; saveActive(force: true) }
     }
     /// Called when the app moves to the background so the latest points survive termination.
     func flush() { saveActive(force: true) }
@@ -686,7 +848,8 @@ import UIKit
         if state.sessions.contains(where: { RecordingLink.shared.watchHealth(for: $0) == .saved }) {
             if FileManager.default.fileExists(atPath: activeURL.path) { try FileManager.default.removeItem(at: activeURL) }
             clearRecording()
-            error = "Discarded here. Your Watch saved it."
+            let notice = "Discarded here. Your Watch saved it."
+            if let store { store.inform(notice) } else { pendingNotice = notice }
             return
         }
         if notifyPeer { RecordingLink.shared.sendDiscard(id) }

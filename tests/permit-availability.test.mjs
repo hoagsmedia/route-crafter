@@ -105,5 +105,77 @@ test('the permit card’s week stays in the entry month from today on; a full da
 test('disabled permit availability makes no upstream requests',async()=>{
   const f=fake(),availability=new PermitAvailability({enabled:false,fetcher:f.fetcher});
   assert.equal(await availability.month('233262','2026-07'),null);
+  assert.equal(await availability.guide('233262','JM39'),null);
   assert.deepEqual(f.asked,[]);
+});
+
+test('only an armed permit watch requests native notifications', async t => {
+  const {syncFullWatch} = await import('../public/permits.js');
+  const messages = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'webkit');
+  Object.defineProperty(globalThis, 'webkit', {configurable: true, value: {
+    messageHandlers: {routecrafter: {postMessage: message => messages.push(message)}}
+  }});
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'webkit', original);
+    else delete globalThis.webkit;
+  });
+  const route = {id: 'r', updatedAt: 'v1', entryDate: '2027-07-18'};
+  for (const watching of [undefined, false, true]) {
+    await syncFullWatch(async () => ({ok: true, watching}), route, '233262', 'JM39', String(watching));
+  }
+  assert.deepEqual(messages, [{type: 'permitWatch'}]);
+});
+
+test('next open dates: from today, across months, skipping full days, stopping at the limit; nothing when uncounted',async()=>{
+  const {openDates}=await import('../public/permits.js');
+  const months={'2026-12':{entrances:{}},'2027-01':{entrances:{JM23:{days:{'2027-01-05':{remaining:0,total:4}}}}},
+    '2027-02':{entrances:{JM23:{days:{'2027-02-02':{remaining:3,total:4},'2027-02-01':{remaining:1,total:4},'2027-02-03':{remaining:2,total:4}}}}},
+    '2027-03':{entrances:{JM23:{days:{'2027-03-01':{remaining:4,total:4}}}}}};
+  const asked=[],api=async path=>{const m=/permit=(\d+)&month=(\d{4}-\d{2})/.exec(path);asked.push(m[2]);return months[m[2]]||{};};
+  const got=await openDates(api,'233262','JM23','2026-12-07',2);
+  assert.deepEqual(got.map(d=>[d.date,d.remaining]),[['2027-02-01',1],['2027-02-02',3]],'earliest open days first; the full January day skipped');
+  assert.deepEqual(asked,['2026-12','2027-01','2027-02'],'stops once it has enough');
+  assert.deepEqual(await openDates(async()=>({}),'445860','JM35','2026-12-07'),[]);
+});
+
+test('a month says why it has no counts: not released, no quota, or released part way',async()=>{
+  const {monthNote}=await import('../public/permits.js');
+  assert.equal(monthNote({checkedAt:'x',released:null,quota:false},{},'2027-07'),'Not released yet. Dates open 6 months ahead.');
+  assert.equal(monthNote({checkedAt:'x',released:'2026-12-31',quota:false},{},'2026-12'),'No quota this month.');
+  assert.equal(monthNote({checkedAt:'x',released:'2027-04-30',quota:true},{'2027-04-01':{nr:true,release:'2027-03-18T14:00:00.000Z'},'2027-04-02':{nr:true,release:'2027-03-19T14:00:00.000Z'}},'2027-04'),'Not yet released. Opens Thu, Mar 18, 7 AM.');
+  assert.match(monthNote({checkedAt:'x',released:'2027-06-06',quota:true},{'2027-06-01':{}},'2027-06'),/^Released through .*Jun 6\. Later dates open 6 months ahead\.$/);
+  assert.equal(monthNote({checkedAt:'x',released:'2027-05-31',quota:true},{'2027-05-01':{}},'2027-05'),'');
+});
+
+test('the server reports the last listed day and whether any day has a quota',async()=>{
+  const names={payload:{divisions:{'520':{code:'JM39',name:'Cottonwood Lakes'}}}};
+  const make=payload=>new PermitAvailability({fetcher:async url=>({ok:true,json:async()=>url.includes('permitcontent')?names:{payload}})});
+  const zero=await make({'2027-04-01':{'520':{quota_usage_by_member_daily:{total:0,remaining:0}}},'2027-04-30':{'520':{quota_usage_by_member_daily:{total:0,remaining:0}}}}).month('233262','2027-04');
+  assert.deepEqual([zero.released,zero.quota,Object.keys(zero.entrances).length],['2027-04-30',false,0]);
+  const none=await make({}).month('233262','2027-07');assert.deepEqual([none.released,none.quota],[null,false]);
+  const part=await make({'2027-06-06':{'520':{quota_usage_by_member_daily:{total:36,remaining:34}}}}).month('233262','2027-06');
+  assert.deepEqual([part.released,part.quota],['2027-06-06',true]);
+});
+
+test('an entrance guide keeps paragraphs, need-to-know items and agency links only, with the trail map apart',async()=>{
+  const {entranceGuide}=await import('../lib/permit-availability.mjs');
+  const g=entranceGuide({description:'<p>First &amp; second lakes.</p><p>Side trail.</p><p><a href="https://www.fs.usda.gov/x/Trails-%20Big%20Pine%20area.pdf" rel="nofollow">Download map for trail names.</a></p><p><a href="javascript:alert(1)">bad</a> <a href="https://evil.example/x">evil</a></p>',
+    description_map:{need_to_know:'<p>Area:</p><ul><li><p>No campfires. </p></li><li><p>Bear cans <b>required</b>.</p></li></ul><p>USFS Webpage for: <a href="https://www.fs.usda.gov/r05/inyo/trail">Big Pine.</a></p>'}});
+  assert.deepEqual(g.about,['First & second lakes.','Side trail.']);
+  assert.equal(g.map,'https://www.fs.usda.gov/x/Trails-%20Big%20Pine%20area.pdf');
+  assert.deepEqual(g.notes,{intro:['Area:'],items:['No campfires.','Bear cans required.']});
+  assert.deepEqual(g.links,[{url:'https://www.fs.usda.gov/r05/inyo/trail',title:'USFS page: Big Pine'}],'no script or unknown-host links');
+  assert.ok(!JSON.stringify(g).includes('<'),'no HTML');
+});
+
+test('not-yet-released days carry their release time, read as NR, and never count as an opening',async()=>{
+  const {dayState,dayText}=await import('../public/permits.js');
+  const names={payload:{divisions:{'495':{code:'JM23',name:'Big Pine Creek North Fork'}}}};
+  const payload={'2027-05-01':{'495':{quota_usage_by_member_daily:{total:15,remaining:0},is_walkup:true,not_yet_released:true,release_date:'2027-04-17T07:00:00-07:00'}},
+    '2027-05-02':{'495':{quota_usage_by_member_daily:{total:15,remaining:15}}}};
+  const m=await new PermitAvailability({fetcher:async url=>({ok:true,json:async()=>url.includes('permitcontent')?names:{payload}})}).month('233262','2027-05');
+  assert.deepEqual(m.entrances.JM23.days['2027-05-01'],{nr:true,release:'2027-04-17T14:00:00.000Z'});
+  assert.equal(dayState(m.entrances.JM23.days['2027-05-01']),'nr');assert.equal(dayState(m.entrances.JM23.days['2027-05-02']),'open');
+  assert.equal(dayText(m.entrances.JM23.days['2027-05-01']),'Not yet released · opens Sat, Apr 17, 7 AM');
 });

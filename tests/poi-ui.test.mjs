@@ -96,3 +96,16 @@ test('POI and ranked pins share locations in both views and one cleanup removes 
   assert.deepEqual(markers.map(m=>m.make().title),[poi.name,trail.name]);
   dispose();assert.equal(pins.size,0);assert.equal(groups.get('poi'),null);
 });
+
+test('mapped water carries a warning; other points do not',async()=>{
+  setup();
+  const {renderPoi,waterWarning}=await import('../public/poi-info.js');
+  assert.equal(waterWarning('peak'),null);
+  for(const kind of ['drinking_water','water_point','spring']){
+    const body=new Element('section');
+    renderPoi({poi:{...poi,kind},data,body,bookmark(){},directions(){},center(){},plan:async()=>{}});
+    assert.equal(body.children[0].className,'poi-warning');assert.match(body.children[0].textContent,/may be dry or unsafe/);
+  }
+  const body=new Element('section');renderPoi({poi:{...poi,kind:'peak'},data,body,bookmark(){},directions(){},center(){},plan:async()=>{}});
+  assert.ok(body.all().every(n=>n.className!=='poi-warning'));
+});

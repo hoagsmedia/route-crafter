@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {routeIndex,sameRoute,matchRoute,geometryKey} from '../public/nav.js';
+import {routeIndex,sameRoute,matchRoute,geometryKey,returnLegIndex} from '../public/nav.js';
 import {distance,decimate} from '../public/geo.js';
 // Walk a sequence of fixes the way shell.js does: each match is constrained by the previous {along, fix}.
 function walk(points,fixes,accuracy=10){const index=routeIndex(points);let last=null;return fixes.map(f=>{const m=matchRoute(index,f,last,accuracy);if(m.offRoute<=1000)last={along:m.along,fix:f};return m;});}
@@ -69,4 +69,31 @@ test('the geometry key survives a same-geometry copy and changes on edits',()=>{
   assert.notEqual(geometryKey([...pts].reverse()),geometryKey(pts));
   assert.notEqual(geometryKey([pts[0],{lat:37.7451,lng:-119.57},pts[2]]),geometryKey(pts));
   assert.notEqual(geometryKey(pts.slice(0,2)),geometryKey(pts));
+});
+
+test('an early turnaround counts the walked prefix back to zero, including after a reload',()=>{
+  const tip=lerp(A,B,.6);
+  for(const points of [[A,B],[A,B,A]]){
+    const index=routeIndex(points),home=returnLegIndex(index,{...tip,lat:tip.lat+4/111195});
+    let prev=null;
+    for(const t of [.6,.5,.25,0]){
+      const fix=lerp(A,B,t),m=matchRoute(home,fix,prev);
+      assert.ok(Math.abs(m.remaining-L*t)<2);
+      assert.ok(Math.abs(matchRoute(home,fix).remaining-L*t)<2);
+      prev={along:m.along,fix};
+    }
+    assert.ok(matchRoute(home,B).offRoute>L*.39);
+    assert.equal(matchRoute(index,A).remaining,index.total);
+  }
+});
+
+test('an early turn on the second pass keeps the full walked prefix on reload',()=>{
+  const index=routeIndex([A,B,A]),tip=lerp(A,B,.4),along=1.6*L;
+  const previous={along:along-30,fix:lerp(A,B,.4+30/L)};
+  const live=returnLegIndex(index,tip,previous);
+  const restored=returnLegIndex(index,{...tip,fraction:along/index.total});
+  for(const home of [live,restored]){
+    assert.ok(Math.abs(home.total-along)<1);
+    assert.deepEqual(home.points.slice(1),[B,A]);
+  }
 });

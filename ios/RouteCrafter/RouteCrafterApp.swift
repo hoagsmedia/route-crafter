@@ -16,24 +16,28 @@ func isAppBound(_ server: String) -> Bool {
     static let shared = QuickActions()
     @Published var pending: String?
 }
-@MainActor final class AppDelegate: NSObject, UIApplicationDelegate {
-    let store = Store()
-    let recorder = Recorder()
+@MainActor final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
+    @Published private(set) var libraryOpened = false
+    static let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        || NSClassFromString("XCTestCase") != nil
+    lazy var store = Store()
+    lazy var recorder = Recorder()
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        guard !Self.testing else { return true }
         NetworkWatch.start()
-        // A terrain message can launch the companion in the background without creating a SwiftUI scene.
-        recorder.attach(store)
-        WatchSync.shared.activate(); WatchSync.shared.send(store.routes, store: store)
-        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
-        // Permit alerts: your server pushes when a full entry date on a saved route opens (lib/permit-watch.mjs). iOS
-        // asks once whether to allow notifications; the address is sent to your server at every launch.
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            if settings.authorizationStatus == .notDetermined { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+        Task {
+            await store.openInitialLibrary()
+            // Terrain messages can launch the companion before a SwiftUI scene exists.
+            recorder.attach(store)
+            WatchSync.shared.activate(); WatchSync.shared.send(store.routes, store: store)
+            libraryOpened = true
+            NotificationPresenter.shared.register(recorder)
+            application.registerForRemoteNotifications()
         }
-        application.registerForRemoteNotifications()
         return true
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        guard !Self.testing else { return }
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task { await store.sendPushToken(token) }
     }
@@ -59,16 +63,31 @@ func isAppBound(_ server: String) -> Bool {
 
 @main struct RouteCrafterApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    var body: some Scene { WindowGroup {
+        if AppDelegate.testing { Color.clear }
+        else { LibraryScene(appDelegate: appDelegate) }
+    } }
+}
+private struct LibraryScene: View {
+    @ObservedObject var appDelegate: AppDelegate
     @StateObject private var health = HealthBridge()
-    var body: some Scene { WindowGroup { ContentView().environmentObject(appDelegate.store).environmentObject(appDelegate.recorder).environmentObject(health).tint(.appTint) } }
+    var body: some View {
+        if appDelegate.libraryOpened {
+            ContentView().environmentObject(appDelegate.store).environmentObject(appDelegate.recorder).environmentObject(health).tint(.appTint)
+        } else { ProgressView("Opening library…") }
+    }
 }
 struct ContentView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var health: HealthBridge
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var paired = RecordingLink.shared
     @ObservedObject private var group = GroupHike.shared
+    @State private var startFeedback = 0
+    @State private var pauseFeedback = 0
+    @State private var saveFeedback = 0
     @State private var confirmStart = false
     @State private var farRoute = false
     @State private var selected: RouteDocument?
@@ -78,6 +97,23 @@ struct ContentView: View {
     @State private var working = false
     @State private var discardID: String?
     @State private var confirmFinishGroup = false
+    /// Opened while the Watch records: its state reaches the phone a moment after launch. Record opens then too.
+private struct LateHikeOpensRecord: ViewModifier {
+    let hiking: Bool
+    @Binding var tab: Int
+    let activatedAt: Date
+    func body(content: Content) -> some View {
+        content.onChange(of: hiking) { _, now in if now, tab == 0, Date().timeIntervalSince(activatedAt) < 5 { tab = 2 } }
+    }
+}
+/// Stop and the manual Turn around ask first: one stray tap would end the hike, or fold its route for good.
+    @State private var confirmStop = false
+    @State private var confirmTurn = false
+    /// Back from the background (or just launched): only then does a hike in progress open Record.
+    @State private var fromBackground = true
+    @State private var activatedAt = Date()
+    /// Nothing open over the planner's map (its menu bar and panes closed): only then does the hike chip show.
+    @State private var mapClear = true
     /// Which way the Record map is turned (degrees), so the direction cone points the right way on it.
     @State private var mapHeading = 0.0
     @State private var tab = ContentView.firstTab
@@ -114,6 +150,7 @@ struct ContentView: View {
     /// A route hand-off from the planner is still being synced: Start waits so it cannot record against another route.
     @State private var handoff: UUID?
     /// Activities: Select mode, the checked hikes, and hikes waiting for the remove confirmation.
+    @State private var showHealthAccess = false
     @State private var selecting = false
     @State private var hikeSelection = Set<String>()
     @State private var pendingRemoval: Set<String>?
@@ -202,8 +239,7 @@ struct ContentView: View {
     }
     /// Activities lists the newest hike first, by when it started (not by when it reached this phone).
     private var hikesNewestFirst: [RouteDocument] {
-        let iso = ISO8601DateFormatter(), fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let start = { (h: RouteDocument) -> Date in h.startedAt.flatMap { fractional.date(from: $0) ?? iso.date(from: $0) } ?? .distantPast }
+        let start = { (h: RouteDocument) -> Date in h.startedAt.flatMap(TrackTime.parse) ?? .distantPast }
         return store.hikes.map { ($0, start($0)) }.sorted { $0.1 > $1.1 }.map(\.0)
     }
     /// Activities lists only what still needs doing: hikes not on the server (or not known to be), and iPhone recordings
@@ -241,6 +277,7 @@ struct ContentView: View {
     /// Finish: save the hike (a group pause still open is closed by stop), then leave the live group if asked.
     private func finishHike(leaveGroup: Bool) {
         do { try recorder.stop(store: store) } catch { store.message = error.localizedDescription; return }
+        if recorder.active == nil { saveFeedback += 1 }
         if leaveGroup { Task { await group.leave(store: store) } }
     }
     /// A hike finished earlier whose upload went through even though the phone never heard back (or the app was closed):
@@ -252,7 +289,7 @@ struct ContentView: View {
     }
     private func openFinished(_ id: String) {
         openAfterUpload = openAfterUpload.filter { $0 != id }
-        guard isAppBound(store.server) else { store.message = "Hike uploaded."; return }
+        guard isAppBound(store.server) else { store.inform("Hike uploaded"); return }
         tab = 0; plannerPage = "hike/" + id
     }
     /// Upload new: hikes the homelab's own list does not have (asked first when unknown, then worked out again).
@@ -276,7 +313,10 @@ struct ContentView: View {
             return
         }
         let ready = uploadCandidates(list)
-        guard !ready.isEmpty else { store.message = list.isEmpty ? nil : "Already on your server."; return }
+        guard !ready.isEmpty else {
+            if !list.isEmpty { store.inform("Already on your server") }
+            return
+        }
         if ready.contains(where: { store.status(of: $0) == .edited }) { pendingUpload = ready } else { uploadMany(ready) }
     }
     private func uploadCandidates(_ requested: [RouteDocument]) -> [RouteDocument] {
@@ -293,12 +333,12 @@ struct ContentView: View {
         working = true
         Task { defer { working = false }
             let (done, error) = await store.uploadAll(list)
-            store.message = done == list.count ? "Uploaded \(done) \(done == 1 ? "hike" : "hikes") to your server." : "Uploaded \(done) of \(list.count). \(error?.localizedDescription ?? "")"
+            if done < list.count { store.message = "Uploaded \(done) of \(list.count). \(error?.localizedDescription ?? "")" }
             if selecting && error == nil { selecting = false; hikeSelection = [] }
             // The hike finished offline is on the homelab now: show its page as Finish would have.
             // Finished offline and now uploaded: open the most recent one; the others stop waiting.
             let uploaded = openAfterUpload.filter { id in store.synced.contains(id) && list.contains(where: { $0.id == id }) }
-            if let id = uploaded.last { openAfterUpload = openAfterUpload.filter { !uploaded.contains($0) }; store.message = nil; openFinished(id) }
+            if let id = uploaded.last { openAfterUpload = openAfterUpload.filter { !uploaded.contains($0) }; openFinished(id) }
         }
     }
     /// One hike in Activities: its map, name, and one line with distance, source and where it stands; a hike only on
@@ -306,38 +346,47 @@ struct ContentView: View {
     private func hikeRow(_ hike: RouteDocument) -> some View {
         let local = phoneOnly(hike)
         let source = hike.source == "healthkit" ? "Apple Health" : hike.source == "ios" ? "iPhone" : (hike.source ?? "Hike")
-        return HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             HikeThumbnail(hike: hike, size: 72, corner: 12)
             VStack(alignment: .leading, spacing: 3) {
-                Text(hike.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(2)
-                HStack(spacing: 4) {
-                    Text("\(HikeUnits.distanceText(hike.distance)) · \(source) ·")
-                    if local { Circle().fill(.secondary).frame(width: 5, height: 5); Text(store.synced.contains(hike.id) ? "Removed from server" : "Local") }
-                    else { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green); Text("Synced") }
-                }
-                .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                .accessibilityElement(children: .combine)
+                Text(hike.name).font(.headline).foregroundStyle(.primary)
+                let status = local ? (store.synced.contains(hike.id) ? "Removed from server" : "Local") : "Synced"
+                Text("\(HikeUnits.distanceText(hike.distance)) · \(source) · \(status)")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             if local && !selecting {
                 Button { requestUpload([hike]) } label: {
-                    Image(systemName: "icloud.and.arrow.up").font(.body.weight(.medium)).frame(width: 34, height: 34)
-                        .overlay(Circle().stroke(Color.pine.opacity(0.35), lineWidth: 1))
+                    Image(systemName: "icloud.and.arrow.up").font(.body.weight(.medium)).frame(width: 44, height: 44)
+                        .overlay(Circle().stroke(Color.appTint.opacity(0.35), lineWidth: 1)).contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless).tint(.pine).disabled(working).accessibilityLabel("Sync \(hike.name)")
+                .buttonStyle(.borderless).tint(.appTint).disabled(working).accessibilityLabel("Sync \(hike.name)")
             }
         }
         .padding(.vertical, 4)
     }
     private func saveToHealth(_ hike: RouteDocument) {
-        run { try await health.save(hike, store: store); store.message = "Saved to Apple Health" }
+        run { try await health.save(hike, store: store) }
     }
     /// Save All to Health: one after another; the first failure stops the rest and is reported.
     private func saveAllToHealth(_ list: [RouteDocument]) {
-        run { for hike in list { try await health.save(hike, store: store) }; store.message = "Saved \(list.count) to Apple Health" }
+        run { for hike in list { try await health.save(hike, store: store) } }
     }
     @ViewBuilder private var recordingControls: some View {
         let finishReason = recorder.finishUnavailableReason(account: store.account)
+        if let hike = recorder.active, hike.turnQuestionPending == true, recorder.canTurnAround, let route = hike.guideId ?? hike.routeId {
+            VStack {
+                Text("Turning around?").font(.headline)
+                HStack {
+                    Button("Turn around") { recorder.answerTurn(true, hike: hike.id, route: route) }
+                    Button("No") { recorder.answerTurn(false, hike: hike.id, route: route) }
+                }.buttonStyle(.bordered)
+            }
+        }
+        if recorder.signalLost {
+            Label("GPS lost · Waiting for signal", systemImage: "location.slash").font(.footnote)
+        }
         if !recorder.recording, let reason = recorder.locationSettingsReason {
             Text(reason).font(.caption)
             Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
@@ -348,27 +397,32 @@ struct ContentView: View {
                 RecordButton(title: handoff != nil ? "Loading the route…" : paired.remote == nil ? "Start" : "Record on iPhone too", symbol: "play.fill", tint: night ? .red : .go) { startHike() }
                     .disabled(handoff != nil || recorder.locationSettingsReason != nil)
             } else if recorder.recording {
-                // Recording: the play button becomes Stop (a pause: Resume or Save next).
-                RecordButton(title: "Stop", symbol: "stop.fill", tint: night ? .red : .primary) { stopHike() }
+                RecordButton(title: "Pause", symbol: "pause.fill", tint: night ? .red : .primary) { pauseHike() }
+                RecordButton(title: "Stop", symbol: "stop.fill", tint: night ? .red : .go) { confirmStop = true }.disabled(finishReason != nil)
             } else {
                 RecordButton(title: "Resume", symbol: "play.fill", tint: night ? .red : .primary) { resumeHike() }.disabled(recorder.locationSettingsReason != nil)
                 RecordButton(title: "Save", symbol: "checkmark.circle.fill", tint: night ? .red : .go) { saveHike() }.disabled(finishReason != nil)
             }
-            if recorder.active != nil || group.joined != nil || paired.remote == nil {
+            if recorder.active != nil || group.joined != nil {
                 moreMenu(finishReason: finishReason)
             }
         }
         if recorder.active != nil, let finishReason { Text(finishReason).font(.caption).lineLimit(1).padding(.horizontal) }
     }
-    private func stopHike() { recorder.pause() }
+    private func pauseHike() {
+        guard recorder.recording else { return }
+        recorder.pause()
+        if !recorder.recording { pauseFeedback += 1 }
+    }
     private func resumeHike() { recorder.resume(store: store) }
     private func saveHike() { if group.joined != nil { confirmFinishGroup = true } else { finishHike(leaveGroup: false) } }
-    /// The … button: the hike's other actions, and the route to follow before starting.
+    /// Secondary actions for the current hike or group.
     private func moreMenu(finishReason: String?) -> some View {
         Menu {
             if recorder.active != nil {
-                if recorder.recording { Button { stopHike() } label: { Label("Stop", systemImage: "stop.fill") } }
+                if recorder.recording { Button { pauseHike() } label: { Label("Pause", systemImage: "pause.fill") } }
                 else { Button { resumeHike() } label: { Label("Resume", systemImage: "play.fill") }.disabled(recorder.locationSettingsReason != nil) }
+                if recorder.canTurnAround { Button { confirmTurn = true } label: { Label("Turn around", systemImage: "arrow.uturn.backward") } }
                 Button { saveHike() } label: { Label("Save", systemImage: "checkmark.circle.fill") }.disabled(finishReason != nil)
                 Button(role: .destructive) { discardID = recorder.active?.id } label: { Label("Discard", systemImage: "trash") }
             }
@@ -376,16 +430,6 @@ struct ContentView: View {
                 Button { tab = 0; NotificationCenter.default.post(name: PlannerView.openGroup, object: nil) } label: {
                     Label(joined.members.map { "Group · \($0)" } ?? "Group", systemImage: "person.3.fill")
                 }
-            }
-            // Recording on the Watch already: the iPhone records the same hike, nothing to choose.
-            if recorder.active == nil && paired.remote == nil {
-                Divider()
-                Menu {
-                    Picker("Route", selection: Binding(get: { selected?.id ?? "" }, set: { id in handoff = nil; chooseRoute(store.routes.first { $0.id == id }) })) {
-                        Label("Free hike", systemImage: "figure.hiking").tag("")
-                        ForEach(store.routes) { route in Text(route.name).tag(route.id) }
-                    }
-                } label: { Label("Select Route", systemImage: "pin") }
             }
         } label: {
             Image(systemName: "ellipsis").font(.headline).foregroundStyle(.primary)
@@ -408,6 +452,43 @@ struct ContentView: View {
             if ready.isEmpty { Text(reason).font(.caption) }
         }.padding(.horizontal).padding(.vertical, 10).background(.bar)
     }
+    private var canChooseRoute: Bool { recorder.active == nil && paired.remote == nil }
+
+    private func openRoute(_ route: RouteDocument?) {
+        guard canChooseRoute else { return }
+        handoff = nil
+        chooseRoute(route)
+        camera = route == nil ? .userLocation(fallback: .automatic) : .automatic
+        tab = 2
+    }
+
+    private var recordRoutePicker: some View {
+        Menu {
+            Picker("Route", selection: Binding(get: { selected?.id ?? "" }, set: { id in
+                openRoute(store.routes.first { $0.id == id })
+            })) {
+                Text("Free hike").tag("")
+                // Nearest first, with how far each is from here (as known), so a close hike is the first to pick.
+                ForEach(nearbyRoutes, id: \.route.id) { item in
+                    Text(item.away.map { "\(item.route.name) · \(HikeUnits.distanceText($0))" } ?? item.route.name).tag(item.route.id)
+                }
+            }
+        } label: {
+            HStack {
+                Label(selected?.name ?? "Choose route", systemImage: "map").lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote)
+            }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+        }
+        .accessibilityLabel("Route")
+        .accessibilityValue(selected?.name ?? "Free hike")
+    }
+
+    /// Saved routes by distance from here (the phone's last known fix); in saved order without one.
+    private var nearbyRoutes: [(route: RouteDocument, away: Double?)] {
+        guard let fix = recorder.currentLocation, fix.horizontalAccuracy >= 0, abs(fix.timestamp.timeIntervalSinceNow) < 1800 else { return store.routes.map { ($0, nil) } }
+        return store.routes.map { ($0, RouteLine($0.points.map(\.coordinate))?.nearest(fix.coordinate).distance) }
+            .sorted { ($0.away ?? .infinity) < ($1.away ?? .infinity) }
+    }
     private func chooseRoute(_ route: RouteDocument?) {
         selected = route
         routeSelectionNotice = nil
@@ -421,59 +502,111 @@ struct ContentView: View {
         confirmStart = false
         return false
     }
-    var body: some View {
-        TabView(selection: $tab) {
-            // Map-first: the web planner owns this screen and its own tab bar, so the native bars are hidden here.
-            Group {
-                if store.server.isEmpty { ContentUnavailableView("Connect to your server", systemImage: "mountain.2", description: Text("Turn on Tailscale, then connect to your server in Settings.")) }
-                else { PlannerView(server: store.server, onMessage: handlePlanner, page: $plannerPage, recording: recorder.active != nil, watch: paired.remote, night: night, appearance: plannerAppearance, units: units, recorder: recorder).id(plannerRevision).ignoresSafeArea()
-                    .task(id: plannerShown && scenePhase == .active) {
-                        guard plannerShown, scenePhase == .active else { return }
-                        // Give the network a moment to come up on launch or after switching back from Tailscale.
-                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+    private var plannerTab: some View {
+        Group {
+            if store.server.isEmpty { ContentUnavailableView("Connect to your server", systemImage: "mountain.2", description: Text("Turn on Tailscale, then connect to your server in Settings.")) }
+            else { PlannerView(server: store.server, onMessage: handlePlanner, page: $plannerPage, recording: recorder.active != nil, watch: paired.remote, returnLeg: .init(hike: recorder.active, watch: paired.remote), night: night, appearance: plannerAppearance, units: units, recorder: recorder).id(plannerRevision).ignoresSafeArea()
+                .task(id: plannerShown && scenePhase == .active) {
+                    guard plannerShown, scenePhase == .active else { return }
+                    // Give the network a moment to come up on launch or after switching back from Tailscale.
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    await checkPlannerConnection()
+                }
+                .id(store.server)
+            }
+        }
+        .overlay(alignment: .top) {
+            if plannerShown && store.serverUnreachable {
+                PlannerConnectionBanner(reach: store.reach) {
+                    // Reload only a page that failed to load. A loaded planner (perhaps mid-edit) keeps
+                    // its state and reconnects by itself once the server answers.
+                    if plannerFailed { plannerFailed = false; plannerRevision += 1 }
+                    Task { await checkPlannerConnection() }
+                } settings: { tab = 4 }
+                .task(id: scenePhase) {
+                    while scenePhase == .active && !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(15)) } catch { return }
                         await checkPlannerConnection()
                     }
-                    .id(store.server)
                 }
             }
-            .overlay(alignment: .top) {
-                if plannerShown && store.serverUnreachable {
-                    PlannerConnectionBanner(reach: store.reach) {
-                        // Reload only a page that failed to load. A loaded planner (perhaps mid-edit) keeps
-                        // its state and reconnects by itself once the server answers.
-                        if plannerFailed { plannerFailed = false; plannerRevision += 1 }
-                        Task { await checkPlannerConnection() }
-                    } settings: { tab = 4 }
-                    .task(id: scenePhase) {
-                        while scenePhase == .active && !Task.isCancelled {
-                            do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                            await checkPlannerConnection()
+        }
+        .onChange(of: store.server) { plannerShown = false; plannerFailed = false; coverStart = Date(); coverReady = nil }
+        // Only during a hike: its live time and distance, back to Record. Otherwise the planner's own tab bar has Record.
+        .overlay(alignment: .bottom) {
+            if isAppBound(store.server), plannerShown, mapClear, recorder.active != nil || paired.remote != nil {
+                HStack(spacing: 0) {
+                    Button { tab = 2 } label: {
+                        if let hike = recorder.active {
+                            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                                let elapsed = RecordStats.elapsed(hike, recording: recorder.recording, at: tick.date)
+                                let watch = hike.watchMetrics(paired.remote)
+                                let clock = watch.map { $0.elapsed + ($0.phase == .running ? max(0, tick.date.timeIntervalSince1970 - $0.updated) : 0) }
+                                recordingChip(elapsed: clock ?? elapsed, distance: watch?.distance ?? hike.distance, paused: hike.pausedAt != nil)
+                            }
+                        } else if let peer = paired.remote {
+                            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                                let extra = peer.phase == .running ? max(0, tick.date.timeIntervalSince1970 - peer.updated) : 0
+                                recordingChip(elapsed: peer.elapsed + extra, distance: peer.distance, paused: peer.phase == .paused)
+                            }
                         }
                     }
+                    Button { tab = 3 } label: { Image(systemName: "figure.hiking").frame(width: 44, height: 44) }
+                        .accessibilityLabel("Activities")
                 }
+                .font(.subheadline.weight(.semibold)).glassPane(in: Capsule())
+                // Level with the planner's round menu button (26 pt above the safe area, 52 pt tall), centred on it.
+                .padding(.bottom, 30)
             }
-            .onChange(of: store.server) { plannerShown = false; plannerFailed = false; coverStart = Date(); coverReady = nil }
-            // Another server address has no app bridge, so the planner cannot switch tabs: keep the native tab bar.
-            .toolbar(isAppBound(store.server) ? .hidden : .visible, for: .tabBar)
+        }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+
+    private func recordingChip(elapsed: TimeInterval, distance: Double, paused: Bool) -> some View {
+        Label("\(RecordStats.clock(elapsed)) · \(HikeUnits.distanceText(distance))", systemImage: paused ? "pause.fill" : "record.circle")
+            .monospacedDigit().padding(.horizontal, 10).frame(minHeight: 44)
+            .accessibilityLabel("\(paused ? "Paused" : "Recording"), \(RecordStats.clock(elapsed)), \(HikeUnits.distanceText(distance))")
+            .accessibilityHint("Opens Record")
+    }
+
+    private var savedRoutesTab: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if store.routes.isEmpty { Text("Save a route in the planner, then tap Sync.").foregroundStyle(.secondary) }
+                    ForEach(store.routes) { route in
+                        let count = route.checkpoints.count
+                        let detail = HikeUnits.distanceText(route.distance) + (count > 0 ? " · \(count) \(count == 1 ? "waypoint" : "waypoints")" : "")
+                        Button { openRoute(route) } label: {
+                            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                            layout {
+                                VStack(alignment: .leading) {
+                                    Text(route.name).font(.headline).foregroundStyle(.primary)
+                                    Text(detail + (route.sharedBy.map { " · shared by \($0)" } ?? ""))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                if !typeSize.isAccessibilitySize { Spacer() }
+                                Label("Record", systemImage: "record.circle").font(.footnote.weight(.semibold))
+                            }.frame(minHeight: 44)
+                        }
+                        .disabled(!canChooseRoute)
+                        .swipeActions(edge: .trailing) { ShareLink(item: GPXFile(route: route), preview: SharePreview(route.name)) { Label("GPX", systemImage: "square.and.arrow.up") }.tint(.blue) }
+                    }
+                } header: {
+                    Text("Available offline")
+                } footer: {
+                    if !canChooseRoute && !store.routes.isEmpty { Text("Finish recording to change route.") }
+                }
+            }.scrollContentBackground(.hidden).background(Color.paper).navigationTitle("Saved routes").backToMap().toolbar { Button { run { try await store.refresh(); store.inform("Routes synced") } } label: { Image(systemName: "arrow.triangle.2.circlepath") }.accessibilityLabel("Sync").disabled(working) }
+        }
+    }
+
+    var body: some View {
+        TabView(selection: $tab) {
+            plannerTab
+                .toolbar(isAppBound(store.server) ? .hidden : .visible, for: .tabBar)
             .tabItem { Label("Map", systemImage: "map") }.tag(0)
-            NavigationStack {
-                List {
-                    Section("Saved routes · available without server access") {
-                        if store.routes.isEmpty { Text("Save a route in the planner, then tap Sync.").foregroundStyle(.secondary) }
-                        ForEach(store.routes) { route in
-                            let count = route.checkpoints.count
-                            let detail = "\(HikeUnits.distanceText(route.distance)) · \(count) \(count == 1 ? "waypoint" : "waypoints")"
-                            Button { chooseRoute(route); camera = .automatic } label: { HStack { Image(systemName: selected?.id == route.id ? "checkmark.circle.fill" : "map"); VStack(alignment: .leading) { Text(route.name).foregroundStyle(Color.primary); Text(detail + (route.sharedBy.map { " · shared by \($0)" } ?? "")).lineLimit(1).minimumScaleFactor(0.75).font(.caption).foregroundStyle(Color.secondary) } } }
-                            // Swipe right to record this route; left to share it as GPX.
-                            .swipeActions(edge: .leading) { Button { chooseRoute(route); camera = .automatic; tab = 2 } label: { Label("Record", systemImage: "location.circle") }.tint(.pine) }
-                            .swipeActions(edge: .trailing) { ShareLink(item: GPXFile(route: route), preview: SharePreview(route.name)) { Label("GPX", systemImage: "square.and.arrow.up") }.tint(.blue) }
-                        }
-                    }
-                    Section {
-                        Text("Synced routes work offline.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.scrollContentBackground(.hidden).background(Color.paper).navigationTitle("Saved routes").backToMap().toolbar { Button { run { try await store.refresh(); store.message = "Saved routes and activities synced." } } label: { Image(systemName: "arrow.triangle.2.circlepath") }.accessibilityLabel("Sync").disabled(working) }
-            }.tabItem { Label("Saved routes", systemImage: "square.stack.3d.up") }.tag(1)
+            savedRoutesTab.tabItem { Label("Saved routes", systemImage: "square.stack.3d.up") }.tag(1)
             NavigationStack {
                 VStack(spacing: 0) {
                     Map(position: $camera) {
@@ -500,7 +633,8 @@ struct ContentView: View {
                     VStack(spacing: 12) {
                     // Only a route being followed gets a title; a free hike needs none.
                     let title = recorder.active.flatMap { $0.guideId != nil ? $0.name : nil } ?? (paired.remote != nil ? paired.remote?.routeName : selected?.name)
-                    if paired.remote != nil || title != nil {
+                    if canChooseRoute && !store.routes.isEmpty { recordRoutePicker }
+                    else if paired.remote != nil || title != nil {
                         HStack(spacing: 6) {
                             if paired.remote != nil { Image(systemName: "applewatch").accessibilityLabel(recorder.active == nil ? "Recording on Apple Watch" : "Both devices recording") }
                             if let title { Text(title).lineLimit(1) }
@@ -508,7 +642,7 @@ struct ContentView: View {
                         }.font(.subheadline.weight(.semibold))
                     }
                     if recorder.active == nil, let routeSelectionNotice { Text(routeSelectionNotice).font(.caption) }
-                    RecordStats(hike: recorder.active, recording: recorder.recording, peer: paired.remote)
+                    RecordStats(hike: recorder.active, climb: recorder.climb, recording: recorder.recording, peer: paired.remote)
                     groupSOS
                     recordingControls
                     }
@@ -519,6 +653,7 @@ struct ContentView: View {
                     }
                 }.navigationTitle("Record").backToMap().navigationBarTitleDisplayMode(.inline)
                 .modifier(FinishGroupQuestion(isPresented: $confirmFinishGroup, finish: finishHike))
+                .modifier(HikeQuestions(stop: $confirmStop, turn: $confirmTurn, save: saveHike, turnAround: { recorder.turnAround() }))
                 .confirmationDialog(farRoute ? "This route is over 5 km away" : "Record on iPhone too?", isPresented: $confirmStart, titleVisibility: .visible) {
                     if farRoute {
                         Button("Free hike") { chooseRoute(nil); startConfirmed() }
@@ -528,7 +663,7 @@ struct ContentView: View {
                 } message: { Text(paired.remote != nil ? "Your Apple Watch will keep recording its own track." : "Choose a free hike or a route closer to you.") }
                 // Red-light night mode is for hiking after dark: offered only while a hike is recording.
                 .toolbar { if recorder.active != nil { Button { night.toggle() } label: { Image(systemName: night ? "moon.fill" : "moon") }.accessibilityLabel(night ? "Turn off night mode" : "Night mode (red light)") } }
-                .tint(night ? .red : .accentColor)
+                .tint(night ? .red : .appTint)
             }.tabItem { Label("Record", systemImage: "location.circle") }.tag(2)
             NavigationStack {
                 // Rows are selectable only in Select mode: a selection binding outside it made a tap select the row
@@ -536,14 +671,26 @@ struct ContentView: View {
                 List(selection: selecting ? $hikeSelection : nil) {
                     // Import, as one compact row: what it does is in its name.
                     Section {
-                        Button { run { let count = try await health.importHikes(store: store, recorder: recorder); store.message = "Imported \(count)" } } label: {
+                        Button {
+                            run {
+                                showHealthAccess = false
+                                let count = try await health.importHikes(store: store, recorder: recorder)
+                                showHealthAccess = count == 0 && !health.hasReadHikes
+                                if count == 0 && !showHealthAccess { store.inform("No new hikes") }
+                            }
+                        } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "applewatch").font(.title3).foregroundStyle(Color.pine).frame(width: 28)
-                                Text("Import hikes from Apple Watch & Health").font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                                Image(systemName: "applewatch").font(.title3).foregroundStyle(Color.appTint).frame(width: 28)
+                                Text("Import hikes from Apple Watch & Health").font(.headline).foregroundStyle(.primary)
                                 Spacer(minLength: 4)
                                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                             }
+                            .frame(minHeight: 44)
                         }.disabled(working || selecting)
+                        if showHealthAccess {
+                            Text("No hikes found. Check Health app › Sharing › Apps › Route Crafter.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     }.selectionDisabled()
                     Section {
                         ForEach(listedHikes) { hike in
@@ -552,11 +699,11 @@ struct ContentView: View {
                                 .background { NavigationLink(value: hike.id) { EmptyView() }.opacity(0) }
                                 .tag(hike.id)
                                 // The divider starts at the text, not under the thumbnail.
-                                .alignmentGuide(.listRowSeparatorLeading) { _ in 84 }
+                                .alignmentGuide(.listRowSeparatorLeading) { _ in typeSize.isAccessibilitySize ? 0 : 84 }
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) { askOrRemove([hike.id]) } label: { Label("Remove", systemImage: "trash") }.disabled(working)
                                     if hike.source == "ios" && !store.healthSaved.contains(hike.id) { Button { saveToHealth(hike) } label: { Label("Health", systemImage: "heart.fill") }.tint(.pink).disabled(working) }
-                                    if phoneOnly(hike) { Button { requestUpload([hike]) } label: { Label("Sync", systemImage: "icloud.and.arrow.up") }.tint(.pine).disabled(working) }
+                                    if phoneOnly(hike) { Button { requestUpload([hike]) } label: { Label("Sync", systemImage: "icloud.and.arrow.up") }.tint(.appTint).disabled(working) }
                                 }
                         }
                         // Everything imported is already on the server (and phone recordings in Apple Health): say so instead of an empty list.
@@ -567,7 +714,7 @@ struct ContentView: View {
                 }
                 .navigationDestination(for: String.self) { id in
                     if let hike = store.hikes.first(where: { $0.id == id }) {
-                        ActivityDetailView(hike: hike, synced: !phoneOnly(hike), savedToHealth: store.healthSaved.contains(hike.id),
+                        ActivityDetailView(hike: hike, elevationStore: store, synced: !phoneOnly(hike), savedToHealth: store.healthSaved.contains(hike.id),
                                            saveToHealth: hike.source == "ios" ? { saveToHealth(hike) } : nil,
                                            sync: phoneOnly(hike) ? { requestUpload([hike]) } : nil)
                     }
@@ -595,10 +742,10 @@ struct ContentView: View {
                         if !pending.isEmpty {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button { uploadNew() } label: {
-                                    Image(systemName: "icloud.and.arrow.up")
+                                    Image(systemName: "icloud.and.arrow.up").frame(minWidth: 44, minHeight: 44)
                                         .overlay(alignment: .topTrailing) {
-                                            Text(pending.count > 999 ? "999+" : "\(pending.count)").font(.system(size: 10, weight: .bold).monospacedDigit()).foregroundStyle(.white)
-                                                .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(Color.red, in: Capsule()).offset(x: 12, y: -10)
+                                            Text(pending.count > 999 ? "999+" : "\(pending.count)").font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
+                                                .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(Color.red, in: Capsule())
                                         }
                                 }
                                 .disabled(working).accessibilityLabel("Upload \(pending.count) new \(pending.count == 1 ? "hike" : "hikes")")
@@ -625,7 +772,7 @@ struct ContentView: View {
                         HStack {
                             Text(removed.hikes.count == 1 ? "Hike removed" : "\(removed.hikes.count) hikes removed").font(.subheadline.weight(.medium))
                             Spacer()
-                            Button("Undo") { undo(removed) }.font(.subheadline.weight(.semibold)).tint(.pine)
+                            Button("Undo") { undo(removed) }.font(.subheadline.weight(.semibold)).tint(.appTint)
                         }
                         .padding(.horizontal, 20).padding(.vertical, 14).background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.12), radius: 12, y: 4)
                         .padding(.horizontal, 16).padding(.bottom, 8).transition(.move(edge: .bottom).combined(with: .opacity))
@@ -639,8 +786,6 @@ struct ContentView: View {
             }.tabItem { Label("Activities", systemImage: "figure.hiking") }.tag(3)
             SettingsView(working: working, run: run).tabItem { Label("Settings", systemImage: "gear") }.tag(4)
         }
-        // The loading cover goes over the whole window, the tab bar included (over the map tab alone, the tab bar
-        // flashed on top of it while the planner loaded).
         #if DEBUG
         // Simulator checks: `-demoActivity YES` (with `-demoPick <metres>` for the chart's readout) shows the detail of a
         // sample hike over everything, so it can be seen without opening anyone's real hikes.
@@ -650,12 +795,6 @@ struct ContentView: View {
             }
         }
         #endif
-        .overlay { if tab == 0 && !plannerShown && !store.server.isEmpty { PlannerLoading(night: night, start: coverStart, ready: coverReady, still: reduceMotion)
-            // The fill begins a second after the launch screen first showed (the app's start), or as soon as this
-            // cover is drawn if that is later: never a jump from empty.
-            .onAppear { if coverReady == nil { coverStart = max(PlannerLoading.launched, Date().addingTimeInterval(-PlannerLoading.delay)) } }
-            .environment(\.colorScheme, coverScheme)
-            .transition(.opacity) } }
         // The web planner's dock is the app's one main navigation (it opens these native screens); each native screen gets a
         // way back to the map instead of a second tab bar. Another server address has no bridge, so the tab bar stays there.
         .environment(\.backToMap, isAppBound(store.server) ? { tab = 0 } : nil)
@@ -693,6 +832,10 @@ struct ContentView: View {
         // Back in the app: terrain that failed to load (no connection) is tried again for the Watch.
         .onChange(of: scenePhase, initial: true) { _, phase in
             WatchSync.shared.setForeground(phase == .active)
+            // Opened during a hike (on this phone or the Watch): straight to its recording. Only from the background:
+            // Control Center, a call banner or a permission alert only make the app inactive for a moment.
+            if phase == .background { fromBackground = true }
+            if phase == .active, fromBackground { fromBackground = false; activatedAt = Date(); if recorder.active != nil || paired.remote != nil { tab = 2 } }
             if phase == .active { store.retryFinishedUploads(); recorder.becameActive(); RecordingLink.shared.connected(); WatchSync.shared.send(store.routes, store: store) }
             else { recorder.flush() }
         }
@@ -728,8 +871,10 @@ struct ContentView: View {
         // Night mode ends with the hike.
         .onChange(of: recorder.active == nil) { _, ended in if ended { night = false; reconcileSelectedRoute(in: store.routes) } }
         .onChange(of: units) { recorder.unitsChanged(); WatchSync.shared.sendSettings() }
-        .onChange(of: tab) { _, now in
+        .modifier(LateHikeOpensRecord(hiking: recorder.active != nil || paired.remote != nil, tab: $tab, activatedAt: activatedAt))
+        .onChange(of: tab) { old, now in
             if now != 2 { handoff = nil }
+            if now == 0, old != 0, recorder.active != nil || paired.remote != nil { NotificationCenter.default.post(name: PlannerView.focusHike, object: nil) }
             UIApplication.shared.isIdleTimerDisabled = wantsAwake && now == 0
         }
         .onChange(of: quick.pending, initial: true) { _, action in
@@ -739,12 +884,23 @@ struct ContentView: View {
         }
         // Night mode in the planner: hide the bright status bar on the map and keep native screens dark.
         .statusBarHidden(night && tab == 0)
+        .sensoryFeedback(.impact(weight: .medium), trigger: startFeedback)
+        .sensoryFeedback(.impact(weight: .light), trigger: pauseFeedback)
+        .sensoryFeedback(.success, trigger: saveFeedback)
         // The app's own screens follow the Light / Dark / Auto choice made in Settings, like the planner.
         .preferredColorScheme(night ? .dark : plannerAppearance == "dark" ? .dark : plannerAppearance == "light" ? .light : nil)
-        .tint(night ? .red : .pine)
+        .tint(night ? .red : .appTint)
         .overlay(alignment: .top) { if working { ProgressView().padding(12).background(.regularMaterial,in:Capsule()) } }
         .modifier(GroupHikeOverlay(group: group, recording: recorder.active != nil, start: startConfirmed,
                                    openGroup: { tab = 0; NotificationCenter.default.post(name: PlannerView.openGroup, object: nil) }))
+        .overlay { if tab == 0 && !plannerShown && !store.server.isEmpty { PlannerLoading(night: night, start: coverStart, ready: coverReady, still: reduceMotion)
+            // The fill begins a second after the launch screen first showed (the app's start), or as soon as this
+            // cover is drawn if that is later: never a jump from empty.
+            .onAppear { if coverReady == nil { coverStart = max(PlannerLoading.launched, Date().addingTimeInterval(-PlannerLoading.delay)) } }
+            .environment(\.colorScheme, coverScheme)
+            .transition(.opacity) } }
+        // Outermost, so the spinner, group/SOS banners and the loading cover sit below the notice, never over it.
+        .modifier(NoticeBanner(reduceMotion: reduceMotion))
     }
     /// The map is ready: the mountain glides to full, holds a second, then the map fades in.
     private func revealPlanner() {
@@ -773,6 +929,11 @@ struct ContentView: View {
         // The page starting to load keeps a cover that is already filling; one shown again starts empty.
         case "loading": if plannerShown || coverReady != nil { coverStart = Date(); coverReady = nil }; plannerShown = false
         case "ready": revealPlanner()
+        case "permitWatch":
+            guard tab == 0, scenePhase == .active, isAppBound(store.server) else { return }
+            RouteGuide.requestPermission { granted in
+                if granted { UIApplication.shared.registerForRemoteNotifications() }
+            }
         case "appearance": if let choice = message["choice"] as? String, ["light", "dark", "auto"].contains(choice) { plannerAppearance = choice }
         case "tab": tab = ["map": 0, "routes": 1, "record": 2, "activities": 3, "settings": 4][message["tab"] as? String ?? ""] ?? 0
             guard tab == 2 else { return }
@@ -794,6 +955,8 @@ struct ContentView: View {
                 if tab == 2 && selected == nil { camera = .userLocation(fallback: .automatic) }
                 if autostart { startHike(confirmWatch: message["confirmWatch"] as? Bool == true) }
             }
+        // The planner's menu bar or a pane is open: the hike chip steps aside (it would cover them).
+        case "mapClear": mapClear = message["clear"] as? Bool ?? true
         case "night": night = message["on"] as? Bool ?? false
         // The app's own settings, changed on the planner's Settings page (there is one Settings page).
         case "setting":
@@ -845,6 +1008,7 @@ struct ContentView: View {
         if let peer = paired.remote { selected = peer.routeId.flatMap { id in store.routes.first { $0.id == id } } }
         let watchWasRecording = paired.remote != nil
         recorder.start(route: selected, store: store)
+        if recorder.active != nil { startFeedback += 1 }
         // The Watch records it too, so its map and numbers pages show on the wrist.
         if recorder.active != nil && !watchWasRecording {
             WatchSync.shared.send(store.routes, store: store)
@@ -862,8 +1026,7 @@ struct ContentView: View {
 }
 /// The Record panel's numbers: time, distance and climb, each with a small unit, divided by hairlines.
 private struct RecordStats: View {
-    let hike: RouteDocument?, recording: Bool, peer: RecordingState?
-    private static let iso = ISO8601DateFormatter()
+    let hike: RouteDocument?, climb: Double, recording: Bool, peer: RecordingState?
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let (seconds, metres, gain) = numbers(at: context.date)
@@ -879,10 +1042,17 @@ private struct RecordStats: View {
     }
     /// Seconds, metres and climb so far: this phone's hike, else the Watch's, else nothing yet.
     private func numbers(at now: Date) -> (TimeInterval, Double, Double) {
-        guard let hike else { return (peer?.elapsed ?? 0, peer?.distance ?? 0, peer?.gain ?? 0) }
-        let start = hike.startedAt.flatMap { Self.iso.date(from: $0) } ?? now
-        let end = recording ? now : (hike.points.last?.time.flatMap { Self.iso.date(from: $0) } ?? now)
-        return (hike.elapsed(since: start, at: end), hike.distance, LiveStats.climb(hike.points.compactMap(\.altitude)))
+        if let watch = hike == nil ? peer : hike?.watchMetrics(peer) {
+            let extra = watch.phase == .running ? max(0, now.timeIntervalSince1970 - watch.updated) : 0
+            return (watch.elapsed + extra, watch.distance, watch.gain)
+        }
+        guard let hike else { return (0, 0, 0) }
+        return (Self.elapsed(hike, recording: recording, at: now), hike.distance, climb)
+    }
+    static func elapsed(_ hike: RouteDocument, recording: Bool, at now: Date) -> TimeInterval {
+        let start = hike.startedAt.flatMap { TrackTime.parse($0) } ?? now
+        let end = recording ? now : (hike.points.last?.time.flatMap { TrackTime.parse($0) } ?? now)
+        return hike.elapsed(since: start, at: end)
     }
     private func cell(_ value: String, _ unit: String?, _ label: String) -> some View {
         VStack(spacing: 4) {
@@ -900,10 +1070,27 @@ private struct RecordStats: View {
         return (String(text[..<space]), String(text[text.index(after: space)...]))
     }
     static func clock(_ s: TimeInterval) -> String {
-        let t = max(0, Int(s)); return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
+        let t = max(0, Int(s.rounded())); return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
     }
 }
 /// A big pill button on the Record panel: a tinted wash with its icon and title in the tint.
+/// Stop and the manual Turn around ask first: one stray tap would end the hike, or fold its route for good.
+private struct HikeQuestions: ViewModifier {
+    @Binding var stop: Bool
+    @Binding var turn: Bool
+    let save: () -> Void, turnAround: () -> Void
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("End and save this hike?", isPresented: $stop, titleVisibility: .visible) {
+                Button("Save hike") { save() }
+                Button("Keep recording", role: .cancel) {}
+            }
+            .confirmationDialog("Turn around here?", isPresented: $turn, titleVisibility: .visible) {
+                Button("Turn around") { turnAround() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("To go counts the way back to the start.") }
+    }
+}
 private struct RecordButton: View {
     let title: String, symbol: String, tint: Color, action: () -> Void
     @Environment(\.isEnabled) private var enabled
@@ -953,36 +1140,47 @@ struct SettingsView: View {
     let run: (@escaping () async throws -> Void) -> Void
     @EnvironmentObject var store: Store
     @State private var address = ""
-    @AppStorage("removeWithoutAsking") private var removeWithoutAsking = false
     @AppStorage(UnitsChoice.key) private var units = "device"
-    @AppStorage(Wireframe.Palette.key) private var watchTheme = "auto"
-    @AppStorage(WatchPreferences.saverKey) private var watchSaver = true
-    private func settingsChanged() {
-        WatchPreferences.changed()
-        WatchSync.shared.sendSettings()
-    }
+    @AppStorage("removeWithoutAsking") private var removeWithoutAsking = false
     var body: some View {
         NavigationStack { Form {
-            Section { Picker("Units", selection: $units) { Text("Same as iPhone").tag("device"); Text("Imperial").tag("imperial"); Text("Metric").tag("metric") } } footer: { Text("Also used on the lock screen.") }
-            Section("Apple Watch") {
-                Picker("Map look", selection: Binding(get: { watchTheme }, set: { watchTheme = $0; settingsChanged() })) {
-                    ForEach(Wireframe.Palette.choices, id: \.self) { Text($0.capitalized).tag($0) }
-                }
-                Toggle("Automatic battery saver", isOn: Binding(get: { watchSaver }, set: { watchSaver = $0; settingsChanged() }))
-            }
             Section("Tailscale connection") {
                 TextField("https://server.your-tailnet.ts.net:8443", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 if !address.isEmpty && !isAppBound(address) { Text("Not your app's server: offline maps and Record from the map won't work.").font(.caption).foregroundStyle(.orange) }
                 Button("Save and test connection") {
                     let server = address
-                    run { try store.saveConnection(server: server); try await store.refresh(); store.message = "Connected to your server." }
+                    run {
+                        try store.saveConnection(server: server)
+                        store.connectionStatus = "Checking connection…"
+                        do { try await store.refresh() }
+                        catch {
+                            if store.connectionStatus == "Checking connection…" { store.connectionStatus = "Not connected" }
+                            throw error
+                        }
+                    }
                 }.disabled(working)
             }
-            Section("Made for your server") { Text("Use your Tailscale Serve HTTPS address. You're signed in by Tailscale.") }
-            Section("Signed-in account") { Text(store.identity ?? store.connectionStatus) }
-            Section("Activities") { Toggle("Ask before removing a hike", isOn: Binding(get: { !removeWithoutAsking }, set: { removeWithoutAsking = !$0 })).tint(.pine) }
-            Section("On the trail") { Text("Recordings save as you go. Following a route alerts you when you leave it. Don't force quit while recording.") }
-            Section("Health and privacy") { Text("Finishing uploads your hike to your server. With Motion & Fitness access, it includes distance walked while paused. Your server looks up trails and summits through its own OpenStreetMap trail service or the public Overpass API. Apple MapKit draws this map.") }
+            Section {
+                LabeledContent("Status", value: store.serverUnreachable ? store.reach.short : store.connectionStatus)
+                if let identity = store.identity { LabeledContent("Account", value: identity) }
+            }
+            Section("Preferences") {
+                Picker("Units", selection: $units) {
+                    Text("Same as iPhone").tag("device")
+                    Text("Imperial").tag("imperial")
+                    Text("Metric").tag("metric")
+                }
+                Toggle("Ask before removing a hike", isOn: Binding(get: { !removeWithoutAsking }, set: { removeWithoutAsking = !$0 }))
+            }
+            NavigationLink("About & privacy") {
+                List {
+                    Text("Tailscale signs you in to your server.")
+                    Text("Recordings save as you go. Finishing uploads your hike to your server. Keep the app running while recording.")
+                    Text("With Motion & Fitness access, your hike includes distance walked while paused.")
+                    Text("Apple MapKit draws the Record map. Your server looks up trails and summits through its OpenStreetMap trail service or the public Overpass API.")
+                }
+                .navigationTitle("About & privacy").navigationBarTitleDisplayMode(.inline)
+            }
         }.scrollContentBackground(.hidden).background(Color.paper).navigationTitle("Settings").backToMap() }.onAppear { address = store.server }
     }
 }
@@ -1060,6 +1258,18 @@ private struct PlannerLoading: View {
     }
 }
 
+/// The visible capsule stays compact while the entire 44-point button responds to a tap.
+struct CompactCapsuleButtonStyle: ButtonStyle {
+    var tint: Color = .accentColor
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .foregroundStyle(tint).background(tint.opacity(0.14), in: Capsule())
+            .opacity(configuration.isPressed ? 0.65 : 1)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+}
+
 private struct PlannerConnectionBanner: View {
     /// Only a phone without Tailscale's tunnel is sent to Tailscale: with one bar of signal there is nothing to fix there.
     /// A one-line pill below the map's top buttons (search, tools: 52 pt from 12 pt down), so it never covers them.
@@ -1067,27 +1277,31 @@ private struct PlannerConnectionBanner: View {
     var retry: () -> Void
     /// The app's own Settings (the server address): the planner's Settings page cannot open while the server is down.
     var settings: () -> Void = {}
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        HStack(spacing: 6) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 6))
+        layout {
             Label(reach.short, systemImage: reach == .tailscaleOff ? "network.slash" : "antenna.radiowaves.left.and.right.slash")
-                .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                .padding(.leading, 6)
+                .font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: true).padding(.leading, 6)
                 .accessibilityLabel(reach.message)
-            if reach == .tailscaleOff {
-                Button("Open") {
-                    let app = URL(string: "tailscale://")!
-                    UIApplication.shared.open(UIApplication.shared.canOpenURL(app) ? app : URL(string: "https://apps.apple.com/app/id1470499037")!)
+            HStack(spacing: 4) {
+                if reach == .tailscaleOff {
+                    Button {
+                        let app = URL(string: "tailscale://")!
+                        UIApplication.shared.open(UIApplication.shared.canOpenURL(app) ? app : URL(string: "https://apps.apple.com/app/id1470499037")!)
+                    } label: { Text("Open").font(.subheadline.weight(.semibold)) }
+                    .buttonStyle(CompactCapsuleButtonStyle(tint: .appTint))
+                    .accessibilityLabel("Open Tailscale")
                 }
-                .font(.subheadline.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule)
-                .accessibilityLabel("Open Tailscale")
+                Button(action: retry) { Image(systemName: "arrow.clockwise").font(.subheadline.weight(.semibold)).frame(width: 44, height: 44) }
+                    .buttonStyle(.plain).contentShape(Circle()).accessibilityLabel("Retry")
+                Button(action: settings) { Image(systemName: "gearshape").font(.subheadline.weight(.semibold)).frame(width: 44, height: 44) }
+                    .buttonStyle(.plain).contentShape(Circle()).accessibilityLabel("Server settings")
             }
-            Button(action: retry) { Image(systemName: "arrow.clockwise").font(.subheadline.weight(.semibold)).frame(width: 32, height: 32) }
-                .buttonStyle(.plain).contentShape(Circle()).accessibilityLabel("Retry")
-            Button(action: settings) { Image(systemName: "gearshape").font(.subheadline.weight(.semibold)).frame(width: 32, height: 32) }
-                .buttonStyle(.plain).contentShape(Circle()).accessibilityLabel("Server settings")
         }
         .padding(.leading, 8).padding(.trailing, 4).padding(.vertical, 4)
-        .background(.regularMaterial, in: Capsule())
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
         .padding(.top, 72).padding(.horizontal, 12)
     }
 }
@@ -1099,18 +1313,35 @@ struct PlannerView: UIViewRepresentable {
     /// A hike is recording in the app; the planner offers night mode only then.
     var recording = false
     var watch: RecordingState?
+    var returnLeg: ReturnLeg?
     var night = false
     var appearance = "auto"
     var units: String?
     /// Its phase and numbers go to the planner's live group (native-recording events).
     var recorder: Recorder?
+    struct ReturnLeg: Encodable, Equatable {
+        let routeId: String, turnaround: TurnaroundPoint
+        init?(hike: RouteDocument?, watch: RecordingState?) {
+            if let hike {
+                guard let id = hike.guideId ?? hike.routeId, let point = hike.turnaround else { return nil }
+                routeId = id; turnaround = point
+            } else {
+                guard let id = watch?.routeId, let point = watch?.turnaround else { return nil }
+                routeId = id; turnaround = point
+            }
+        }
+    }
     private func configureBoot(_ coordinator: Coordinator, _ controller: WKUserContentController) {
+        coordinator.returnLeg = returnLeg
         coordinator.recording = recording; coordinator.watch = watch; coordinator.night = night; coordinator.units = units
         guard isAppBound(server) else { return }
         struct Boot: Encodable {
-            let server: String, recording: Bool, night: Bool, appearance: String, watch: RecordingState?, units: String?, deviceUnits: String
+            let server: String, recording: Bool, night: Bool, appearance: String, watch: RecordingState?, returnLeg: ReturnLeg?, units: String?, deviceUnits: String
+            /// This phone, the same across reinstalls of the app and server addresses (one entry under Devices).
+            let deviceId: String?
         }
-        let boot = Boot(server: server, recording: recording, night: night, appearance: appearance, watch: watch, units: units, deviceUnits: UnitsChoice.device)
+        let boot = Boot(server: server, recording: recording, night: night, appearance: appearance, watch: watch, returnLeg: returnLeg, units: units, deviceUnits: UnitsChoice.device,
+                        deviceId: UIDevice.current.identifierForVendor.map { $0.uuidString.replacingOccurrences(of: "-", with: "").lowercased() })
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         guard let data = try? encoder.encode(boot), data != coordinator.bootData,
@@ -1123,6 +1354,8 @@ struct PlannerView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(server: server, onMessage: onMessage) }
     /// The native Record screen's group button: the planner opens its group pane ('open-group').
     static let openGroup = Notification.Name("RouteCrafterOpenGroup")
+    /// Back on the map during a hike: the planner centres on you, so the live track is in view.
+    static let focusHike = Notification.Name("RouteCrafterFocusHike")
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         // Lets the planner know it is inside the app (single tab bar, native recording hand-off).
@@ -1183,6 +1416,10 @@ struct PlannerView: UIViewRepresentable {
             observers.append(NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self, let web = self.web else { return }
                 MainActor.assumeIsolated { self.sendState(web) }
+            })
+            observers.append(NotificationCenter.default.addObserver(forName: PlannerView.focusHike, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                MainActor.assumeIsolated { if let web = self.web, !web.isLoading, self.sameOrigin(web.url) { web.evaluateJavaScript("window.dispatchEvent(new Event('hikefocus'))") } }
             })
             observers.append(NotificationCenter.default.addObserver(forName: PlannerView.openGroup, object: nil, queue: .main) { [weak self] _ in
                 guard let self else { return }
@@ -1254,14 +1491,19 @@ struct PlannerView: UIViewRepresentable {
         var recording = false, night = false, units: String?
         var watch: RecordingState?
         private var sentWatch: RecordingState?
+        var returnLeg: ReturnLeg?
+        private var sentReturnLeg: ReturnLeg?
         private var sentRecording: Bool?, sentNight: Bool?, sentUnits: String?, sentSettings: String?
         func sendState(_ web: WKWebView) {
             guard !web.isLoading, sameOrigin(web.url) else { return }
-            if sentRecording != recording || sentWatch != watch {
+            if sentRecording != recording || sentWatch != watch || sentReturnLeg != returnLeg {
+                sentReturnLeg = returnLeg
                 sentRecording = recording; sentWatch = watch
                 let data = isAppBound(server) ? watch.flatMap { try? JSONEncoder().encode($0) } : nil
+                let legData = isAppBound(server) ? returnLeg.flatMap { try? JSONEncoder().encode($0) } : nil
+                let leg = legData.flatMap { String(data: $0, encoding: .utf8) } ?? "null"
                 let peer = data.flatMap { String(data: $0, encoding: .utf8) } ?? "null"
-                web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('recordingchange',{detail:{active:\(recording || data != nil),phone:\(recording),watch:\(peer)}}))")
+                web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('recordingchange',{detail:{active:\(recording || data != nil),phone:\(recording),watch:\(peer),returnLeg:\(leg)}}))")
             }
             if sentNight != night { sentNight = night; web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('nightchange',{detail:{on:\(night)}}))") }
             // The units choice (null: none yet, the planner sends its own) and the iPhone's measurement system, for Auto.
@@ -1342,7 +1584,7 @@ struct PlannerView: UIViewRepresentable {
             guard let body = message.body as? [String: Any] else { return }
             // Group control and the camera only for the server's own page, never a frame inside it.
             if ["loading", "plannerFailed"].contains(body["type"] as? String ?? "") { return }
-            if ["ready", "appearance", "night", "serverStatus", "groupCommand", "groupInterval", "groupSOS", "groupSOSCancel", "groupJoined", "groupLeft", "groupSignal", "scanQR"].contains(body["type"] as? String ?? "") {
+            if ["ready", "permitWatch", "appearance", "night", "serverStatus", "groupCommand", "groupInterval", "groupSOS", "groupSOSCancel", "groupJoined", "groupLeft", "groupSignal", "scanQR"].contains(body["type"] as? String ?? "") {
                 let origin = message.frameInfo.securityOrigin
                 var parts = URLComponents(); parts.scheme = origin.protocol; parts.host = origin.host; if origin.port != 0 { parts.port = origin.port }
                 guard message.frameInfo.isMainFrame, sameOrigin(parts.url) else { return }
@@ -1434,36 +1676,16 @@ struct PlannerView: UIViewRepresentable {
 }
 
 enum HikeUnits {
-    static var distanceUnit: UnitLength { UnitsChoice.metric ? .kilometers : .miles }
-    static var elevationUnit: UnitLength { UnitsChoice.metric ? .meters : .feet }
-    static let distanceFormat = formatter(decimals: 2)
-    private static let elevationFormat = formatter(decimals: 0)
-
-    private static func formatter(decimals: Int) -> MeasurementFormatter {
-        let format = MeasurementFormatter()
-        format.locale = .autoupdatingCurrent
-        format.unitOptions = .providedUnit
-        format.unitStyle = .medium
-        format.numberFormatter.minimumFractionDigits = decimals
-        format.numberFormatter.maximumFractionDigits = decimals
-        return format
-    }
-    static func distance(_ metres: Double) -> Measurement<UnitLength> {
-        Measurement(value: metres, unit: UnitLength.meters).converted(to: distanceUnit)
-    }
-    static func distanceText(_ metres: Double) -> String { distanceFormat.string(from: distance(metres)) }
-    static func elevationText(_ metres: Double) -> String {
-        elevationFormat.string(from: Measurement(value: metres, unit: UnitLength.meters).converted(to: elevationUnit))
-    }
+    static func distanceText(_ metres: Double) -> String { Units.long(metres) }
+    static func elevationText(_ metres: Double) -> String { Units.height(metres) }
 }
 
 enum LiveStats {
     /// GPS altitude jitters by metres: count a rise only once it passes 3 m, as the planner's profiles do.
     static func climb(_ altitudes: [Double]) -> Double {
-        guard var ref = altitudes.first else { return 0 }
-        var gain = 0.0
-        for a in altitudes { if a - ref >= 3 { gain += a - ref; ref = a } else if ref - a >= 3 { ref = a } }
-        return gain
+        var counter = ClimbCounter()
+        altitudes.forEach { counter.add($0) }
+        return counter.total
     }
 }
 
@@ -1516,5 +1738,28 @@ struct FinishGroupQuestion: ViewModifier {
             Button("Finish, stay in the group") { finish(false) }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Leaving stops sharing your position.") }
+    }
+}
+
+/// Routine feedback shown briefly at the top, above every other overlay.
+private struct NoticeBanner: ViewModifier {
+    @EnvironmentObject var store: Store
+    let reduceMotion: Bool
+    func body(content: Content) -> some View {
+        content
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let notice = store.notice {
+                Text(notice.text).font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
+                    .padding(.horizontal, 18).padding(.vertical, 10).background(.regularMaterial, in: Capsule())
+                    .padding(.vertical, 4).padding(.horizontal).allowsHitTesting(false)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task(id: notice.id) {
+                        UIAccessibility.post(notification: .announcement, argument: notice.text)
+                        do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                        if store.notice?.id == notice.id { store.notice = nil }
+                    }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.notice?.id)
     }
 }

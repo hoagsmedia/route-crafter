@@ -3,6 +3,8 @@ import HealthKit
 import CoreLocation
 
 @MainActor final class HealthBridge: ObservableObject {
+    private static let readKey = "hasReadHealthTrack"
+    var hasReadHikes: Bool { UserDefaults.standard.bool(forKey: Self.readKey) }
     private let health = HKHealthStore()
     private var saving = Set<String>()
     private let routeType = HKSeriesType.workoutRoute()
@@ -18,7 +20,7 @@ import CoreLocation
         if let id = hike.workoutSessionUUID, link.watchHealth(for: id) == .saved {
             store.healthSaved.insert(hike.id); try store.persist(); return
         }
-        guard let start = hike.startedAt.flatMap({ ISO8601DateFormatter().date(from: $0) }), let end = hike.endedAt.flatMap({ ISO8601DateFormatter().date(from: $0) }), hike.points.count >= 2 else { throw AppError.message("Finish recording before saving to Health.") }
+        guard let start = hike.startedAt.flatMap({ TrackTime.parse($0) }), let end = hike.endedAt.flatMap({ TrackTime.parse($0) }), hike.points.count >= 2 else { throw AppError.message("Finish recording before saving to Health.") }
         try await authorize()
         // requestAuthorization succeeds even when the user declines, so check write access explicitly.
         guard health.authorizationStatus(for: .workoutType()) == .sharingAuthorized, health.authorizationStatus(for: routeType) == .sharingAuthorized else {
@@ -52,27 +54,63 @@ import CoreLocation
                 guard workout.metadata?["RouteCrafterID"] as? String == hike.id || released else {
                     throw AppError.message("Waiting for Watch route")
                 }
-                try await saveRoute(hike, workout: workout)
+                try await saveRoute(store.withElevation(hike), workout: workout)
             }
         } else {
+            let hike = try await store.withElevation(hike)
             let config = HKWorkoutConfiguration(); config.activityType = .hiking; config.locationType = .outdoor
             let builder = HKWorkoutBuilder(healthStore: health, configuration: config, device: .local())
             try await builder.beginCollection(at: start)
-            var metadata: [String: Any] = ["RouteCrafterID": hike.id, HKMetadataKeyWorkoutBrandName: "Route Crafter", HKMetadataKeySyncIdentifier: "route-crafter-" + (hike.workoutSessionUUID?.uuidString ?? hike.id), HKMetadataKeySyncVersion: 1]
-            metadata[WatchMetadata.session] = hike.workoutSessionUUID?.uuidString
+            var metadata = Self.metadata(for: hike)
+            // Weather and Humidity, as Fitness shows them, from where the hike started.
+            if let weather = store.weather(for: hike.id) {
+                metadata[HKMetadataKeyWeatherTemperature] = HKQuantity(unit: .degreeCelsius(), doubleValue: weather.celsius)
+                if let h = weather.humidity { metadata[HKMetadataKeyWeatherHumidity] = HKQuantity(unit: .percent(), doubleValue: h / 100) }
+            }
             try await builder.addMetadata(metadata)
-            let sample = HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: HKQuantity(unit: .meter(), doubleValue: hike.recordedDistance), start: start, end: end)
-            try await builder.addSamples([sample])
+            let events = Self.pauseEvents(hike)
+            if !events.isEmpty { try await builder.addWorkoutEvents(events) }
+            let samples = hike.workoutTrack.intervals.filter { $0.metres > 0 }.map { leg in
+                HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning), quantity: HKQuantity(unit: .meter(), doubleValue: leg.metres), start: leg.start, end: leg.end)
+            }
+            if !samples.isEmpty { try await builder.addSamples(samples) }
             try await builder.endCollection(at: end)
             guard let workout = try await builder.finishWorkout() else { throw AppError.message("Health did not return a workout.") }
             try await saveRoute(hike, workout: workout)
         }
         store.healthSaved.insert(hike.id); try store.persist()
     }
+    /// Workout pauses are paired instant events, clipped to this workout's collection window.
+    nonisolated static func pauseEvents(_ hike: RouteDocument) -> [HKWorkoutEvent] {
+        guard let start = hike.startedAt.flatMap(TrackTime.parse), let end = hike.endedAt.flatMap(TrackTime.parse) else { return [] }
+        return (hike.pauses ?? []).flatMap { pause -> [HKWorkoutEvent] in
+            guard let from = TrackTime.parse(pause.from), let to = TrackTime.parse(pause.to),
+                  max(start, from) < min(end, to) else { return [] }
+            return [HKWorkoutEvent(type: .pause, dateInterval: DateInterval(start: max(start, from), duration: 0), metadata: nil),
+                    HKWorkoutEvent(type: .resume, dateInterval: DateInterval(start: min(end, to), duration: 0), metadata: nil)]
+        }
+    }
+    /// HealthKit expects a length quantity for cumulative ascent.
+    nonisolated static func metadata(for hike: RouteDocument) -> [String: Any] {
+        var metadata: [String: Any] = ["RouteCrafterID": hike.id, HKMetadataKeyWorkoutBrandName: "Route Crafter", HKMetadataKeySyncIdentifier: "route-crafter-" + (hike.workoutSessionUUID?.uuidString ?? hike.id), HKMetadataKeySyncVersion: 1]
+        metadata[WatchMetadata.session] = hike.workoutSessionUUID?.uuidString
+        metadata[WatchMetadata.elevationSource] = hike.elevationSource ?? "terrain"
+        metadata[HKMetadataKeyElevationAscended] = HKQuantity(unit: .meter(), doubleValue: hike.workoutTrack.walked.climb.total)
+        return metadata
+    }
+    /// A measured route supplies the distance. Summary-only workouts can use their Health total.
+    nonisolated static func importedDistance(total: Double?, points: [RoutePoint], pauses: [Pause]) -> Double {
+        guard points.count >= 2 else { return total ?? 0 }
+        return RouteDocument(id: "", name: "", points: points).trackDistance(with: pauses)
+    }
     private func saveRoute(_ hike: RouteDocument, workout: HKWorkout) async throws {
         let builder = HKWorkoutRouteBuilder(healthStore: health, device: .local())
         // Only what the iPhone recorded goes to Health: a filled-in (assumed) stretch is a guess, not a measurement.
-        let recorded = hike.recordedPoints
+        let recorded = hike.recordedPoints.map { original in
+            var point = original
+            if hike.elevationSource != "barometer" { point.altitude = point.terrainAltitude }
+            return point
+        }
         for offset in stride(from: 0, to: recorded.count, by: 500) { try await builder.insertRouteData(Array(recorded[offset..<min(offset+500,recorded.count)]).map(\.location)) }
         _ = try await builder.finishRoute(with: workout, metadata: ["RouteCrafterID": hike.id])
     }
@@ -121,6 +159,10 @@ import CoreLocation
         try checkAccount()
         let doneKey = "healthImported-\(owner ?? "")"
         var done = Set(UserDefaults.standard.stringArray(forKey: doneKey) ?? [])
+        // A workout can be visible even when its GPS route is private. Past local imports prove route access.
+        if !hasReadHikes, !done.isEmpty {
+            UserDefaults.standard.set(true, forKey: Self.readKey)
+        }
         if watchSessions == nil {
             let visible = workouts.map { "health-" + $0.uuid.uuidString } + store.hikes.map(\.id)
             done.formIntersection(visible)
@@ -134,13 +176,13 @@ import CoreLocation
             UserDefaults.standard.set(Array(current), forKey: doneKey)
             store.completedWatchImport(id)
         }
-        let formatter = ISO8601DateFormatter()
+        let formatter = TrackTime.fractional
         func incompletePhone(_ session: UUID?, alias: UUID?, start: Date, end: Date) -> RouteDocument? {
             guard let session else { return nil }
             let ids = Set([session, alias].compactMap { $0 })
             return store.hikes.first { phone in
                 guard phone.source == "ios", [phone.workoutSessionUUID, UUID(uuidString: phone.id)].compactMap({ $0 }).contains(where: ids.contains),
-                      let phoneEnd = phone.endedAt.flatMap(formatter.date(from:)),
+                      let phoneEnd = phone.endedAt.flatMap(TrackTime.parse),
                       phone.recordedBy == nil || phone.recordedBy == owner else { return false }
                 // Only a phone copy that is known to be partial (joined late, lost location) or has no track. A start or end
                 // time off by seconds is normal for every paired hike and must never rewrite one already uploaded.
@@ -179,11 +221,18 @@ import CoreLocation
             let paused = Self.pauses(workout.workoutEvents ?? [], parts: parts, start: start, end: end)
             let points = all.filter { fix in !paused.contains { $0.start < fix.timestamp && fix.timestamp < $0.end } }
             guard points.count >= 2 else { continue }
+            if !hasReadHikes { UserDefaults.standard.set(true, forKey: Self.readKey) }
             let watch = workout.device?.model == "Watch" || workout.sourceRevision.source.bundleIdentifier.lowercased().contains("watch")
             let kind = workout.workoutActivityType == .walking ? "walk" : "hike"
             // Recorded with Route Crafter on the Watch while following a route: named after it and linked to it.
             let followed = workout.metadata?[WatchMetadata.routeName] as? String
-            var hike = RouteDocument(id: id, name: followed ?? "\(watch ? "Apple Watch" : "Health") \(kind) · \(workout.startDate.formatted(date: .abbreviated, time: .omitted))", points: points.map { RoutePoint(lat: $0.coordinate.latitude, lng: $0.coordinate.longitude, altitude: $0.verticalAccuracy >= 0 ? $0.altitude : nil, time: formatter.string(from: $0.timestamp)) }, distance: workout.totalDistance?.doubleValue(for: .meter()) ?? 0, startedAt: formatter.string(from: start), endedAt: formatter.string(from: end), source: "healthkit", pauses: paused.map { Pause(from: formatter.string(from: $0.start), to: formatter.string(from: $0.end)) }.nilIfEmpty)
+            var hike = RouteDocument(id: id, name: followed ?? "\(watch ? "Apple Watch" : "Health") \(kind) · \(workout.startDate.formatted(date: .abbreviated, time: .omitted))", points: points.map { RoutePoint(lat: $0.coordinate.latitude, lng: $0.coordinate.longitude, altitude: $0.verticalAccuracy >= 0 ? $0.altitude : nil, time: formatter.string(from: $0.timestamp), speed: $0.speed, accuracy: $0.horizontalAccuracy) }, startedAt: formatter.string(from: start), endedAt: formatter.string(from: end), source: "healthkit", pauses: paused.map { Pause(from: formatter.string(from: $0.start), to: formatter.string(from: $0.end)) }.nilIfEmpty)
+            let origin = workout.metadata?[WatchMetadata.elevationSource] as? String
+            hike.elevationSource = origin == "barometer" ? "barometer" : "terrain"
+            if origin == "terrain" {
+                for i in hike.points.indices { hike.points[i].terrainAltitude = hike.points[i].altitude }
+            }
+            hike.distance = Self.importedDistance(total: workout.totalDistance?.doubleValue(for: .meter()), points: hike.points, pauses: hike.pauses ?? [])
             if let routeId = workout.metadata?[WatchMetadata.routeId] as? String, store.routes.contains(where: { $0.id == routeId && $0.sharedBy == nil }) { hike.routeId = routeId }
             try checkAccount()
             let sessionIDs = Set([session, alias, workoutSession].compactMap { $0 })
@@ -214,8 +263,8 @@ import CoreLocation
                 // Leave an ambiguous watch track in Health and eligible for a later import.
                 let candidates = store.hikes + [recorder.active].compactMap { $0 }
                 if candidates.contains(where: { phone in
-                    guard phone.source == "ios", let began = phone.startedAt.flatMap(formatter.date(from:)) else { return false }
-                    return began < workout.endDate && (phone.endedAt.flatMap(formatter.date(from:)) ?? Date()) > workout.startDate
+                    guard phone.source == "ios", let began = phone.startedAt.flatMap(TrackTime.parse) else { return false }
+                    return began < workout.endDate && (phone.endedAt.flatMap(TrackTime.parse) ?? Date()) > workout.startDate
                 }) { overlapping += 1; continue }
             }
             try store.add(hike); imported(id); store.completedWatchImport(lookupID); count += 1
@@ -229,7 +278,7 @@ import CoreLocation
     /// Paused intervals: the workout's pause/resume events, plus any gap of more than a few seconds between route
     /// segments. Manual pauses and auto-pauses are tracked separately (they can interleave) and their union is kept.
     /// Merged, ordered and kept inside the hike, as the server requires.
-    static func pauses(_ events: [HKWorkoutEvent], parts: [[CLLocation]], start: Date, end: Date) -> [DateInterval] {
+    nonisolated static func pauses(_ events: [HKWorkoutEvent], parts: [[CLLocation]], start: Date, end: Date) -> [DateInterval] {
         var spans: [DateInterval] = [], manual: Date?, motion: Date?
         func close(_ open: inout Date?, at time: Date) { if let from = open, time > from { spans.append(DateInterval(start: from, end: time)) }; open = nil }
         for event in events.sorted(by: { $0.dateInterval.start < $1.dateInterval.start }) {
@@ -238,7 +287,8 @@ import CoreLocation
             case .pause: if manual == nil { manual = time }
             case .resume: close(&manual, at: time)
             case .motionPaused: if motion == nil { motion = time }
-            case .motionResumed: close(&motion, at: time)
+            // Auto-pause flickers on and off for a second or two while walking slowly: not a stop, and it would split the line.
+            case .motionResumed: if let from = motion, time.timeIntervalSince(from) < 10 { motion = nil } else { close(&motion, at: time) }
             default: break
             }
         }

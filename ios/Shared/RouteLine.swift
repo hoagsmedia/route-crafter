@@ -1,5 +1,16 @@
 import CoreLocation
 
+/// A place both recorders can locate even when the Watch has fewer route vertices.
+struct TurnaroundPoint: Codable, Equatable {
+    let lat: Double, lng: Double
+    /// Position on the originating route, also usable on a simplified copy before the receiver has a fix.
+    let fraction: Double?
+    init(_ coordinate: CLLocationCoordinate2D, fraction: Double? = nil) {
+        lat = coordinate.latitude; lng = coordinate.longitude; self.fraction = fraction
+    }
+    var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lng) }
+}
+
 /// A planned route as a polyline, for measuring how far a fix is from it. Shared by the iPhone's route alerts and the
 /// Watch, so both judge "off route" the same way.
 struct RouteLine {
@@ -15,12 +26,22 @@ struct RouteLine {
         guard points.count >= 2, points.allSatisfy(CLLocationCoordinate2DIsValid) else { return nil }
         self.points = points
         var total = 0.0, list = [0.0]
-        for i in 1..<points.count { total += CLLocation(latitude: points[i-1].latitude, longitude: points[i-1].longitude).distance(from: CLLocation(latitude: points[i].latitude, longitude: points[i].longitude)); list.append(total) }
+        for i in 1..<points.count {
+            total += TrackMath.distance(points[i - 1], points[i])
+            list.append(total)
+        }
         guard total.isFinite, total > 0 else { return nil }
         cumulative = list
     }
 
     var length: Double { cumulative[cumulative.count - 1] }
+    /// The walked prefix and its reverse share one vertex at the turnaround, including a turn between two fixes.
+    func folded(at metres: Double) -> RouteLine? {
+        guard metres > 0, metres <= length else { return nil }
+        let out = points.prefix(index(at: metres)) + [point(at: metres)]
+        return RouteLine(Array(out + out.reversed().dropFirst()))
+    }
+
     /// The place `metres` along the route (its ends beyond them). An out & back's turnaround is the place half way.
     func point(at metres: Double) -> CLLocationCoordinate2D {
         let m = min(max(0, metres), length)
@@ -76,12 +97,23 @@ struct RouteLine {
         return best?.along
     }
 
-    func nearest(_ c: CLLocationCoordinate2D, from: Double = 0) -> (distance: Double, along: Double) {
+    func turnaroundAlong(_ point: TurnaroundPoint, near progress: Double?, through end: Double) -> Double {
+        let hint = point.fraction.map { min(1, max(0, $0)) * length }
+        guard let center = progress ?? hint else { return nearest(point.coordinate, through: end).along }
+        let at = min(end, max(0, center))
+        return nearest(point.coordinate, from: max(0, at - 500), through: min(end, at + 500), prefer: hint ?? at).along
+    }
+
+    func nearest(_ c: CLLocationCoordinate2D, from: Double = 0, through: Double = .infinity, prefer: Double? = nil) -> (distance: Double, along: Double) {
         let k = 111_320 * cos(c.latitude * .pi / 180)
         var best = (distance: Double.infinity, along: 0.0)
-        for i in 1..<points.count where cumulative[i] >= from {
-            let p = projection(c, index: i, k: k, from: from, through: .infinity)
-            if p.distance < best.distance { best = p }
+        let low = max(0, from), high = min(length, through)
+        guard low <= high else { return best }
+        for i in max(1, index(at: low))...max(1, index(at: high)) {
+            let p = projection(c, index: i, k: k, from: from, through: through)
+            if let prefer, abs(p.distance - best.distance) < 0.001 {
+                if abs(p.along - prefer) < abs(best.along - prefer) { best = p }
+            } else if p.distance < best.distance { best = p }
         }
         return best
     }
@@ -89,10 +121,28 @@ struct RouteLine {
     /// Fewer points, never straying more than `tolerance` metres from the original line (Douglas–Peucker), so the
     /// Watch's off-route alerts (30 m) judge the same path. The tolerance grows only while the line exceeds `limit`.
     static func simplify(_ points: [CLLocationCoordinate2D], tolerance: Double = 5, limit: Int = 2000) -> [CLLocationCoordinate2D] {
-        guard points.count > 2 else { return points }
-        var tol = tolerance, result = points
-        repeat { result = douglasPeucker(points, tol); tol *= 1.5 } while result.count > limit && tol <= 15
-        return result
+        guard let full = RouteLine(points) else { return points }
+        func rounded(_ line: [CLLocationCoordinate2D]) -> [CLLocationCoordinate2D] {
+            line.map { .init(latitude: ($0.latitude * 1e6).rounded() / 1e6,
+                             longitude: ($0.longitude * 1e6).rounded() / 1e6) }
+        }
+        func fits(_ line: [CLLocationCoordinate2D]) -> Bool {
+            RouteLine(line).map { abs($0.length - full.length) <= full.length * 0.005 } ?? false
+        }
+        var tol = max(0.1, tolerance)
+        var candidate = douglasPeucker(points, tol)
+        while candidate.count > limit && tol * 1.5 <= 15 {
+            tol *= 1.5
+            candidate = douglasPeucker(points, tol)
+        }
+        while tol >= 0.1 {
+            let compact = rounded(candidate)
+            if fits(compact) { return compact }
+            tol /= 2
+            candidate = douglasPeucker(points, tol)
+        }
+        let compact = rounded(points)
+        return fits(compact) ? compact : points
     }
     private static func douglasPeucker(_ p: [CLLocationCoordinate2D], _ tol: Double) -> [CLLocationCoordinate2D] {
         let k = 111_320 * cos(p[0].latitude * .pi / 180), ky = 110_540.0
@@ -114,16 +164,41 @@ struct RouteLine {
     }
 }
 
+/// Walking back must last across moving fixes. A stop keeps the evidence, returning to the high-water mark clears it.
+struct Reversal {
+    static let distance = 60.0, duration = 20.0, askAgainAfter = 300.0
+    var declinedAt: Double?
+    private var first: (time: Date, along: Double)?
+
+    static func possible(progress: Double, end: Double) -> Bool {
+        progress >= 150 && end - progress > RouteLine.turnRadius * 2
+    }
+    mutating func reset() { first = nil }
+    mutating func shouldAsk(_ fix: CLLocation, on line: RouteLine, progress: Double) -> Bool {
+        guard declinedAt.map({ progress - $0 >= Self.askAgainAfter }) ?? true else { return false }
+        guard HikeMotion.moving(fix) else { return false }
+        let back = line.progress(fix.coordinate, from: max(0, progress - 500), within: RouteLine.joinWithin, through: progress)
+        guard let back, progress - back >= Self.distance else {
+            if back.map({ progress - $0 < Self.distance / 2 }) ?? true { reset() }
+            return false
+        }
+        guard let first else { first = (fix.timestamp, back); return false }
+        guard fix.timestamp.timeIntervalSince(first.time) >= Self.duration, back < first.along else { return false }
+        reset(); return true
+    }
+}
+
 /// A route's heights along its length, read off the terrain grid every `step` metres: for the Watch's profile page.
 struct RouteProfile: Codable, Hashable {
-    static let step = 25.0, hysteresis = 3.0
+    static let step = 20.0
     let heights: [Double], length: Double
     var low: Double { heights.min() ?? 0 }
     var high: Double { heights.max() ?? 0 }
 
     init?(_ line: RouteLine, on grid: TerrainGrid) {
         // Very long switchback routes can fit in a small box. Bound both the trace and each redraw.
-        let count = max(2, Int(min(1023, line.length / Self.step)) + 1)
+        guard line.length <= 2_000_000 else { return nil }
+        let count = max(2, Int(ceil(line.length / Self.step)) + 1)
         heights = (0..<count).compactMap { grid.height(clamped: line.point(at: line.length * Double($0) / Double(count - 1))) }
         length = line.length
         guard heights.count == count, length > 0 else { return nil }
@@ -132,7 +207,7 @@ struct RouteProfile: Codable, Hashable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         heights = try fields.decode([Double].self, forKey: .heights)
         length = try fields.decode(Double.self, forKey: .length)
-        guard (2...1024).contains(heights.count), length.isFinite, length > 0,
+        guard (2...100_001).contains(heights.count), length.isFinite, length > 0,
               heights.allSatisfy({ (-12_000...100_000).contains($0) }) else {
             throw DecodingError.dataCorruptedError(forKey: .heights, in: fields, debugDescription: "Invalid elevation profile")
         }
@@ -153,10 +228,14 @@ struct RouteProfile: Codable, Hashable {
     /// The climb still ahead from `metres` along: rises count once they pass `hysteresis`, as the hike's own climb does.
     func climb(from metres: Double) -> Double {
         let share = min(1, max(0, metres / length))
-        let first = Int(share * Double(heights.count - 1))
-        var total = 0.0, mark = heights[first]
-        for h in heights[first...] { if h > mark + Self.hysteresis { total += h - mark; mark = h } else if h < mark - Self.hysteresis { mark = h } }
-        return total
+        let index = share * Double(heights.count - 1)
+        var counter = ClimbCounter(), remaining = 0.0
+        for (i, height) in heights.enumerated() {
+            let before = counter.total
+            counter.add(height)
+            remaining += (counter.total - before) * min(1, max(0, Double(i) - index))
+        }
+        return remaining
     }
 }
 

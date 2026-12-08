@@ -8,9 +8,10 @@ struct RoutePoint: Codable, Equatable {
     var lng: Double
     var altitude: Double?
     var time: String?
+    var speed: Double?, accuracy: Double?, terrainAltitude: Double?
     var drawsFromPrevious: Bool?
     var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lng) }
-    var location: CLLocation { CLLocation(coordinate: coordinate, altitude: altitude ?? 0, horizontalAccuracy: 10, verticalAccuracy: altitude == nil ? -1 : 10, timestamp: time.flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()) }
+    var location: CLLocation { CLLocation(coordinate: coordinate, altitude: altitude ?? 0, horizontalAccuracy: accuracy ?? 5, verticalAccuracy: altitude == nil ? -1 : 10, course: -1, speed: speed ?? -1, timestamp: time.flatMap { TrackTime.parse($0) } ?? Date()) }
 }
 struct RouteDocument: Codable, Identifiable {
     var id: String
@@ -23,6 +24,7 @@ struct RouteDocument: Codable, Identifiable {
     var endedAt: String?
     var routeId: String?
     var source: String?
+    var elevationSource: String?
     /// Set on routes another person on the homelab shared with you (read-only).
     var sharedBy: String?
     /// Planned out & back: `points` is the way out followed by the same path back.
@@ -31,6 +33,7 @@ struct RouteDocument: Codable, Identifiable {
     var draft: Bool?
     /// On this phone only: the planned route a recording follows (its cache id, shared routes included), for route alerts.
     var guideId: String?
+    var turnaround: TurnaroundPoint?, turnaroundAlong: Double?, turnDeclinedAt: Double?, turnQuestionPending: Bool?
     /// An explicit pause survives app relaunch until Resume. Only stored on the active recording.
     var pausedAt: Date?
     var kind: String?
@@ -64,7 +67,7 @@ enum ServerStatus: Equatable {
     case same             // the homelab has this exact version
     case edited           // the homelab has a copy that differs or was changed there (renamed, trimmed) since
 }
-struct Pause: Codable {
+struct Pause: Codable, Equatable {
     var from: String
     var to: String
     /// Metres the iPhone's step counter measured while recording was paused: checks a "forgot to resume" fill.
@@ -79,32 +82,32 @@ extension RouteDocument {
     /// saved copy is kept as it is, and fixes the recovery holds after its end are added, with their pauses. The result
     /// differs from the server's copy, so it is offered for upload again (Replace server copy).
     func merging(recovered: RouteDocument) -> RouteDocument {
-        let iso = ISO8601DateFormatter()
-        let savedEnd = ([endedAt] + points.map(\.time)).compactMap { $0.flatMap(iso.date(from:)) }.max() ?? .distantPast
-        let added = recovered.points.filter { $0.time.flatMap(iso.date(from:)).map { $0 > savedEnd } ?? false }
+        let iso = TrackTime.fractional
+        let savedEnd = ([endedAt] + points.map(\.time)).compactMap { $0.flatMap(TrackTime.parse) }.max() ?? .distantPast
+        let added = recovered.points.filter { $0.time.flatMap(TrackTime.parse).map { $0 > savedEnd } ?? false }
         var merged = self
         guard !added.isEmpty else { return merged }
-        var walked = 0.0, previous = points.last
-        for point in added { if let p = previous { walked += point.location.distance(from: p.location) }; previous = point }
-        merged.points += added
-        merged.distance += walked
-        merged.endedAt = added.last?.time ?? endedAt
+        merged.points += added.map { original in
+            var point = original
+            if elevationSource == "barometer", recovered.elevationSource != elevationSource { point.altitude = nil }
+            return point
+        }
+        merged.endedAt = [added.last?.time, recovered.endedAt].compactMap { $0 }.max {
+            (TrackTime.parse($0) ?? .distantPast) < (TrackTime.parse($1) ?? .distantPast)
+        }
         let later = (recovered.pauses ?? []).compactMap { pause -> Pause? in
-            guard let to = iso.date(from: pause.to), to > savedEnd else { return nil }
+            guard let to = TrackTime.parse(pause.to), to > savedEnd else { return nil }
             var pause = pause
-            if let from = iso.date(from: pause.from), from < savedEnd { pause.from = iso.string(from: savedEnd) }
+            if let from = TrackTime.parse(pause.from), from < savedEnd { pause.from = iso.string(from: savedEnd) }
             return pause
         }
         if !later.isEmpty { merged.pauses = (pauses ?? []) + later }
+        merged.distance = merged.trackDistance(with: merged.pauses ?? [])
         merged.updatedAt = nil
         return merged
     }
     /// Prefer Watch fixes where the two recordings sample the same second. Keep every other measured phone point.
     static let gapFill: TimeInterval = 15
-    private static func instant(_ text: String) -> Date? {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: text) ?? ISO8601DateFormatter().date(from: text)
-    }
     /// Whether a Watch fix lies within `gapFill` seconds of `time` (times sorted).
     static func covered(_ time: Date, by times: [Date]) -> Bool {
         var lo = 0, hi = times.count
@@ -122,65 +125,93 @@ extension RouteDocument {
         // The Watch's track is the hike (on the wrist it sees more sky than a phone in a pocket). The phone's fixes only
         // fill where the Watch has none: before it joined, after it ended, or a gap of more than `gapFill` seconds.
         // Mixing both tracks second by second would zigzag between two slightly different lines.
-        let watchTimes = watch.points.compactMap { $0.time.flatMap(Self.instant) }.sorted()
+        let watchTimes = watch.points.compactMap { $0.time.flatMap(TrackTime.parse) }.sorted()
         merged.points += recordedPoints.filter { point in
-            guard let time = point.time.flatMap(Self.instant) else { return false }
+            guard let time = point.time.flatMap(TrackTime.parse) else { return false }
             return !Self.covered(time, by: watchTimes)
+        }.map { original in
+            var point = original
+            if watch.elevationSource == "barometer", elevationSource != "barometer" { point.altitude = nil }
+            return point
         }
-        merged.points.sort { ($0.time ?? "") < ($1.time ?? "") }
-        merged.startedAt = [startedAt, watch.startedAt, merged.points.first?.time].compactMap { $0 }.min()
-        merged.endedAt = [endedAt, watch.endedAt, merged.points.last?.time].compactMap { $0 }.max()
-        // Only the Watch's pauses apply inside its workout. A local permission pause must not hide Watch fixes.
+        let earlier = { (a: String, b: String) in (TrackTime.parse(a) ?? .distantPast) < (TrackTime.parse(b) ?? .distantPast) }
+        merged.points.sort { earlier($0.time ?? "", $1.time ?? "") }
+        merged.startedAt = [watch.startedAt, merged.points.first?.time].compactMap { $0 }.min(by: earlier)
+        merged.endedAt = [watch.endedAt, merged.points.last?.time].compactMap { $0 }.max(by: earlier)
+        // The Watch owns the workout clock within its recording window.
         var spans = watch.pauses ?? []
         for p in pauses ?? [] {
-            if let from = watch.startedAt, p.from < from { spans.append(Pause(from: p.from, to: min(p.to, from))) }
-            if let to = watch.endedAt, p.to > to { spans.append(Pause(from: max(p.from, to), to: p.to)) }
+            if let from = watch.startedAt, earlier(p.from, from) { spans.append(Pause(from: p.from, to: earlier(p.to, from) ? p.to : from)) }
+            if let to = watch.endedAt, earlier(to, p.to) { spans.append(Pause(from: earlier(p.from, to) ? to : p.from, to: p.to)) }
         }
-        merged.pauses = spans.isEmpty ? nil : spans.sorted { $0.from < $1.from }
-        merged.distance = merged.trackDistance(with: spans)
+        merged.pauses = spans.isEmpty ? nil : spans.sorted { earlier($0.from, $1.from) }
+        merged.keepPausesInside()
+        merged.distance = merged.trackDistance(with: merged.pauses ?? [])
         return merged
     }
     mutating func keepPausesInside() {
-        let iso = ISO8601DateFormatter()
-        guard let endedAt, let end = iso.date(from: endedAt), pauses != nil else { return }
+        guard let endedAt, let end = TrackTime.parse(endedAt), pauses != nil else { return }
+        let start = startedAt.flatMap(TrackTime.parse) ?? .distantPast
         pauses = pauses?.compactMap { pause in
-            guard let from = iso.date(from: pause.from), from < end else { return nil }
+            guard let from = TrackTime.parse(pause.from), let to = TrackTime.parse(pause.to),
+                  max(from, start) < min(to, end) else { return nil }
             var pause = pause
-            if let to = iso.date(from: pause.to), to > end { pause.to = endedAt }
+            if from < start, let startedAt { pause.from = startedAt; pause.walked = nil }
+            if to > end { pause.to = endedAt; pause.walked = nil }
             return pause
         }
     }
     /// Distance as the server measures it (public/geo.js trackDistance / walkedSegments): no distance across a pause's
     /// start, and fixes strictly inside a pause (a live group pause that reached this phone late) are kept in the track
     /// but not walked. `openFrom`: a pause still running, which covers every fix after it began.
-    func trackDistance(with pauses: [Pause], openFrom: Date? = nil) -> Double {
-        let iso = ISO8601DateFormatter()
-        var spans = pauses.compactMap { p in iso.date(from: p.from).map { ($0, iso.date(from: p.to) ?? .distantFuture) } }
-        if let openFrom { spans.append((Date(timeIntervalSince1970: floor(openFrom.timeIntervalSince1970)), .distantFuture)) }
-        let cuts = spans.map(\.0).sorted()
-        var total = 0.0, k = 0, previous: CLLocation?
-        for point in points {
-            let here = point.location
-            var cut = false
-            guard let t = point.time.flatMap(iso.date(from:)) else { if let previous { total += here.distance(from: previous) }; previous = here; continue }
-            while k < cuts.count && t > cuts[k] { k += 1; cut = true }
-            if cut { previous = nil }
-            if spans.contains(where: { t > $0.0 && t < $0.1 }) { continue }
-            if let previous { total += here.distance(from: previous) }
-            previous = here
+    func measuredTrack(with pauses: [Pause], openFrom: Date? = nil,
+                       excludingAssumed: Bool = false, includeStationary: Bool = false, visit: ((RoutePoint, Double, Int) -> Void)? = nil) -> WalkedTrack {
+        var spans = pauses.compactMap { pause -> (Date, Date)? in
+            guard let from = TrackTime.parse(pause.from), let to = TrackTime.parse(pause.to), from < to else { return nil }
+            return (from, to)
         }
-        return total
+        if let openFrom { spans.append((openFrom, .distantFuture)) }
+        spans.sort { $0.0 < $1.0 }
+        var track = WalkedTrack(), index = 0
+        let gaps = excludingAssumed ? (assumed ?? []).sorted { $0.from < $1.from } : []
+        var gap = 0, section = 0
+        for (i, point) in points.enumerated() {
+            if gap < gaps.count, i > gaps[gap].from {
+                if i < gaps[gap].to { continue }
+                track.resume(); section += 1; gap += 1
+            }
+            if index < spans.count, let t = point.time.flatMap(TrackTime.parse) {
+                while index < spans.count && t >= spans[index].1 { index += 1; section += 1; track.resume() }
+                if index < spans.count && t > spans[index].0 { continue }
+            }
+            var measured = point
+            measured.altitude = elevationSource == "barometer" ? point.altitude : point.terrainAltitude
+            if track.add(point.coordinate, altitude: measured.altitude, speed: point.speed, accuracy: point.accuracy) || includeStationary {
+                visit?(measured, track.metres, section)
+            }
+        }
+        return track
+    }
+    func trackDistance(with pauses: [Pause], openFrom: Date? = nil) -> Double {
+        measuredTrack(with: pauses, openFrom: openFrom).metres
+    }
+    var walkedClimb: Double { measuredTrack(with: pauses ?? [], openFrom: pausedAt).climb.total }
+    /// Use a fresh Watch snapshot only for the same co-recorded workout and phase.
+    func watchMetrics(_ peer: RecordingState?) -> RecordingState? {
+        guard watchRecordsHealth == true, let id = workoutSessionUUID, let peer, peer.device == .watch,
+              peer.sessions.contains(id), (pausedAt == nil ? peer.phase == .running : peer.phase == .paused)
+        else { return nil }
+        return peer
     }
     /// Whether any fix lies after `start`: then a pause from `start` holds fixes, and distance must be measured again.
     func hasFixes(after start: Date) -> Bool {
-        let iso = ISO8601DateFormatter(), start = floor(start.timeIntervalSince1970)
-        return points.last?.time.flatMap(iso.date(from:)).map { $0.timeIntervalSince1970 > start } ?? false
+        let start = start.timeIntervalSince1970
+        return points.last?.time.flatMap(TrackTime.parse).map { $0.timeIntervalSince1970 > start } ?? false
     }
     /// Seconds in the pauses that have ended (one still open is not in it).
     var pausedSeconds: TimeInterval {
-        let iso = ISO8601DateFormatter()
         return (pauses ?? []).reduce(0.0) { total, pause in
-            guard let a = iso.date(from: pause.from), let b = iso.date(from: pause.to) else { return total }
+            guard let a = TrackTime.parse(pause.from), let b = TrackTime.parse(pause.to) else { return total }
             return total + b.timeIntervalSince(a)
         }
     }
@@ -209,12 +240,15 @@ extension RouteDocument {
         var guessed = Set<Int>(); for r in ranges where r.from + 1 < r.to { guessed.formUnion((r.from + 1)..<r.to) }
         return points.enumerated().filter { !guessed.contains($0.offset) }.map(\.element)
     }
-    /// Distance without the filled-in stretches.
-    var recordedDistance: Double {
-        guard let ranges = assumed, !ranges.isEmpty else { return distance }
-        let guessed = ranges.filter { $0.from < $0.to && $0.to < points.count }.reduce(0.0) { sum, r in
-            sum + zip(points[r.from..<r.to], points[(r.from + 1)...r.to]).reduce(0.0) { $0 + $1.0.location.distance(from: $1.1.location) } }
-        return max(0, distance - guessed)
+    /// Health receives only measured fixes and a separate distance sample for each uninterrupted stretch.
+    var workoutTrack: WorkoutTrack {
+        var result = WorkoutTrack(), segment: Int?
+        _ = measuredTrack(with: pauses ?? [], excludingAssumed: true, includeStationary: true) { point, _, section in
+            guard let date = point.time.flatMap(TrackTime.parse) else { return }
+            if section != segment { result.resume(); segment = section }
+            result.add(point.coordinate, altitude: point.altitude, at: date, speed: point.speed, accuracy: point.accuracy)
+        }
+        return result
     }
 }
 /// Resumes a continuation exactly once, whichever answers first (the step counter or the timeout).
@@ -266,6 +300,12 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     @Published var synced: Set<String> = []
     @Published var healthSaved: Set<String> = []
     @Published var message: String?
+    struct Notice: Identifiable {
+        let text: String
+        let id = UUID()
+    }
+    @Published var notice: Notice?
+    func inform(_ text: String) { notice = Notice(text: text) }
     /// The homelab's hikes (id → version), from its index; nil until the homelab has answered.
     @Published var remoteVersions: [String: String]?
     /// Bumped by every upload: an index requested before an upload finished must not overwrite what the upload learned.
@@ -282,11 +322,11 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     }
     func noteReach() { let now = Reach.now(); if reach != now { reach = now } }
     @Published var connectionStatus = "Checking Tailscale connection…"
-    @Published var server = UserDefaults.standard.string(forKey: "server") ?? ""
+    @Published var server = ""
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("RouteCrafter")
     /// The Tailscale login this phone last synced as. Each login has its own offline cache file, so an
     /// account switch never shows or uploads another person's routes and hikes.
-    @Published private(set) var account: String? = UserDefaults.standard.string(forKey: "account")
+    @Published private(set) var account: String?
     private var legacyFile: URL { directory.appendingPathComponent("cache.json") }
     private var file: URL {
         guard let account else { return legacyFile }
@@ -305,7 +345,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     private var oldFile: URL? {
         account.map { directory.appendingPathComponent("cache-\($0.lowercased().map { $0.isLetter || $0.isNumber || ".-_".contains($0) ? String($0) : "_" }.joined()).json") }
     }
-    struct Cache: Codable { var routes: [RouteDocument]; var hikes: [RouteDocument]; var synced: Set<String>; var healthSaved: Set<String>; var removedHikes: Set<String>?; var watchImports: [String: String]? }
+    struct Cache: Codable { var routes: [RouteDocument]; var hikes: [RouteDocument]; var synced: Set<String>; var healthSaved: Set<String>; var removedHikes: Set<String>?; var watchImports: [String: String]?; var walkedDistanceVersion: Int? }
     /// Hikes removed from this phone (per account, in its cache); Sync leaves them off.
     private var removedHikes: Set<String> = []
     @Published private(set) var watchImports: [String: String] = [:]
@@ -326,9 +366,24 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         if watchImports.removeValue(forKey: id) != nil { try? persist() }
     }
     init() {
+        if AppDelegate.testing { cacheReady = true; return }
+        server = UserDefaults.standard.string(forKey: "server") ?? ""
+        account = UserDefaults.standard.string(forKey: "account")
         // One-time removal of this app's obsolete token after upgrading.
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "RouteCrafter", kSecAttrAccount as String: "token"] as CFDictionary)
-        try? loadCache() // loadCache publishes any recovery notice and leaves writes blocked.
+    }
+    /// Called once at launch, before activating sync or presenting the library.
+    func openInitialLibrary() async {
+        guard !AppDelegate.testing else { return }
+        do {
+            try prepareCacheFile()
+            let url = file
+            let cached = try await Task.detached(priority: .userInitiated) { try readLocal(Cache.self, at: url) }.value
+            applyCache(cached)
+            cacheReady = true
+        } catch {
+            cacheNotice = "Couldn't read saved hikes. Tap OK to retry."
+        }
     }
     @Published private(set) var cacheNotice: String?
     private var cacheReady = false
@@ -341,7 +396,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         }
     }
     func acknowledgeCacheNotice() { do { try loadCache(afterNotice: true) } catch { message = error.localizedDescription } }
-    private func readCache(afterNotice: Bool) throws {
+    private func prepareCacheFile() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Data cached before caches were per person belongs to the first account that signs in on this phone.
         if account != nil, !FileManager.default.fileExists(atPath: file.path), FileManager.default.fileExists(atPath: legacyFile.path), UserDefaults.standard.string(forKey: "legacyCacheOwner") == nil {
@@ -352,13 +407,22 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         if let oldFile, oldFile != file, !FileManager.default.fileExists(atPath: file.path), FileManager.default.fileExists(atPath: oldFile.path) {
             try FileManager.default.moveItem(at: oldFile, to: file)
         }
+    }
+    private func readCache(afterNotice: Bool) throws {
+        try prepareCacheFile()
         let cached: Cache?
         do { cached = try readLocal(Cache.self, at: file) }
         catch is DecodingError where afterNotice {
             try archiveCorrupt(file)
             cached = nil
         }
+        applyCache(cached)
+    }
+    private func applyCache(_ cached: Cache?) {
         routes = cached?.routes ?? []; hikes = cached?.hikes ?? []; synced = cached?.synced ?? []
+        upgradeGeneration += 1
+        walkedDistanceVersion = cached?.walkedDistanceVersion ?? (cached == nil ? 2 : 0)
+        if walkedDistanceVersion < 2 { scheduleUpgrade() }
         watchImports = cached?.watchImports ?? [:]
         healthSaved = cached?.healthSaved ?? []; removedHikes = cached?.removedHikes ?? []; remoteVersions = nil
         if cached?.watchImports == nil {
@@ -374,13 +438,54 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             }
         }
     }
+    private var walkedDistanceVersion = 2
+    private var upgradeGeneration = 0
+    private var cacheWriteRevision = 0
+    private var cacheSnapshot: Cache {
+        Cache(routes: routes, hikes: hikes, synced: synced, healthSaved: healthSaved, removedHikes: removedHikes,
+              watchImports: watchImports, walkedDistanceVersion: walkedDistanceVersion)
+    }
+    private func scheduleUpgrade() {
+        let generation = upgradeGeneration, snapshot = hikes
+        Task {
+            let distances = await Task.detached(priority: .utility) {
+                snapshot.map { hike in hike.points.count < 2 ? hike.distance : hike.trackDistance(with: hike.pauses ?? []) }
+            }.value
+            guard generation == upgradeGeneration, cacheReady else { return }
+            let indices = Dictionary(snapshot.indices.map { (snapshot[$0].id, $0) }, uniquingKeysWith: { a, _ in a })
+            var current = hikes
+            for i in current.indices {
+                guard let j = indices[current[i].id] else { continue }
+                guard current[i].points == snapshot[j].points, current[i].pauses == snapshot[j].pauses else {
+                    scheduleUpgrade(); return
+                }
+                current[i].distance = distances[j]
+            }
+            let revision = cacheWriteRevision
+            var updated = cacheSnapshot
+            updated.hikes = current
+            updated.walkedDistanceVersion = 2
+            do {
+                let snapshot = updated
+                let data = try await Task.detached(priority: .utility) { try JSONEncoder().encode(snapshot) }.value
+                guard generation == upgradeGeneration, cacheReady else { return }
+                guard revision == cacheWriteRevision else { scheduleUpgrade(); return }
+                try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                hikes = current
+                walkedDistanceVersion = 2
+                cacheWriteRevision += 1
+            } catch { message = error.localizedDescription }
+        }
+    }
     private func requireCache() throws {
         guard cacheReady else { throw AppError.message(cacheNotice ?? "The hike cache is unavailable.") }
     }
     func persist() throws {
+        if AppDelegate.testing { return }
         try requireCache()
-        let data = try JSONEncoder().encode(Cache(routes: routes, hikes: hikes, synced: synced, healthSaved: healthSaved, removedHikes: removedHikes, watchImports: watchImports))
+        let data = try JSONEncoder().encode(cacheSnapshot)
         try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        cacheWriteRevision += 1
     }
     func containsSession(_ uuid: UUID) -> Bool {
         hikes.contains { $0.workoutSessionUUID == uuid || UUID(uuidString: $0.id) == uuid }
@@ -496,8 +601,8 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     /// Asks for Motion & Fitness access the first time; without it, or without a step counter, nothing is added.
     func addWalkedDistances(_ id: String) async {
         guard CMPedometer.isDistanceAvailable(), let hike = hikes.first(where: { $0.id == id }), let pauses = hike.pauses, !pauses.isEmpty else { return }
-        let pedometer = CMPedometer(), iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let parse = { (s: String) in iso.date(from: s) ?? ISO8601DateFormatter().date(from: s) }
+        let pedometer = CMPedometer()
+        let parse = TrackTime.parse
         var walked: [Double?] = []
         for pause in pauses {
             guard let from = parse(pause.from), let to = parse(pause.to), to > from else { walked.append(nil); continue }
@@ -526,7 +631,57 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         }
         return (done, firstError)
     }
+    /// Resolve older GPS-only and offline recordings before presenting their profile or writing Health ascent.
+    func withElevation(_ hike: RouteDocument) async throws -> RouteDocument {
+        guard hike.elevationSource != "barometer", hike.points.contains(where: { $0.terrainAltitude == nil }) else { return hike }
+        if let pauses = hike.pauses, !pauses.isEmpty {
+            let intervals = pauses.compactMap { pause -> (Date, Date)? in
+                guard let start = TrackTime.parse(pause.from), let end = TrackTime.parse(pause.to), start < end else { return nil }
+                return (start, end)
+            }
+            let needsTerrain = hike.points.contains { point in
+                guard point.terrainAltitude == nil else { return false }
+                guard let date = point.time.flatMap(TrackTime.parse) else { return true }
+                return !intervals.contains { $0.0 < date && date < $0.1 }
+            }
+            if !needsTerrain { return hike }
+        }
+        let owner = account, destination = server
+        guard hike.recordedBy == nil || hike.recordedBy == owner else { throw CancellationError() }
+        var query = hike
+        query.keepPausesInside()
+        let resolved: RouteDocument = try await request("hike-elevation", method: "POST", document: query)
+        guard owner == account, destination == server, resolved.points.count == hike.points.count else { throw CancellationError() }
+        var result = hike
+        result.elevationSource = "terrain"
+        for i in result.points.indices { result.points[i].terrainAltitude = resolved.points[i].terrainAltitude }
+        if let i = hikes.firstIndex(where: { $0.id == hike.id }), hikes[i].points == hike.points {
+            hikes[i].points = result.points; hikes[i].elevationSource = result.elevationSource; try persist()
+        }
+        return result
+    }
+
+    /// The current temperature (°C) and humidity (%) from your server's forecast, for a workout in Apple Health.
+    func currentWeather(lat: Double, lng: Double) async -> [String: Double]? {
+        struct Reply: Decodable { struct Now: Decodable { let temperature_2m: Double?, relative_humidity_2m: Double? }; let current: Now }
+        guard let reply: Reply = try? await request(String(format: "weather?lat=%.4f&lng=%.4f", lat, lng)), let t = reply.current.temperature_2m else { return nil }
+        var out = ["temperature_2m": t]
+        if let h = reply.current.relative_humidity_2m { out["relative_humidity_2m"] = h }
+        return out
+    }
+    /// The weather where each phone-recorded hike started, by hike id (kept on the phone only, for its Health workout).
+    func weather(for id: String) -> HikeWeather? {
+        (UserDefaults.standard.dictionary(forKey: "hikeWeather")?[id] as? Data).flatMap { try? JSONDecoder().decode(HikeWeather.self, from: $0) }
+    }
+    func setWeather(_ weather: HikeWeather, for id: String) {
+        var all = UserDefaults.standard.dictionary(forKey: "hikeWeather") ?? [:]
+        if all.count > 200 { all.removeAll() }// a handful of hikes wait for Health at most
+        all[id] = try? JSONEncoder().encode(weather)
+        UserDefaults.standard.set(all, forKey: "hikeWeather")
+    }
+
     func request<T: Decodable>(_ path: String, method: String = "GET", document: RouteDocument? = nil) async throws -> T {
+        guard !AppDelegate.testing else { throw CancellationError() }
         guard let base = URL(string: server), base.scheme == "https", base.host != nil, base.query == nil, base.user == nil else { throw AppError.message("Enter the HTTPS address from Tailscale Serve.") }
         let parts = path.split(separator: "?", maxSplits: 1).map(String.init)
         var components = URLComponents(url: base.appendingPathComponent("api/" + parts[0]), resolvingAgainstBaseURL: false)
@@ -693,7 +848,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         Task { await registerPushIfNeeded() }
         try requireCache()
         let owner = account, askedServer = server
-        connectionStatus = "Connected automatically through Tailscale"
+        connectionStatus = "Connected"
         let loaded: [RouteDocument] = try await request("routes")
         // Routes others shared with you are cached too, so you can follow them offline. They stay read-only.
         let shared: [RouteDocument]
@@ -754,17 +909,17 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     private static let watchTrackWait: TimeInterval = 2 * 3600
     private func waitingForWatchTrack(_ hike: RouteDocument) -> Bool {
         guard hike.needsWatchTrack == true, let session = hike.workoutSessionUUID else { return false }
-        if let ended = hike.endedAt.flatMap({ ISO8601DateFormatter().date(from: $0) }), Date().timeIntervalSince(ended) > Self.watchTrackWait { return false }
+        if let ended = hike.endedAt.flatMap({ TrackTime.parse($0) }), Date().timeIntervalSince(ended) > Self.watchTrackWait { return false }
         return RecordingLink.shared.watchHealth(for: session) != .released
     }
     func finished(_ hike: RouteDocument, announce: Bool = true) {
         if waitingForWatchTrack(hike) {
             if let id = hike.workoutSessionUUID { queueWatchImport(id) }
-            if announce { message = "Phone track saved. Waiting for Watch track." }
+            if announce { inform("Phone track saved. Waiting for Watch track.") }
             return
         }
         guard hike.points.count >= 2 else {
-            if announce { message = "Phone track kept. Import the Watch hike from Health." }
+            if announce { inform("Phone track kept. Import the Watch hike from Health.") }
             return
         }
         if announce {
@@ -774,7 +929,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             defaults.set(ids.suffix(20).joined(separator: ","), forKey: "openAfterUpload")
         }
         guard hike.pendingUploadServer == server, hike.recordedBy == nil || hike.recordedBy == account else {
-            if announce { message = "Hike saved. Uploads when connected." }
+            if announce { inform("Hike saved. Uploads when connected.") }
             return
         }
         guard finishing.insert(hike.id).inserted else { return }
@@ -789,7 +944,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
                 guard server == destination, account == owner else { throw CancellationError() }
                 uploadedFinish = hike.id
             } catch {
-                if announce { message = "Hike saved. Uploads when connected." }
+                if announce { inform("Hike saved. Uploads when connected.") }
             }
         }
     }
@@ -841,6 +996,13 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
                !saved.points.elementsEqual(hike.points, by: { $0.lat == $1.lat && $0.lng == $1.lng && $0.time == $1.time && $0.altitude == $1.altitude }) {
             throw AppError.message("Server copy differs. Sync to review.")
         }
+        if hikes[i].points == hike.points, saved.points.elementsEqual(hike.points, by: { $0.lat == $1.lat && $0.lng == $1.lng && $0.time == $1.time }) {
+            var points = hike.points
+            for j in points.indices { points[j].terrainAltitude = saved.points[j].terrainAltitude }
+            hikes[i].points = points
+            hikes[i].elevationSource = saved.elevationSource
+        }
+        hikes[i].distance = saved.distance
         hikes[i].updatedAt = saved.updatedAt
         hikes[i].baseUpdatedAt = nil
         hikes[i].pendingUploadServer = nil
@@ -851,6 +1013,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         let normalized = server.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let url = URL(string: normalized), url.scheme == "https", url.host != nil, url.user == nil, url.query == nil, url.path.isEmpty else { throw AppError.message("Use an HTTPS server address without a path.") }
         if self.server != normalized {
+            identity = nil
             // Changing server must never automatically send old private tracks to the new host.
             routes = []; synced = []; remoteVersions = nil; uploadGeneration += 1
         }

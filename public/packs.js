@@ -128,7 +128,7 @@ export function packStatus(pack,routeVersion){
   return pack.tiles>0&&Number.isInteger(pack.failed)&&pack.failed>=0&&pack.failed*100<=2*pack.tiles?'complete':'partial';
 }
 export const packAction={download:'Download',update:'Update map',partial:'Partial · retry missing tiles',complete:'Offline'};
-export const packOutcome=pack=>packStatus(pack)!=='complete'?'Partial map saved.':pack?.failed>0?`Map saved offline. ${pack.failed} tiles missing.`:'Map saved offline.';
+export const packOutcome=pack=>packStatus(pack)!=='complete'?'Partial map saved.':pack?.failed>0?`Saved offline. ${pack.failed} tiles missing.`:'Saved offline';
 export function packRetryAction(pack,status=packStatus(pack)){
   if(status==='download')return 'Download again';
   if(status==='update')return packAction.update;
@@ -280,8 +280,9 @@ export function installPacks({map,toast,api,tools}){
   const host=document.getElementById('packs');if(!host)return;
   host.innerHTML=`<div class="offline-head">
       <button class="chip-button primary-chip" id="pack-new" type="button">${icon('plus',18)} New map</button>
-      <label class="offline-sort"><span>Sort</span><select id="pack-sort" aria-label="Sort offline maps"><option value="new">New to old</option><option value="old">Old to new</option><option value="name">Name</option><option value="size">Size</option></select><svg class="sort-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>
-      <button class="icon-button offline-more" id="offline-more" type="button" aria-label="More offline options" aria-haspopup="menu" aria-expanded="false">${icon('dots')}</button>
+      <button class="offline-help" id="offline-empty-help" type="button" aria-controls="offline-help" aria-expanded="false" hidden>What works offline</button>
+      <label class="offline-sort" hidden><select id="pack-sort" aria-label="Sort offline maps"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="name">Name</option><option value="size">Size</option></select><svg class="sort-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>
+      <button class="icon-button offline-more" id="offline-more" hidden type="button" aria-label="More offline options" aria-haspopup="menu" aria-expanded="false">${icon('dots')}</button>
       <div class="more-menu offline-menu" id="offline-menu" role="menu" hidden><button type="button" role="menuitem" data-offline="help">What works offline</button><button type="button" role="menuitem" data-offline="advanced">Advanced tools</button></div>
     </div>
     <p class="helper pack-warning" id="pack-warning" hidden></p>
@@ -333,7 +334,18 @@ export function installPacks({map,toast,api,tools}){
   // Header ⋯: help and the advanced tools, both out of the way until asked for.
   const menu=$('offline-menu');$('offline-more').onclick=()=>{menu.hidden=!menu.hidden;$('offline-more').setAttribute('aria-expanded',String(!menu.hidden));};
   document.addEventListener('pointerdown',e=>{if(!menu.hidden&&!e.target.closest('.offline-head')){menu.hidden=true;$('offline-more').setAttribute('aria-expanded','false');}},true);
-  menu.querySelectorAll('[data-offline]').forEach(b=>b.onclick=()=>{menu.hidden=true;const el=b.dataset.offline==='help'?help:advanced;if(el){el.hidden=!el.hidden;if(!el.hidden)el.scrollIntoView({block:'nearest',behavior:'smooth'});}});
+  const emptyHelp=$('offline-empty-help');
+  function toggleInfo(panel){
+    if(!panel)return;
+    panel.hidden=!panel.hidden;
+    if(panel===help)emptyHelp.setAttribute('aria-expanded',String(!help.hidden));
+    if(!panel.hidden)panel.scrollIntoView({block:'nearest',behavior:'smooth'});
+  }
+  emptyHelp.onclick=()=>toggleInfo(help);
+  menu.querySelectorAll('[data-offline]').forEach(b=>b.onclick=()=>{
+    menu.hidden=true;$('offline-more').setAttribute('aria-expanded','false');
+    toggleInfo(b.dataset.offline==='help'?help:advanced);
+  });
   // On a computer the framed area can be sent to a phone, which saves it the next time the app opens there.
   if(api&&matchMedia('(min-width:700px) and (hover:hover) and (pointer:fine)').matches){const b=$('pack-send');b.hidden=false;
     b.after(deviceMenu(b,{api,toast,title:'Save this area offline on your phone',send:async d=>{const a=area(),l=layers();if(!a||!l.length||packTiles(a,l).length>MAX_TILES)throw Error('Choose a smaller area or fewer layers first.');
@@ -361,6 +373,14 @@ export function installPacks({map,toast,api,tools}){
     const revision=++listRevision;
     const order=$('pack-sort').value,list=$('pack-list'),packs=(await listPacks().catch(()=>[])).sort(order==='old'?(a,b)=>a.savedAt.localeCompare(b.savedAt):order==='name'?(a,b)=>a.name.localeCompare(b.name):order==='size'?(a,b)=>(b.bytes||0)-(a.bytes||0):(a,b)=>b.savedAt.localeCompare(a.savedAt));
     if(revision!==listRevision)return;
+    const empty=packs.length===0;
+    $('pack-sort').parentElement.hidden=empty;
+    $('offline-more').hidden=empty;
+    emptyHelp.hidden=!empty;
+    if(empty){
+      menu.hidden=true;$('offline-more').setAttribute('aria-expanded','false');
+      if(advanced)advanced.hidden=true;
+    }
     const activeRows=Array.from(routeDownloads,([id,job])=>{
       const row=document.createElement('div');row.className='pack-row';
       const name=document.createElement('b');name.textContent=job.name;
@@ -386,7 +406,7 @@ export function installPacks({map,toast,api,tools}){
         if(act==='again')return again(p);
         if(act==='delete'&&await askDelete(p.name,'It is removed from this device and from your list. Tiles other maps use are kept.')){try{await deletePack(p.id);}catch{toast('Offline map not deleted.');}renderList();}});
       return row;}));
-    if(!list.childElementCount)list.append(Object.assign(document.createElement('p'),{className:'helper pack-empty',textContent:say('No offline maps yet')}));
+    if(!list.childElementCount)list.append(Object.assign(document.createElement('p'),{className:'helper pack-empty',textContent:'Save an area to use it without signal'}));
     const f=await free();if(revision!==listRevision)return;$('pack-storage').textContent=packs.length&&f!==null?`${mb(f)} available for offline maps on this device.`:'';
   }
   window.addEventListener('packschange',()=>{if(!page?.hidden)renderList();});
@@ -425,12 +445,12 @@ export function installPacks({map,toast,api,tools}){
     const closeEdit=()=>{editingPack=null;box.hidden=true;box.replaceChildren();host.classList.remove('pack-editing');placeFrame();showOutline(null);renderList();};
     $('pack-edit-cancel').onclick=closeEdit;
     save.onclick=async()=>{paint();if(save.disabled)return;saving=true;paint();nameInput.disabled=notesInput.disabled=true;
-      try{await updatePack(p.id,fields());toast('Saved.');if(save.isConnected)closeEdit();}
+      try{await updatePack(p.id,fields());if(save.isConnected)closeEdit();}
       catch(e){toast(e.message);if(save.isConnected){saving=false;nameInput.disabled=notesInput.disabled=false;paint();}}};
     $('pack-edit-delete').onclick=async()=>{if(!await askDelete(p.name,'It is removed from this device and from your list. Tiles other maps use are kept.'))return;try{await deletePack(p.id);}catch{return toast('Offline map not deleted.');}closeEdit();};
     box.scrollIntoView({block:'start'});}
 
-  async function run(options){if(controller)return toast('Another map is downloading. Wait for it, or stop it first.');
+  async function run(options){if(controller)return toast('Wait for the current download.');
     if(routeDownloads.has(options.routeId||options.id))return toast('Map already downloading.');
     const owner=controller=new AbortController();$('pack-new-card').hidden=false;$('pack-send').disabled=$('pack-download').disabled=true;$('pack-close').textContent='Stop';const bar=$('pack-progress');bar.hidden=false;bar.value=0;placeFrame();
     $('pack-estimate').textContent='Downloading 0%…';
@@ -450,8 +470,8 @@ export function installPacks({map,toast,api,tools}){
       toast(packOutcome(pack));$('pack-new-card').hidden=true;placeFrame();}
     catch(e){toast(e.name==='AbortError'?'Download stopped.':e.message);}
     finally{if(controller===owner){controller=null;for(const field of host.querySelectorAll('[data-pack-layer]'))field.disabled=false;$('pack-close').textContent='Cancel';bar.hidden=true;estimate();renderList();}}}
-  async function again(p){if(controller)return toast('Another map is downloading. Wait for it, or stop it first.');const a=p.area?.bounds?{bounds:p.area.bounds}:Array.isArray(p.area?.route)?{route:p.area.route,buffer:p.area.buffer||800}:p.bounds?{bounds:p.bounds}:null;
-    if(!a)return toast('This map was saved before areas were kept. Make a new map for it instead.');
+  async function again(p){if(controller)return toast('Wait for the current download.');const a=p.area?.bounds?{bounds:p.area.bounds}:Array.isArray(p.area?.route)?{route:p.area.route,buffer:p.area.buffer||800}:p.bounds?{bounds:p.bounds}:null;
+    if(!a)return toast('Recreate this offline map.');
     await run({name:p.name,notes:p.notes,area:a,layers:p.layers,id:p.id,routeId:p.routeId,routeUpdatedAt:p.routeUpdatedAt,previous:p});}
   $('pack-download').onclick=()=>{const a=area(),l=layers();if(a&&l.length)return run({name:`Map area ${new Date().toLocaleDateString()}`,area:a,layers:l});};
   // The estimate follows the map; refresh it (and the list) whenever the Offline page is opened.

@@ -5,6 +5,7 @@ import Charts
 /// One hike, opened from Activities: the track on a terrain map, where it stands, its numbers and its height profile,
 /// with Save to Apple Health and Export (GPX).
 struct ActivityDetailView: View {
+    var elevationStore: Store?
     let hike: RouteDocument
     /// "Synced" or "Local", as the list says it.
     let synced: Bool
@@ -16,36 +17,62 @@ struct ActivityDetailView: View {
     /// Metres along the hike being read on the chart (and marked on the map), while a finger is on the chart.
     @State private var picked: Double?
     @State private var showPace = false
-    init(hike: RouteDocument, synced: Bool, savedToHealth: Bool, saveToHealth: (() -> Void)?, sync: (() -> Void)? = nil, picked: Double? = nil, showPace: Bool = false) {
+    init(hike: RouteDocument, elevationStore: Store? = nil, synced: Bool, savedToHealth: Bool, saveToHealth: (() -> Void)?, sync: (() -> Void)? = nil, picked: Double? = nil, showPace: Bool = false) {
+        self.elevationStore = elevationStore
         self.hike = hike; self.synced = synced; self.savedToHealth = savedToHealth; self.saveToHealth = saveToHealth; self.sync = sync
         _picked = State(initialValue: picked); _showPace = State(initialValue: showPace)
     }
 
     private var points: [RoutePoint] { hike.points }
     private var source: String { hike.source == "healthkit" ? "Apple Health" : hike.source == "ios" ? "recorded on iPhone" : (hike.source ?? "hike") }
-    private static let iso = ISO8601DateFormatter()
-    private static let fractional: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
-    private static func date(_ s: String?) -> Date? { s.flatMap { fractional.date(from: $0) ?? iso.date(from: $0) } }
+    private static func date(_ s: String?) -> Date? { s.flatMap(TrackTime.parse) }
     private var started: Date? { Self.date(hike.startedAt) }
     /// Moving time: from start to end, less the pauses.
     private var duration: TimeInterval? {
         guard let start = started, let end = Self.date(hike.endedAt) else { return nil }
         return hike.elapsed(since: start, at: end)
     }
-    private var altitudes: [Double] { points.compactMap(\.altitude) }
-    /// A point of the profile: metres along, height, where it is, and when (a recorded hike).
-    struct Sample { var along: Double, altitude: Double, coordinate: CLLocationCoordinate2D, time: Date? }
-    private var profile: [Sample] {
-        var out: [Sample] = [], along = 0.0, last: CLLocation?
-        for p in points {
-            if let last { along += p.location.distance(from: last) }
-            last = p.location
-            if let a = p.altitude { out.append(Sample(along: along, altitude: a, coordinate: p.coordinate, time: Self.date(p.time))) }
-        }
-        // A long track is thinned to a few hundred points: the chart cannot show more, and stays smooth to scrub.
-        let step = max(1, out.count / 400)
-        return stride(from: 0, to: out.count, by: step).map { out[$0] }
+    struct Sample { var along: Double, altitude: Double, coordinate: CLLocationCoordinate2D, time: Date?, segment: Int }
+    private final class Entry {
+        let hike: RouteDocument, replay: Replay
+        init(_ hike: RouteDocument) { self.hike = hike; self.replay = Replay(hike) }
     }
+    nonisolated(unsafe) private static let replayCache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 12
+        return cache
+    }()
+    private nonisolated static func cachedReplay(_ hike: RouteDocument) -> Replay {
+        let key = (hike.recordedBy ?? "") + "/" + hike.id
+        if let entry = replayCache.object(forKey: key as NSString),
+           entry.hike.points == hike.points, entry.hike.pauses == hike.pauses,
+           entry.hike.elevationSource == hike.elevationSource { return entry.replay }
+        let entry = Entry(hike)
+        replayCache.setObject(entry, forKey: key as NSString)
+        return entry.replay
+    }
+    private struct Replay {
+        var profile: [Sample] = []
+        var high: Double?
+        var climb = 0.0
+        init() {}
+        init(_ hike: RouteDocument) {
+            var all: [Sample] = []
+            let track = hike.measuredTrack(with: hike.pauses ?? []) { point, along, segment in
+                if let altitude = point.altitude {
+                    all.append(Sample(along: along, altitude: altitude, coordinate: point.coordinate, time: point.time.flatMap(TrackTime.parse), segment: segment))
+                }
+            }
+            high = all.map(\.altitude).max()
+            climb = track.climb.total
+            let step = max(1, all.count / 400)
+            profile = all.enumerated().compactMap { i, sample in
+                i % step == 0 || i == all.count-1 || all[i-1].segment != sample.segment || all[i+1].segment != sample.segment ? sample : nil
+            }
+        }
+    }
+    @State private var replay = Replay()
+    private var profile: [Sample] { replay.profile }
     /// The sample nearest `metres` along the hike.
     private static func sample(_ data: [Sample], at metres: Double) -> Sample? { data.min { abs($0.along - metres) < abs($1.along - metres) } }
     /// Height (m) at `metres` along, between samples.
@@ -57,13 +84,16 @@ struct ActivityDetailView: View {
     }
     /// Grade (%) over 40 m either side: steady enough to read, short enough to show a switchback's pitch.
     private static func grade(_ data: [Sample], at metres: Double) -> Double? {
-        let lo = max(0, metres - 40), hi = min(data.last?.along ?? 0, metres + 40)
+        guard let segment = sample(data, at: metres)?.segment else { return nil }
+        let data = data.filter { $0.segment == segment }
+        let lo = max(data.first?.along ?? 0, metres - 40), hi = min(data.last?.along ?? 0, metres + 40)
         guard hi - lo > 20, let a = height(data, at: lo), let b = height(data, at: hi) else { return nil }
         return (b - a) / (hi - lo) * 100
     }
     /// Seconds per metre over 150 m either side (a recorded hike); nil without times or while standing still.
     private static func pace(_ data: [Sample], at metres: Double) -> Double? {
-        let window = data.filter { abs($0.along - metres) <= 150 }
+        let segment = sample(data, at: metres)?.segment
+        let window = data.filter { $0.segment == segment && abs($0.along - metres) <= 150 }
         guard let a = window.first, let b = window.last, let t0 = a.time, let t1 = b.time, b.along - a.along > 50 else { return nil }
         let pace = t1.timeIntervalSince(t0) / (b.along - a.along)
         return pace > 0 && pace < 6 ? pace : nil  // slower than 6 s/m (~2.7 h/mi) is a stop, not a pace
@@ -80,6 +110,11 @@ struct ActivityDetailView: View {
             }
         }
         .background(Color.paper)
+        .task(id: [hike.id, hike.updatedAt ?? "", hike.endedAt ?? "", String(hike.points.count), String(hike.distance)]) {
+            let resolved = (try? await elevationStore?.withElevation(hike)) ?? hike
+            let result = await Task.detached(priority: .userInitiated) { Self.cachedReplay(resolved) }.value
+            if !Task.isCancelled { replay = result }
+        }
         .navigationTitle(hike.name).navigationBarTitleDisplayMode(.inline)
     }
 
@@ -116,9 +151,9 @@ struct ActivityDetailView: View {
             HStack(spacing: 6) {
                 if let sync, !synced {
                     Button(action: sync) { HStack(spacing: 4) { SyncBadge(synced: false); Image(systemName: "arrow.clockwise").font(.caption.weight(.semibold)) } }
-                        .buttonStyle(.plain).foregroundStyle(Color.pine).accessibilityHint("Uploads it to your server")
+                        .buttonStyle(.plain).foregroundStyle(Color.appTint).accessibilityHint("Uploads it to your server")
                 } else { SyncBadge(synced: synced) }
-                Text([source, started?.formatted(date: .abbreviated, time: .omitted)].compactMap { $0 }.joined(separator: " · "))
+                Text([source, hike.elevationSource == "barometer" ? "Barometric elevation" : "Terrain elevation", started?.formatted(date: .abbreviated, time: .omitted)].compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
@@ -128,8 +163,8 @@ struct ActivityDetailView: View {
         HStack(spacing: 0) {
             stat("Distance", HikeUnits.distanceText(hike.distance))
             stat("Duration", duration.map { Duration.seconds($0).formatted(.units(allowed: [.hours, .minutes], width: .narrow)) })
-            stat("Climb", altitudes.isEmpty ? nil : "+" + HikeUnits.elevationText(LiveStats.climb(altitudes)))
-            stat("Highest", altitudes.max().map(HikeUnits.elevationText))
+            stat("Climb", replay.high == nil ? nil : "+" + HikeUnits.elevationText(replay.climb))
+            stat("Highest", replay.high.map(HikeUnits.elevationText))
         }
         .padding(.vertical, 12).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
@@ -146,7 +181,7 @@ struct ActivityDetailView: View {
     /// Height along the hike, in your units; drag across it to read height, distance, grade and pace there, with the
     /// spot marked on the map above. Pace can be laid behind it as a dashed line (a recorded hike).
     private var chart: some View {
-        let metric = UnitsChoice.metric, up = metric ? 1.0 : 3.28084, along = metric ? 1000.0 : 1609.344
+        let metric = UnitsChoice.metric, up = metric ? 1.0 : 1 / 0.3048, along = metric ? 1000.0 : 1609.344
         let samples = profile, data = samples.map { (x: $0.along / along, y: $0.altitude * up) }
         let low = data.map(\.y).min() ?? 0, high = data.map(\.y).max() ?? 0, span = max(high - low, 30)
         let paces = samples.map { Self.pace(samples, at: $0.along) }, timed = paces.contains { $0 != nil }
@@ -164,21 +199,21 @@ struct ActivityDetailView: View {
                 Text("Elevation").font(.headline)
                 Spacer()
                 if timed {
-                    Button { showPace.toggle() } label: { Label("Pace", systemImage: "figure.walk").font(.caption.weight(.semibold)) }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.mini).tint(showPace ? .orange : .secondary)
+                    Button { showPace.toggle() } label: { Label("Pace", systemImage: "figure.walk").font(.footnote.weight(.semibold)) }
+                        .buttonStyle(CompactCapsuleButtonStyle(tint: showPace ? .orange : .secondary))
                         .accessibilityAddTraits(showPace ? .isSelected : [])
                 }
             }
             Chart {
                 ForEach(data.indices, id: \.self) { i in
-                    AreaMark(x: .value("Distance", data[i].x), yStart: .value("Base", low), yEnd: .value("Height", data[i].y))
+                    AreaMark(x: .value("Distance", data[i].x), yStart: .value("Base", low), yEnd: .value("Height", data[i].y), series: .value("Segment", samples[i].segment))
                         .foregroundStyle(Color.go.opacity(0.18))
-                    LineMark(x: .value("Distance", data[i].x), y: .value("Height", data[i].y), series: .value("Line", "Height")).foregroundStyle(Color.go)
+                    LineMark(x: .value("Distance", data[i].x), y: .value("Height", data[i].y), series: .value("Segment", samples[i].segment)).foregroundStyle(Color.go)
                 }
                 if showPace {
                     ForEach(data.indices, id: \.self) { i in
                         if let p = paces[i] {
-                            LineMark(x: .value("Distance", data[i].x), y: .value("Pace", paceY(p)), series: .value("Line", "Pace"))
+                            LineMark(x: .value("Distance", data[i].x), y: .value("Pace", paceY(p)), series: .value("Line", "Pace-\(samples[i].segment)"))
                                 .foregroundStyle(Color.orange.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                         }
                     }
@@ -199,7 +234,7 @@ struct ActivityDetailView: View {
                         }
                 }
             }
-            .chartXScale(domain: 0...(data.last?.x ?? 1))
+            .chartXScale(domain: 0...(max(0.001, hike.distance / along)))
             .chartYScale(domain: low...(low + span))
             .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { v in AxisGridLine(); AxisValueLabel { if let x = v.as(Double.self) { Text(distance(x)) } } } }
             .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { v in AxisGridLine(); AxisValueLabel { if let y = v.as(Double.self) { Text(height(y)) } } } }
@@ -220,7 +255,7 @@ struct ActivityDetailView: View {
                 Label("Saved in Apple Health", systemImage: "heart.fill").font(.subheadline.weight(.medium)).foregroundStyle(.pink).frame(maxWidth: .infinity)
             }
             ShareLink(item: GPXFile(route: hike), preview: SharePreview(hike.name)) { Label("Export Data", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity) }
-                .buttonStyle(.bordered).tint(.pine).controlSize(.large)
+                .buttonStyle(.bordered).tint(.appTint).controlSize(.large)
         }
     }
 }
@@ -273,7 +308,7 @@ let previewHike: RouteDocument = {
     var hike = RouteDocument(id: "preview", name: "San Jacinto Peak via Devils Slide", points: track.enumerated().map { i, p in
         RoutePoint(lat: p.0, lng: p.1, altitude: p.2, time: iso.string(from: start.addingTimeInterval(Double(i) * 115)))
     })
-    hike.distance = zip(hike.points, hike.points.dropFirst()).reduce(0) { $0 + $1.0.location.distance(from: $1.1.location) }
+    hike.distance = hike.trackDistance(with: [])
     hike.startedAt = hike.points.first?.time; hike.endedAt = hike.points.last?.time; hike.source = "ios"
     return hike
 }()

@@ -9,7 +9,7 @@ struct HikeThumbnail: View {
     @State private var image: UIImage?
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: corner).fill(Color.pine.opacity(0.08))
+            RoundedRectangle(cornerRadius: corner).fill(Color.appTint.opacity(0.08))
             if let image { Image(uiImage: image).resizable().scaledToFill() } else { Image(systemName: "map").foregroundStyle(.secondary) }
         }
         .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: corner))

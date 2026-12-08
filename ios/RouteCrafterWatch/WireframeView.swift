@@ -12,6 +12,7 @@ private struct Glide {
 
 /// A scale bar: a round distance in your units, as long as that distance is on the ground where you are.
 private struct ScaleBar: View {
+    var type = WorkoutType()
     let metresPerPoint: Double, metric: Bool, palette: Wireframe.Palette
     /// The longest bar (points), and the round distances to choose from (metres, with their names).
     private static let longest = 64.0
@@ -21,7 +22,7 @@ private struct ScaleBar: View {
         let steps = metric ? Self.metricSteps : Self.imperialSteps
         let step = steps.last { $0.0 / metresPerPoint <= Self.longest } ?? steps[0], width = step.0 / metresPerPoint
         VStack(alignment: .leading, spacing: 1) {
-            Text(step.1).lineLimit(1).minimumScaleFactor(0.75).font(.system(size: 9, weight: .semibold, design: .monospaced)).foregroundStyle(palette.ink)
+            Text(step.1).lineLimit(1).font(type.label).foregroundStyle(palette.ink)
             Path { p in p.move(to: CGPoint(x: 0.5, y: 0)); p.addLine(to: CGPoint(x: 0.5, y: 4)); p.addLine(to: CGPoint(x: width, y: 4)); p.addLine(to: CGPoint(x: width, y: 0)) }
                 .stroke(palette.ink, lineWidth: 1).frame(width: width + 1, height: 5)
         }
@@ -33,7 +34,7 @@ private struct ScaleBar: View {
 /// and you as a dot with a headlight, seen from a terrain-following drone. In daylight it turns pale, with dark
 /// lines and type, to be read in the sun (or as chosen on the controls page). The Digital Crown zooms out, up to a
 /// flat map from above. The iPhone supplies route terrain and local grids for free hikes. Cached grids work
-/// without signal, with a flat grid outside coverage. Wrist down, only the route, you and the distance left show.
+/// without signal, with a flat grid outside coverage. Wrist down, nearby streets and paths dim behind the route.
 struct WireframeView: View {
     /// Whether this is the page showing: on another page nothing is worked out or redrawn.
     var active = true
@@ -65,6 +66,7 @@ struct WireframeView: View {
     /// latest fix: each kept until what it is made from changes.
     @State private var waypoints: [Wireframe.Waypoint] = []
     @State private var footerHeight = 0.0
+    @State private var waypointHeight = 34.0
     /// The compass: a pill by the clock, opened by a tap into the full tape across the top (closes after a while).
     @State private var compassOpen = false
     /// The waypoint whose pill was tapped away: it stays hidden until the next one comes up.
@@ -72,7 +74,8 @@ struct WireframeView: View {
     @State private var lastTurn = Date.distantPast
     @State private var trace: RouteLine?
     /// The route's height profile, for the climb still ahead.
-    @State private var profile: RouteProfile?
+    let profile: RouteProfile?
+    @State private var draped: (grid: TerrainGrid, paths: Wireframe.DrapedPaths)?
     @State private var contours: Contours?
     @State private var detailContours: Contours?
     @State private var contoured: Terrain?
@@ -121,7 +124,7 @@ struct WireframeView: View {
                 } else { picture(ground, glide.to, alert: alert) }
             } else {
                 Text("Waiting for GPS…").font(.system(.footnote, design: .monospaced)).foregroundStyle(palette.text)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).overlay(alignment: .top) { if !dim { CompassTape(heading: nil, palette: palette).scenePadding(.horizontal).padding(.top, insets.top) } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).overlay(alignment: .top) { if !dim && compassOpen { CompassTape(heading: nil, palette: palette).scenePadding(.horizontal).padding(.top, insets.top) } }
             }
             VStack(spacing: 2) {
                 // Keep status and numbers together below the view of the ridge.
@@ -131,16 +134,11 @@ struct WireframeView: View {
                 }
                 numbers(palette, alert: alert)
             }
-            .scenePadding(.horizontal).lineLimit(1).minimumScaleFactor(0.75).dynamicTypeSize(...DynamicTypeSize.xxLarge).padding(.leading, insets.leading + 4).padding(.trailing, insets.trailing + 4)
+            .scenePadding(.horizontal).lineLimit(1).truncationMode(.tail).dynamicTypeSize(...DynamicTypeSize.xxLarge).padding(.leading, insets.leading + 4).padding(.trailing, insets.trailing + 4)
             // Just above the page dots, which sit underneath.
             .padding(.bottom, max(0, insets.bottom - Self.besideDots))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
             .frame(maxHeight: .infinity, alignment: .bottom)
-            // Saving battery (no compass or gliding): a small sign of it. The Digital Crown zooms; there is no zoom button.
-            if lit, workout.saver {
-                Image(systemName: "battery.25").font(.system(size: 11)).foregroundStyle(palette.amber).accessibilityLabel("Saving battery")
-                .scenePadding(.horizontal).padding(.top, insets.top + CompassTape.height + 2).padding(.trailing, insets.trailing + 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .opacity(workout.phase == .paused ? 0.6 : 1)
@@ -148,16 +146,21 @@ struct WireframeView: View {
         .accessibilityLabel(accessibleSummary)
         .overlay(alignment: .topLeading) {
             if !dim && !compassOpen {
-                CompassPill(yaw: glide?.to.yaw, status: trackStatus, palette: palette) {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { compassOpen = true }
+                Group {
+                    if gliding && mayGlide, let glide, ground != nil {
+                        TimelineView(.animation(minimumInterval: 1 / Self.frames)) { time in
+                            compass(yaw: glide.pose(at: time.date).yaw)
+                        }
+                    } else { compass(yaw: ground == nil ? nil : glide?.to.yaw) }
                 }
-                .padding(.leading, insets.leading + 8).padding(.top, max(2, insets.top - 39))
+                .padding(.leading, insets.leading + 10).padding(.top, compassTop)
                 .transition(.opacity)
             }
         }
         .overlay(alignment: .top) {
             if !dim, let next = nextWaypoint {
                 WaypointPill(next: next, palette: palette) { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { waypointDismissed = next.key } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { waypointHeight = $0 }
                     .padding(.top, pillTop).padding(.horizontal, insets.leading + 2)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -170,10 +173,17 @@ struct WireframeView: View {
         }
     }
 
+    private func compass(yaw: Double?) -> some View {
+        CompassPill(yaw: yaw, status: trackStatus, saver: lit && workout.saver, palette: palette) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { compassOpen = true }
+        }
+    }
+
     /// Where the waypoint pill's top goes: under the clock's line, or under the opened compass tape.
-    private var pillTop: Double { insets.top + (compassOpen ? CompassTape.height + 6 : -16) }
+    private var compassTop: Double { max(0, insets.top - 40) }
+    private var pillTop: Double { (compassOpen ? insets.top + CompassTape.height : compassTop + 44) + 4 }
     /// Where map labels may start: under the pill when it shows.
-    private var belowPill: Double { pillTop + (!dim && nextWaypoint != nil ? WaypointPill.height + 6 : 4) }
+    private var belowPill: Double { pillTop + (!dim && nextWaypoint != nil ? waypointHeight + 6 : 4) }
 
     /// The next named waypoint on the route, from `waypointAhead` before it until `waypointPassed` beyond: the way to
     /// it (relative to the view), its name, how far, and how much higher or lower it is (from the route's terrain).
@@ -271,9 +281,15 @@ struct WireframeView: View {
             trace = RouteLine(Wireframe.smooth(workout.route?.coordinates ?? [])); indexWaypoints(); glide = nil; gliding = false; place()
         }
         .onChange(of: workout.route?.checkpoints) { indexWaypoints(); place() }
-        .task(id: workout.route) {
-            if let sent = workout.route?.profile { profile = sent; return }
-            profile = workout.line.flatMap { line in workout.route?.terrain.flatMap { RouteProfile(line, on: $0) } }
+        // Streets use real heights in every look, including wrist-down. A change of units or contour patch can reuse them.
+        .task(id: active ? grid : nil) {
+            guard active else { return }
+            guard let grid, grid.paths?.ways.isEmpty == false else { draped = nil; return }
+            guard draped?.grid != grid else { return }
+            let build = Task.detached(priority: .userInitiated) { Wireframe.DrapedPaths(grid) }
+            let paths = await withTaskCancellationHandler { await build.value } onCancel: { build.cancel() }
+            guard !Task.isCancelled, let paths else { return }
+            draped = (grid, paths); place()
         }
         // Contours take a moment: off the main thread. Meanwhile the flat grid, or after a change of units only, the
         // lines there were.
@@ -351,7 +367,7 @@ struct WireframeView: View {
             let climb = climbAhead ?? workout.climb
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 VStack(alignment: .leading, spacing: -2) {
-                    distance.foregroundStyle(alert ?? palette.ink)
+                    distance.minimumScaleFactor(0.7).foregroundStyle(alert ?? palette.ink)
                     Text(workout.line == nil ? "WALKED" : "TO GO").font(.system(size: label, weight: .medium)).foregroundStyle(alert ?? palette.muted)
                 }
                 Spacer(minLength: 0)
@@ -395,12 +411,16 @@ struct WireframeView: View {
                 let turned = max(abs(Wireframe.east(to.yaw, of: was.yaw)), abs(Wireframe.east(to.heading ?? 0, of: was.heading ?? to.heading ?? 0)), abs(to.zoom - was.zoom) * 100)
                 return moved < Self.jump && (moved > Self.least || turned > Self.least) ? was : nil
             }
+            if workout.striding, workout.joined, workout.offBy == nil { from?.heading = to.heading }
             let old = glide?.to
             let nearby = old.map { $0.distance(to: to) < Self.jump } ?? false
             to.droneAltitude = Wireframe.droneAltitude(to, over: grid, previous: nearby && ground?.terrain == grid ? old?.droneAltitude : nil)
             glide = Glide(from: from ?? to, to: to); gliding = from != nil
         }
-        ground = Wireframe.Ground(grid: grid, contours: contoured?.grid == grid ? contours : nil, detail: contoured?.grid == grid ? detailContours : nil, trace: trace, breadcrumb: workout.breadcrumb, pose: to, from: from, walked: workout.line.map { min(1, workout.progress / $0.length) } ?? 0, outAndBack: workout.route?.outAndBack == true,
+        let showContours = contoured?.grid == grid
+        ground = Wireframe.Ground(grid: grid, contours: showContours ? contours : nil, detail: showContours ? detailContours : nil,
+                                  paths: draped?.grid == grid ? draped?.paths : nil, trace: trace, breadcrumb: workout.breadcrumb, pose: to, from: from,
+                                  walked: workout.line.map { min(1, workout.progress / $0.length) } ?? 0, outAndBack: workout.route?.outAndBack == true,
                                   waypoints: waypoints, progress: workout.progress, altitude: workout.here.flatMap(elevation), dim: dim)
     }
 
@@ -413,8 +433,7 @@ struct WireframeView: View {
 
     /// Turns your headlight to the way you face now (the compass moves between fixes); the ground stays as it is.
     private func face() {
-        guard wantsCompass, !workout.saver, let glide, glide.to.heading != workout.facing else { return }
-        let facing = workout.facing
+        guard wantsCompass, !workout.saver, let glide, let facing = target()?.heading, glide.to.heading != facing else { return }
         var to = glide.to; to.heading = facing
         self.glide = Glide(from: mayGlide ? glide.pose(at: .now) : to, to: to); gliding = mayGlide
     }
@@ -426,19 +445,34 @@ struct WireframeView: View {
     private func target() -> Wireframe.Pose? {
         guard let here = workout.mapFix?.coordinate else { return nil }
         let onRoute = workout.offBy == nil
-        var snapped = here
+        var snapped = here, pathHeading: Double?
         if onRoute, workout.joined, let trace, let line = workout.line {
-            let local = trace.segments(around: workout.progress / line.length * trace.length, within: Self.jump)
-            snapped = Wireframe.snap(here, to: trace.points, within: Self.snapWithin, segments: local) ?? here
+            // The map rounds corners. Snap the dot and measure its direction on the same drawn line.
+            let expected = workout.progress / line.length * trace.length
+            let projection = trace.nearest(here, from: max(0, expected - Self.snapWithin), through: min(trace.length, expected + Self.jump))
+            if projection.distance <= Self.snapWithin {
+                snapped = trace.point(at: projection.along)
+                if workout.striding {
+                    let at = min(projection.along, max(0, trace.length - 0.25))
+                    pathHeading = Self.bearing(from: trace.point(at: at), to: trace.point(at: at + 0.25))
+                }
+            }
         }
         let nearest = workout.joined && workout.progress > 0 ? nil : workout.line?.nearest(here)
         let along = workout.progress > 0 ? workout.progress : nearest?.along ?? 0
         var aim = onRoute ? workout.line?.point(at: along + Wireframe.lookAhead) : nil
         if !workout.joined, let nearest, nearest.distance > Self.snapWithin { aim = workout.line?.point(at: nearest.along) }
-        let routeBearing = aim.flatMap { Self.bearing(from: snapped, to: $0) }
+        // Within a look-ahead of the route's end the aim point closes in on you and its bearing swings: use the
+        // route's last stretch instead, so the view stays steady on arrival (a summit) and after you stop there.
+        var routeBearing = aim.flatMap { Self.bearing(from: snapped, to: $0) }
+        if onRoute, workout.joined, let line = workout.line, line.length > 1, along + Wireframe.lookAhead >= line.length {
+            routeBearing = Self.bearing(from: line.point(at: max(0, line.length - Wireframe.lookAhead)), to: line.point(at: line.length)) ?? routeBearing
+        }
         let course = workout.striding ? workout.heading : nil
         let yaw = course ?? routeBearing ?? workout.facing ?? glide?.to.yaw ?? 0
-        return Wireframe.Pose(here: snapped, yaw: yaw, heading: workout.facing ?? routeBearing,
+        // Walking on the route, your beam follows the path where you are (the way you walk it), never GPS course
+        // noise or the compass, so it does not point sideways. Standing still, it shows where you look.
+        return Wireframe.Pose(here: snapped, yaw: yaw, heading: pathHeading ?? workout.facing ?? routeBearing,
                               zoom: zoom.isFinite ? min(1, max(0, zoom)) : 0, aim: aim)
     }
 
@@ -452,30 +486,6 @@ struct WireframeView: View {
         return (atan2(dx, dy) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
     }
 }
-
-/// Distances, heights and speeds in the units chosen on the iPhone (sent here), else the Watch's region.
-enum Units {
-    static func long(_ m: Double) -> String { UnitsChoice.metric ? String(format: m >= 10_000 ? "%.1f km" : "%.2f km", m / 1000) : String(format: m >= 16_093 ? "%.1f mi" : "%.2f mi", m / 1609.344) }
-    static func height(_ m: Double) -> String {
-        let metric = UnitsChoice.metric, value = metric ? m : m * 3.28084
-        guard value.isFinite else { return "—" }
-        return "\(value.rounded().formatted()) \(metric ? "m" : "ft")"
-    }
-    static func spoken(_ m: Double, distance: Bool = false) -> String {
-        let metric = UnitsChoice.metric
-        let unit: UnitLength = distance ? (metric ? .kilometers : .miles) : (metric ? .meters : .feet)
-        let value = Measurement(value: m, unit: UnitLength.meters).converted(to: unit)
-        let digits = distance ? (value.value >= 10 ? 1 : 2) : 0
-        return value.formatted(.measurement(width: .wide, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(digits))))
-    }
-    /// "You're on it" / "300 ft away" / "1.2 km away".
-    static func away(_ m: Double) -> String {
-        if m < 160 { return "You're on it" }
-        if UnitsChoice.metric { return m < 1000 ? "\(Int((m / 50).rounded() * 50)) m away" : "\(long(m)) away" }
-        return m < 1609 ? "\(Int((m * 3.28084 / 50).rounded() * 50).formatted()) ft away" : "\(long(m)) away"
-    }
-}
-
 
 /// A tight outline in the ground's colour round text drawn on the map, so lines passing under it never cut the digits:
 /// hard shadows a point and a half out on every side (a shadow always takes its own colour, whatever the text's).
@@ -492,20 +502,25 @@ struct Halo: ViewModifier {
 /// the full tape across the top.
 struct CompassPill: View {
     enum Status { case streaming, onWatch, free }
-    let yaw: Double?, status: Status, palette: Wireframe.Palette
+    let yaw: Double?, status: Status
+    /// Saving battery (no compass or gliding): a small sign of it beside the heading.
+    var saver = false
+    let palette: Wireframe.Palette
     let open: () -> Void
     var body: some View {
         Button(action: open) {
             HStack(spacing: 4) {
-                Text(yaw.map { "\(Self.cardinal($0)) \(Int($0.rounded()) % 360)°" } ?? "—").monospacedDigit()
+                if let yaw { Text("\(Self.cardinal(yaw)) \(Int(yaw.rounded()) % 360)°").monospacedDigit() }
                 icon
+                if saver { Image(systemName: "battery.25").font(.system(size: 13)).foregroundStyle(palette.amber) }
             }
             .font(.system(size: 16, weight: .semibold)).foregroundStyle(palette.ink)
             .modifier(Halo(color: palette.ground))
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(yaw.map { "Heading \(Int($0.rounded()) % 360) degrees, \(spoken)" } ?? spoken)
+        .accessibilityLabel((yaw.map { "Heading \(Int($0.rounded()) % 360) degrees, \(spoken)" } ?? spoken) + (saver ? ", saving battery" : ""))
         .accessibilityHint("Shows the compass")
     }
     @ViewBuilder private var icon: some View {
@@ -528,22 +543,33 @@ struct CompassPill: View {
 /// A tap hides it until the next waypoint.
 struct WaypointPill: View {
     struct Next: Equatable { var key: String, name: String, metres: Double, rise: Double?, turn: Double? }
-    /// About how tall the pill is, so map labels keep clear of it.
-    static let height = 34.0
     private static let charcoal = Color(red: 0x12 / 255, green: 0x15 / 255, blue: 0x18 / 255)
     private static let green = Color(red: 0x34 / 255, green: 0xD3 / 255, blue: 0x99 / 255), gold = Color(red: 0xFB / 255, green: 0xBF / 255, blue: 0x24 / 255)
-    private func line(_ size: Double, whole: Bool) -> some View {
+    var type = WorkoutType()
+    private var name: some View {
         HStack(spacing: 3) {
             if let turn = next.turn {
-                Image(systemName: "arrow.up").font(.system(size: size - 1, weight: .bold)).rotationEffect(.degrees(turn)).foregroundStyle(palette.route)
+                Image(systemName: "arrow.up").font(type.label).rotationEffect(.degrees(turn)).foregroundStyle(palette.route)
             }
-            Text(Self.short(next.name)).lineLimit(1).truncationMode(.tail).fixedSize(horizontal: whole, vertical: false).layoutPriority(-1)
-            Text("· " + Units.long(next.metres)).fixedSize()
-            if let rise = next.rise {
-                Text((rise >= 0 ? "+" : "−") + Units.height(abs(rise))).foregroundStyle(rise >= 0 ? (palette.glows ? Self.gold : palette.amber) : palette.muted).fixedSize()
-            }
+            Text(Self.short(next.name)).lineLimit(1).truncationMode(.tail)
         }
-        .font(.system(size: size, weight: .medium)).monospacedDigit()
+    }
+    private var distances: some View {
+        HStack(spacing: 4) {
+            Text(Units.long(next.metres))
+            if let rise = next.rise {
+                // Signed by the value shown, so a rise that rounds to 0 reads "+0", never "−0".
+                let up = (UnitsChoice.metric ? rise : rise / 0.3048).rounded() >= 0
+                Text((up ? "+" : "−") + Units.height(abs(rise))).foregroundStyle(up ? (palette.glows ? Self.gold : palette.amber) : palette.muted)
+            }
+        }.fixedSize()
+    }
+    private var line: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { name; distances }.fixedSize()
+            VStack(spacing: 1) { name; distances }
+        }
+        .font(type.value(.medium, design: .default))
     }
     /// Common words in trail names shortened, as on signs, so the pill stays one line.
     static func short(_ name: String) -> String {
@@ -554,16 +580,9 @@ struct WaypointPill: View {
     let dismiss: () -> Void
     var body: some View {
         Button(action: dismiss) {
-            // The whole name if it fits, at a smaller size if need be; only then cut short.
-            ViewThatFits(in: .horizontal) {
-                line(14, whole: true)
-                line(12.5, whole: true)
-                line(11.5, whole: true)
-                line(10.5, whole: true)
-                line(11.5, whole: false)
-            }
+            line.lineLimit(1)
             .foregroundStyle(palette.ink)
-            .padding(.horizontal, 13).frame(maxWidth: .infinity).frame(height: Self.height)
+            .padding(.horizontal, 10).padding(.vertical, 3).frame(maxWidth: .infinity, minHeight: 34)
             // Deep glass (the trail does not show through the type), tinted green to gold, with a 1 pt border fading the
             // same way.
             .background {

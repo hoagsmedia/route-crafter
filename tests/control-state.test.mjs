@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {plannerSaveState,hasUnsavedChanges} from '../public/route-edit.js';
 import {packStatus,packRetryAction,tileOutcome,routeDownloads,runRouteDownload} from '../public/packs.js';
-import {installControlHints,onNextFrame} from '../public/control-state.js';
+import {closeMapPopovers,installControlHints,onNextFrame} from '../public/control-state.js';
 import {groupCapacity} from '../public/live-group-core.js';
 import {trimActivity,trimRange} from '../public/trim.js';
 
@@ -152,4 +152,18 @@ test('suggestion dirtiness follows the proposal fields, including waypoint names
   assert.equal(hasUnsavedChanges(open,saved,fields),false);
   assert.equal(hasUnsavedChanges({...open,canSuggest:false},saved),true);
   assert.equal(hasUnsavedChanges({...open,checkpoints:[{...open.checkpoints[0],name:'Water'}]},saved,fields),true);
+});
+
+test('Escape returns focus to the open map popover’s button, while pointer dismissal leaves focus alone',()=>{
+  const controls=['mode','layers'].map(id=>[{setAttribute(key,value){this[key]=value;},focus(){this.focused=true;}},{id,hidden:id==='mode'}]);
+  const [[mode],[layers,panel]]=controls;
+  assert.equal(closeMapPopovers(controls,{except:panel}),false);
+  assert.equal(closeMapPopovers(controls,{restoreFocus:true}),true);
+  assert.equal(panel.hidden,true);
+  assert.equal(layers['aria-expanded'],'false');
+  assert.equal(layers.focused,true);
+  assert.equal(mode.focused,undefined);
+  panel.hidden=false;layers.focused=false;
+  assert.equal(closeMapPopovers(controls),true);
+  assert.equal(layers.focused,false);
 });

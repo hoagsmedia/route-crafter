@@ -1,7 +1,7 @@
 // maplibre-contour reads these intervals in display units. Both renderers use the same index elevations.
 const feetBands={10:[500,2500],11:[400,2000],12:[200,1000],13:[100,500],14:[40,200],15:[20,100]};
 const metreBands={10:[200,1000],11:[100,500],12:[100,500],13:[50,250],14:[20,100],15:[10,50]};
-export const feetPerMetre=3.28084;
+export const feetPerMetre=1/0.3048;
 export const contourThresholds=feet=>feet?feetBands:metreBands;
 // Canonical tile zoom selects both intervals, including for overzoomed terrain.
 export function contourBandMetres(tileZoom,feet){

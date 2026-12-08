@@ -87,3 +87,8 @@ test('long browser uploads retain timestamps, fixes, distance and retry IDs at t
   assert.deepEqual(parts.map(p=>p.points.length),[100000,2]);
   assert.equal(parts[0].points.at(-1),parts[1].points[0]);assert.equal(parts[0].pauses[0].to,parts[1].pauses[0].from);
 });
+
+test('an instantaneous pause keeps both incident legs',()=>{
+  const points=[0,1,2].map(i=>({lat:i*.01,lng:0,time:new Date(i*1000).toISOString()}));
+  assert.equal(trackDistance(points,[{from:points[1].time,to:points[1].time}]),distance(points));
+});

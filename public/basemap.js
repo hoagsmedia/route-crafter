@@ -115,15 +115,13 @@ export function trailOverlay({dark=false}={}){
       {id:'rc-trail-labels',type:'symbol',source:src,'source-layer':sl,minzoom:13,filter:of(['any',['has','name'],['has','ref']]),
         layout:{'symbol-placement':'line','text-field':['coalesce',['get','name'],['get','ref']],'text-font':['Noto Sans Italic'],'text-size':['interpolate',['linear'],['zoom'],13,10.5,16,12.5],'symbol-spacing':280,'text-max-angle':30,'text-padding':4},
         paint:{'text-color':['case',['==',['get','closed'],1],c.closed,c.label],'text-halo-color':c.halo,'text-halo-width':1.4}},
-      // Keep the disk and its letter the same screen size on pitched terrain. Medium is the basemap's bold face.
-      {id:'rc-parking',type:'circle',source:src,'source-layer':sl,minzoom:13,filter:parking,
-        paint:{'circle-radius':8,'circle-color':'#2f6fb3','circle-stroke-color':'#fff','circle-stroke-width':1.5,'circle-pitch-scale':'viewport'}},
-      {id:'rc-parking-p',type:'symbol',source:src,'source-layer':sl,minzoom:13,filter:parking,
-        layout:{'text-field':'P','text-font':['Noto Sans Medium'],'text-size':13,'text-allow-overlap':true},
-        paint:{'text-color':'#fff','text-halo-color':'#fff','text-halo-width':.35}},
       {id:'rc-parking-name',type:'symbol',source:src,'source-layer':sl,minzoom:15,filter:['all',parking,['has','name']],
-        layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':11,'text-anchor':'top','text-offset':[0,1.1]},
-        paint:{'text-color':c.label,'text-halo-color':c.halo,'text-halo-width':1.4}}]};
+        layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':11,'text-anchor':'top','text-offset':[0,1.5]},
+        paint:{'text-color':c.label,'text-halo-color':c.halo,'text-halo-width':1.4}},
+      // One icon (blue disk, white P; parkingImage) so that lots close together never draw over each other: a symbol
+      // collides, a circle does not. Above the names, so the icons are placed first and a name never hides its icon. The same screen size on pitched terrain.
+      {id:'rc-parking',type:'symbol',source:src,'source-layer':sl,minzoom:13,filter:parking,
+        layout:{'icon-image':'rc-parking','icon-allow-overlap':false,'icon-padding':2,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'}}]};
 }
 // The basemap's own trails, drawn only outside the trail layer's regions.
 const fallbackTrails=(dark,outline)=>{const outside=outline?.coordinates?.length?['!',['within',outline]]:true,f=['all',isTrail,outside],c=TRAIL[dark?'dark':'light'];

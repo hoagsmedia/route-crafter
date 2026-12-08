@@ -1,26 +1,54 @@
 // Playback of a recorded track: a marker retraces the hike at its real pace (or faster), with a speed slider and a
 // scrubber. Paused time is skipped: the marker jumps across a pause (a drive, a lunch stop on Pause) instead of
 // waiting. The timeline maths is pure (relative imports) so Node tests can run it.
-import {distance,trackSegments,inPause} from './geo.js';
+import {WalkedTrack} from './geo.js';
 
-// Moving time (ms) at each point, and distance (m) along the track. Steps across a pause add no time or distance;
-// a timestamp that goes backwards (GPS glitch) adds no time.
-export function playbackTimeline(points,pauses){
-  // Fixes logged inside a pause are passed over at once: they add neither time nor distance.
-  const segs=trackSegments(points,pauses),inside=inPause(pauses),times=[],dist=[];let t=0,d=0,i=0;
-  for(const seg of segs)seg.forEach((p,j)=>{
-    if(i>0&&j>0&&!inside(Date.parse(p.time))){const a=points[i-1],dt=Date.parse(p.time)-Date.parse(a.time);t+=Number.isFinite(dt)&&dt>0?dt:0;d+=distance([a,p]);}
-    times.push(t);dist.push(d);i++;});
-  return {times,dist,total:t,length:d};
+/** Use the workout clock and walked-distance anchors. Hold the marker between the
+ * last fix and Pause, then jump to the next walked segment at Resume. */
+export function playbackTimeline(points,pauses=[],startedAt=points[0]?.time,endedAt=points.at(-1)?.time){
+  const start=Date.parse(startedAt),end=Date.parse(endedAt),track=new WalkedTrack();
+  const spans=(pauses||[]).map(p=>[Math.max(start,Date.parse(p.from)),Math.min(end,Date.parse(p.to??endedAt))])
+    .filter(([a,b])=>b>a).sort((a,b)=>a[0]-b[0]);
+  const times=[],dist=[],frames=[];
+  let span=0,paused=0,lastTime=start,jump;
+  for(const [index,point] of points.entries()){
+    const wall=Math.max(lastTime,Math.min(end,Date.parse(point.time)));
+    lastTime=wall;
+    while(span<spans.length&&wall>=spans[span][1]){
+      const [from,to]=spans[span++];
+      jump=from-start-paused;
+      if(frames.length)frames.push({...frames.at(-1),time:jump});
+      paused+=to-from;track.resume();
+    }
+    const inside=span<spans.length&&wall>spans[span][0];
+    const time=(inside?spans[span][0]:wall)-start-paused;
+    times.push(time);
+    if(!inside){
+      if(jump!==undefined){
+        frames.push({time:jump,index,distance:track.distance});jump=undefined;
+      }
+      track.add(point);
+      frames.push({time,index,distance:track.distance});
+    }
+    dist.push(track.distance);
+  }
+  const total=Math.max(0,end-start-spans.reduce((sum,[from,to])=>sum+to-from,0));
+  return {times,dist,frames,total,length:track.distance};
 }
 export const playable=points=>points.length>1&&points.every(p=>Number.isFinite(Date.parse(p.time)));
 
 // Position at moving time t: interpolated between the two points around it.
 export function positionAt(points,line,t){
-  const {times,dist}=line,n=points.length;if(t<=0)return {...pick(points[0]),index:0,distance:0};if(t>=line.total)return {...pick(points[n-1]),index:n-1,distance:line.length};
-  let lo=0,hi=n-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(times[mid]<=t)lo=mid;else hi=mid;}
-  const span=times[hi]-times[lo],f=span>0?(t-times[lo])/span:0,a=points[lo],b=points[hi];
-  return {lat:a.lat+(b.lat-a.lat)*f,lng:a.lng+(b.lng-a.lng)*f,altitude:Number.isFinite(a.altitude)&&Number.isFinite(b.altitude)?a.altitude+(b.altitude-a.altitude)*f:a.altitude,index:lo,distance:dist[lo]+(dist[hi]-dist[lo])*f};
+  const frames=line.frames;
+  if(!frames.length)return {...pick(points[0]),index:0,distance:0};
+  const at=frame=>({...pick(points[frame.index]),index:frame.index,distance:frame.distance});
+  if(t<=frames[0].time)return at(frames[0]);
+  if(t>=frames.at(-1).time)return at(frames.at(-1));
+  let lo=0,hi=frames.length-1;
+  while(hi-lo>1){const mid=(lo+hi)>>1;if(frames[mid].time<=t)lo=mid;else hi=mid;}
+  const left=frames[lo],right=frames[hi],a=points[left.index],b=points[right.index];
+  const f=(t-left.time)/(right.time-left.time);
+  return {lat:a.lat+(b.lat-a.lat)*f,lng:a.lng+(b.lng-a.lng)*f,altitude:Number.isFinite(a.altitude)&&Number.isFinite(b.altitude)?a.altitude+(b.altitude-a.altitude)*f:a.altitude,index:left.index,distance:left.distance+(right.distance-left.distance)*f};
 }
 const pick=p=>({lat:p.lat,lng:p.lng,altitude:p.altitude});
 

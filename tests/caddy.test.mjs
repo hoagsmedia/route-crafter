@@ -10,7 +10,7 @@ import {caddyIdentity} from '../lib/auth.mjs';
 
 // The homelab Caddy path: a second loopback listener that trusts a verified login only with the shared secret.
 const dir=mkdtempSync(join(tmpdir(),'rc-caddy-')),socket=join(dir,'http.sock'),port=34000+Math.floor(Math.random()*5000);
-const SECRET='s'.repeat(40),OWNER='trailowner@github',FRIEND='sam@example.com',ORIGIN='https://trails.lab.example.com';
+const SECRET='s'.repeat(40),OWNER='trailowner@github',FRIEND='sam@example.com',ORIGIN='https://trails.example.com';
 let child;
 before(async()=>{
   child=spawn(process.execPath,['server.mjs'],{cwd:join(import.meta.dirname,'..'),env:{...process.env,AUTH_MODE:'tailscale',SOCKET_PATH:socket,DATA_DIR:dir,OWNER_LOGIN:OWNER,TAILSCALE_ALLOWED_LOGINS:`${OWNER},${FRIEND}`,PROXY_PORT:String(port),PROXY_HOST:'127.0.0.1',PROXY_SECRET:SECRET,PUBLIC_ORIGIN:`${ORIGIN},https://server.example.ts.net:8443`},stdio:['ignore','pipe','pipe']});

@@ -32,11 +32,11 @@ test('basemap elevation preserves metre values, including zero, and skips missin
   assert.equal(feature({ele:'unknown'}).elevation,undefined);
 });
 
-test('parking is tappable from the disk, P and name in both map styles, even for an unnamed lot',()=>{
+test('parking is tappable from its icon and name in both map styles, even for an unnamed lot',()=>{
   for(const prefix of ['bm-','']){
     const layer=(id,type,layout)=>({id:prefix+id,type,source:'rctrails','source-layer':'trails',layout});
     const layers=[layer('rc-trails','line'),layer('rc-trail-labels','symbol',{'symbol-placement':'line'}),
-      layer('rc-parking','circle'),layer('rc-parking-p','symbol'),layer('rc-parking-name','symbol')];
+      layer('rc-parking','symbol'),layer('rc-parking-name','symbol')];
     const ml={getStyle:()=>({layers}),queryRenderedFeatures:(_,opts)=>{
       assert.deepEqual(opts.layers,layers.slice(2).map(l=>l.id));
       return [{source:'rctrails',properties:{kind:'parking'},geometry:{type:'Point',coordinates:[-123,40]}}];

@@ -7,7 +7,7 @@ import {twoFingerSwipe,holdToMove,orbitModifier} from './gestures.js';
 import {crossingsFor,stretch,crossingLabel,crossingTag} from './crossings.js';
 import {steepnessFor} from './steepness.js';
 import {heldRecently} from './hold.js';
-import {chevron} from './lmap.js';
+import {chevron,parkingImage} from './lmap.js';
 // Routes saved without editable anchors (imports, older routes) get them the same way the 2D map does.
 import {displayedRouting,legSelection,metres,routeStrokeWidth} from './route-edit.js';
 import {imageData,pixelHeight as height} from './dem.js';
@@ -66,7 +66,7 @@ export class TerrainTools {
           const i=(y*256+x)*4;out.data[i]=rgb[0];out.data[i+1]=rgb[1];out.data[i+2]=rgb[2];out.data[i+3]=140;
         }ctx.putImageData(out,0,0);done(null,canvas);
       }).catch(error=>{done(error,canvas);if(current())toast(error.message);});return canvas;}});
-    const layer=new Analysis({tileSize:256,maxNativeZoom:15,maxZoom:19,minZoom:8,opacity:.8,attribution:'Terrain: USGS 3DEP 1 m lidar where surveyed · <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>; Mapzen / AWS elsewhere'}).addTo(map);this.layers.push(layer);this.toast(`${kind==='slope'?'Slope angles':kind==='aspect'?'Slope aspects':'Elevation band'} shown. Uses USGS 1 m lidar where it has been surveyed; elsewhere a ~30 m model.`);
+    const layer=new Analysis({tileSize:256,maxNativeZoom:15,maxZoom:19,minZoom:8,opacity:.8,attribution:'Terrain: USGS 3DEP 1 m lidar where surveyed · <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a>; Mapzen / AWS elsewhere'}).addTo(map);this.layers.push(layer);
   }
   async viewshed(){
     this.clear();const generation=this.overlayGeneration;try{
@@ -78,7 +78,7 @@ export class TerrainTools {
       if(generation!==this.overlayGeneration)return;
       const canvas=document.createElement('canvas');canvas.width=canvas.height=size;const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(size,size),mid=(size-1)/2,observer=grid[mid*size+mid]+1.7;
       for(let y=0;y<size;y++)for(let x=0;x<size;x++){const dx=x-mid,dy=y-mid,len=Math.hypot(dx,dy);if(len>mid)continue;const targetSlope=(grid[y*size+x]-observer)/(len||1);let visible=true;const steps=Math.ceil(len*1.5);for(let s=1;s<steps;s++){const t=s/steps,ix=Math.round(mid+dx*t),iy=Math.round(mid+dy*t),d=len*t;if((grid[iy*size+ix]-observer)/Math.max(.1,d)>targetSlope+.001){visible=false;break;}}const i=(y*size+x)*4;pixels.data.set(visible?[88,184,67,145]:[77,82,73,85],i);}
-      ctx.putImageData(pixels,0,0);const bounds=[[center.lat-radius/latScale,center.lng-radius/lngScale],[center.lat+radius/latScale,center.lng+radius/lngScale]],overlay=L.imageOverlay(canvas.toDataURL(),bounds,{opacity:.85,attribution:'Approximate terrain-only viewshed · Mapzen/AWS'}).addTo(this.map),marker=L.circleMarker(center,{radius:5,color:'#f9f4d4',fillColor:'#275c37',fillOpacity:1}).bindTooltip('Viewshed observer · 1.7 m above terrain').addTo(this.map);this.layers.push(overlay,marker);this.toast('Viewshed shown: green visible terrain, gray obstructed. Trees and buildings excluded.');
+      ctx.putImageData(pixels,0,0);const bounds=[[center.lat-radius/latScale,center.lng-radius/lngScale],[center.lat+radius/latScale,center.lng+radius/lngScale]],overlay=L.imageOverlay(canvas.toDataURL(),bounds,{opacity:.85,attribution:'Approximate terrain-only viewshed · Mapzen/AWS'}).addTo(this.map),marker=L.circleMarker(center,{radius:5,color:'#f9f4d4',fillColor:'#275c37',fillOpacity:1}).bindTooltip('Viewshed observer · 1.7 m above terrain').addTo(this.map);this.layers.push(overlay,marker);this.toast('Terrain only. Green visible, gray obstructed.');
     }catch(e){if(generation===this.overlayGeneration)this.toast(e.message);}
   }
   // 3D is a mode of the main map, not a separate window: the same screen switches to a tilted terrain view
@@ -130,8 +130,8 @@ export class TerrainTools {
     if(scene.getLayer('base')){const dark=document.body.classList.contains('dark')&&!satellite;for(const [k,v] of Object.entries(dark?{'raster-brightness-min':.9,'raster-brightness-max':.07,'raster-hue-rotate':180,'raster-saturation':-.25}:{'raster-brightness-min':0,'raster-brightness-max':1,'raster-hue-rotate':0,'raster-saturation':0}))for(const id of ['base-coarse','base'])if(scene.getLayer(id))scene.setPaintProperty(id,k,v);}scene.getLayer('naip')&&scene.setLayoutProperty('naip','visibility',visible(base==='satellite'||base==='hybrid'));scene.getLayer('mapbox')&&scene.setLayoutProperty('mapbox','visibility',visible(base==='mapbox'));scene.getSource('coarse')?.setTiles?.([satellite?SATELLITE:TOPO]);if(satellite&&!isImagery(was))this.view3D.holdTrails?.();const src=this.view3D.scene.getSource('base');src?.setTiles?.([satellite?SATELLITE:TOPO]);if(src)src.maxzoom=satellite?19:16;this.view3D.scene.getLayer('hillshade')&&this.view3D.scene.setPaintProperty('hillshade','hillshade-exaggeration',satellite?.12:.35);scene.setLayoutProperty('topo-overlay','visibility',visible(base==='hybrid'));scene.setPaintProperty('topo-overlay','raster-opacity',base==='hybrid'?hybridBlend():0);document.querySelector('#map3d')?.setAttribute('data-base',base);this.view3D.remember?.();}
   async toggle3D(base=this.base3D||'topo'){
     if(this.view3D)return this.exit3D();
-    const shell=document.querySelector('.map-shell'),flat=document.getElementById('map');
-    const host=document.createElement('div');host.id='map3d';host.setAttribute('aria-label','3D terrain map');shell.prepend(host);
+    const flat=document.getElementById('map');
+    const host=document.createElement('div');host.id='map3d';host.setAttribute('aria-label','3D terrain map');flat.before(host);
     const destination=this.launchDestination,launch=window.firstMap;
     const starting=!!(destination&&launch);
     if(starting)flat.style.visibility='hidden';
@@ -141,7 +141,7 @@ export class TerrainTools {
     };
     const view={host,scene:null,pins:[]};this.view3D=view;this.base3D=base;
     let gl;
-    try{gl=await import('/maplibre/maplibre-gl.mjs');}catch{return failed('3D terrain could not load. Check your connection.');}
+    try{gl=await import('/maplibre/maplibre-gl.mjs');}catch{return failed('3D unavailable. Check your connection.');}
     if(this.view3D!==view){host.remove();return;}
     if(!document.getElementById('maplibre-css')){const link=document.createElement('link');link.id='maplibre-css';link.rel='stylesheet';link.href='/maplibre/maplibre-gl.css';document.head.append(link);}
     const c=this.map.getCenter(),satellite=isImagery(base);
@@ -156,20 +156,20 @@ export class TerrainTools {
     try{
       terrainTiles=(await import('./carve.js')).carvedTerrain(gl);
       carved=this.isVector(base)?terrainTiles:null;
-      const rawDem=terrainTiles.url(true),dem=carved?carved.url():rawDem;
+      const rawDem=terrainTiles.url(true),dem=carved?carved.url():rawDem,shadeDem=terrainTiles.url(true,true);
       ({installSceneContours}=await import('./basemap.js'));
       // Leaflet zooms count 256-px tiles, MapLibre's 512-px tiles: one level apart.
       // A camera restored after a page reload carries its own exact place and zoom (used once).
       // Back to 3D with the 2D map not moved since leaving it: the same place, zoom, tilt and heading as before.
       view.dark=document.body.classList.contains('dark');
-      const style=await this.style3D(gl,base,view.dark,{version:8,sources:{coarse:{type:'raster',tiles:[satellite?SATELLITE:TOPO],tileSize:256,maxzoom:COARSE},base:{type:'raster',tiles:[satellite?SATELLITE:TOPO],tileSize:256,maxzoom:satellite?19:16,attribution:satellite?'© Esri, Maxar, Earthstar Geographics':'USGS The National Map'},topo:{type:'raster',tiles:[TOPO],tileSize:256,maxzoom:16,attribution:'USGS The National Map'},terrain:{type:'raster-dem',tiles:[dem],tileSize:256,maxzoom:17,encoding:'terrarium',attribution:'Terrain: USGS 3DEP 1 m lidar · <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a> · Mapzen / AWS'},shade:{type:'raster-dem',tiles:[rawDem],tileSize:256,maxzoom:17,encoding:'terrarium'},naip:NAIP,...(this.mapboxToken?{mapbox:mapboxSource(this.mapboxToken)}:{})},layers:[...['base-coarse','base'].map(id=>({id,type:'raster',source:id==='base'?'base':'coarse',...(view.dark&&!satellite?{paint:{'raster-brightness-min':.9,'raster-brightness-max':.07,'raster-hue-rotate':180,'raster-saturation':-.25}}:{})})),{id:'naip',type:'raster',source:'naip',layout:{visibility:visible(base==='satellite'||base==='hybrid')}},...(this.mapboxToken?[{id:'mapbox',type:'raster',source:'mapbox',layout:{visibility:visible(base==='mapbox')}}]:[]),{id:'topo-overlay',type:'raster',source:'topo',layout:{visibility:visible(base==='hybrid')},paint:{'raster-opacity':base==='hybrid'?hybridBlend():0}},{id:'hillshade',type:'hillshade',source:'shade',paint:{'hillshade-exaggeration':satellite?.12:.35}}],terrain:{source:'terrain',exaggeration:calm?1:0},sky:skyNow()});
+      const style=await this.style3D(gl,base,view.dark,{version:8,sources:{coarse:{type:'raster',tiles:[satellite?SATELLITE:TOPO],tileSize:256,maxzoom:COARSE},base:{type:'raster',tiles:[satellite?SATELLITE:TOPO],tileSize:256,maxzoom:satellite?19:16,attribution:satellite?'© Esri, Maxar, Earthstar Geographics':'USGS The National Map'},topo:{type:'raster',tiles:[TOPO],tileSize:256,maxzoom:16,attribution:'USGS The National Map'},terrain:{type:'raster-dem',tiles:[dem],tileSize:256,maxzoom:17,encoding:'terrarium',attribution:'Terrain: USGS 3DEP 1 m lidar · <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">© Mapterhorn</a> · Mapzen / AWS'},shade:{type:'raster-dem',tiles:[shadeDem],tileSize:256,maxzoom:17,encoding:'terrarium'},naip:NAIP,...(this.mapboxToken?{mapbox:mapboxSource(this.mapboxToken)}:{})},layers:[...['base-coarse','base'].map(id=>({id,type:'raster',source:id==='base'?'base':'coarse',...(view.dark&&!satellite?{paint:{'raster-brightness-min':.9,'raster-brightness-max':.07,'raster-hue-rotate':180,'raster-saturation':-.25}}:{})})),{id:'naip',type:'raster',source:'naip',layout:{visibility:visible(base==='satellite'||base==='hybrid')}},...(this.mapboxToken?[{id:'mapbox',type:'raster',source:'mapbox',layout:{visibility:visible(base==='mapbox')}}]:[]),{id:'topo-overlay',type:'raster',source:'topo',layout:{visibility:visible(base==='hybrid')},paint:{'raster-opacity':base==='hybrid'?hybridBlend():0}},{id:'hillshade',type:'hillshade',source:'shade',paint:{'hillshade-exaggeration':satellite?.12:.35}}],terrain:{source:'terrain',exaggeration:calm?1:0},sky:skyNow()});
       if(this.view3D!==view){host.remove();return;}
       const flat=this.camera3D?.flat,still=!flat||(this.map.distance([flat.lat,flat.lng],this.map.getCenter())<1&&Math.abs(this.map.getZoom()-flat.zoom)<.01);
       const current=this.map.getCenter();
       const at=this.camera3D?.center&&still?this.camera3D:null;
       // A head start on the coarse tile under the centre; the rest of the view's follow once its camera is known (warmView).
       {const lng=at?.center?.[0]??current.lng,lat=at?.center?.[1]??current.lat;terrainTiles.warm(lng,lat,at?.zoom??Math.max(0,this.map.getZoom()-1),{west:lng,east:lng,south:lat,north:lat});}
-      scene=new gl.Map({container:host,fadeDuration:0,center:at?.center||[current.lng,current.lat],zoom:at?.zoom??Math.max(0,this.map.getZoom()-1),pitch:this.camera3D?.pitch??60,bearing:this.camera3D?.bearing??0,maxPitch:80,maxZoom:18.5,dragRotate:true,touchPitch:true,attributionControl:{compact:true},style});
+      scene=new gl.Map({container:host,fadeDuration:0,center:at?.center||[current.lng,current.lat],zoom:at?.zoom??Math.max(0,this.map.getZoom()-1),pitch:this.camera3D?.pitch??60,bearing:this.camera3D?.bearing??0,maxPitch:80,maxZoom:18.5,dragRotate:true,touchPitch:true,attributionControl:{compact:true},style});parkingImage(scene);
     }catch(e){return failed('3D terrain could not start: '+(e.message||'WebGL is unavailable on this device.'));}
     if(this.view3D!==view){scene.remove();host.remove();return;}
     if(this.camera3D)this.camera3D={pitch:scene.getPitch(),bearing:scene.getBearing()};
@@ -537,7 +537,7 @@ export class TerrainTools {
       const over=layers.length&&scene.queryRenderedFeatures([[e.point.x-8,e.point.y-8],[e.point.x+8,e.point.y+8]],{layers}).length;if(!over&&Date.now()-quiet>300)quiet=0;canvas.style.cursor=over&&!quiet?'var(--route-cursor)':'';});});
     scene.on('click',e=>{if(orbitModifier(e.originalEvent)||onMarker(e)||heldRecently()||heldMenu||Date.now()-dragEnd<300)return;
       if(dismissMenu||view.menu?.isOpen()){view.menu?.remove();view.menu=null;return;}if(!window.dispatchEvent(new Event('dismiss-map-popover',{cancelable:true})))return;
-      if(editing()&&busy())return this.toast('Finding a walking route. Tap again when it finishes.');
+      if(editing()&&busy())return this.toast('Calculating walking route. Try again shortly.');
       if(!editing()&&!document.querySelector('.placing-tool')){const id=lineAt(e);if(id&&openLine(e,id,true))return;}
       if(tapDetail(e)){quiet=Date.now();canvas.style.cursor='';return;}
       if(!editing()&&!document.querySelector('.placing-tool')){const poi=poiAt(scene,e.point.x,e.point.y);if(poi)return pointMenu({lat:poi.lat,lng:poi.lng},poi);}
@@ -559,7 +559,7 @@ export class TerrainTools {
     const bendEnd=e=>{if(e.pointerId===pointerId)pointerId=null;if(!bend||e.pointerId!==bend.pointerId)return;
       const b=bend;clearBend();const inside=e.type==='pointerup'&&b.selection.current(displayedRouting(this.getDoc()))&&host.contains(document.elementFromPoint(e.clientX,e.clientY));
       if(inside&&b.moved&&b.last){heldMenu=true;edit({type:'bend',index:b.leg,point:{lat:b.last.lat,lng:b.last.lng}});}
-      // A tap (no drag) on a segment selects it, as on the flat map: the drawing tool shows its mode.
+      // A tap selects the segment for the shared action bar.
       else if(inside&&!b.moved&&b.at){heldMenu=true;edit({type:'leg-select',index:b.leg,point:{lat:b.at.lat,lng:b.at.lng}});}};
     scene.on('mousemove',bendMove);scene.on('touchmove',bendMove);
     window.addEventListener('pointerup',bendEnd,true);window.addEventListener('pointercancel',bendEnd,true);
@@ -587,11 +587,11 @@ export class TerrainTools {
       // (MapLibre draws a coarser parent while one exists, and reads 0 where there is none). A missing label or
       // imagery tile, or ground still on its coarse stand-in, is not worth a message.
       if(!flatGround())return;
-      this.toast(navigator.onLine===false?'Offline: 3D shows what your saved map packs cover.':'Some 3D map tiles failed to load. The view may be incomplete.');};
+      this.toast(navigator.onLine===false?'Offline 3D uses downloaded tiles.':'Some 3D tiles couldn’t load.');};
     scene.on('error',e=>{if(!e.tile||e.error?.name==='AbortError'||e.error?.rcQuiet)return;failures.push({at:Date.now(),id:e.sourceId});judging??=setTimeout(judge,2000);});
     view.restore.push(()=>clearTimeout(judging));
     // Only for this view: removing a 3D map (e.g. when switching basemaps) also releases its context.
-    scene.getCanvas().addEventListener('webglcontextlost',()=>{if(this.view3D!==view)return;this.toast('The 3D view was paused by the device. Showing the 2D map.');this.exit3D();});
+    scene.getCanvas().addEventListener('webglcontextlost',()=>{if(this.view3D!==view)return;this.toast('3D paused. Showing 2D map.');this.exit3D();});
     // Start with the credits folded into their (i) button so they never cover the map controls.
     scene.once('load',()=>host.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
     // How to move in 3D is a tip (tips.js), shown only after taps that do nothing.

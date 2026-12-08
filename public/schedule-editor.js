@@ -1,7 +1,6 @@
-import {localMinute,localInstants} from './schedule.js';
+import {localMinute,localInstants,scheduleZoneLabel} from './schedule.js';
 import {formatTemperature,formatElevation} from './units.js';
 import {availability} from './control-state.js';
-import {say} from './device.js';
 import {savedWaypoints,unreachable,serverDown} from './offline-forecast.js';
 import {openCalendar} from './date-picker.js';
 
@@ -16,7 +15,7 @@ function timePicker(box,label,value,zone,reason,save,toast){
   b.onclick=()=>{if(b.disabled)return;openCalendar({value:value&&zone?localMinute(value,zone):'',title:label,zone,
     onDone:local=>{const choices=localInstants(local,zone);
       if(choices.length)return save(choices.includes(value)?value:choices[0]);
-      toast('That local time does not exist because the clocks change. Choose another time.');},
+      toast('Clocks change. Choose another local time.');},
     onClear:value?()=>save(null):null});};
   if(!value||b.disabled)return;
   // A local time that happens twice (clocks going back) can be told apart.
@@ -76,7 +75,7 @@ export function waypointForecasts(api){
 // Waypoint time sections left open, by waypoint (kept while the list is redrawn).
 export function drawSchedule({route,schedule,editable,visible,routingBusy,change,rename,remove,forecasts,toast}){
   const {zone}=schedule,$=id=>document.getElementById(id);
-  $('schedule-zone').textContent=zone||'';
+  $('schedule-zone').textContent=scheduleZoneLabel(zone);
   const permission='Only the route owner or an editor can change this.';
   const lockReason=route.sharedBy&&!route.canEdit&&!route.canSuggest?permission:routingBusy?'Wait for the route calculation to finish.':!editable?'Open the planner to edit the schedule.':'';
   timePicker($('start-picker'),'Hike start',route.startTime,zone,route.canSuggest?permission:lockReason,t=>change(route,'startTime',t),toast);
@@ -84,7 +83,6 @@ export function drawSchedule({route,schedule,editable,visible,routingBusy,change
   // A redraw (a collaborator's edit, a route calculation) must not drop a waypoint time being chosen: it is put back.
   list.replaceChildren();
   const clock=new Intl.DateTimeFormat([],{timeZone:zone||'UTC',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
-  if(!route.checkpoints.length)list.innerHTML=`<p class="helper empty-note">${say('None yet. Long-press the map to add one.')}</p>`;
   for(const [i,p] of route.checkpoints.entries()){
     const row=document.createElement('div');row.className='checkpoint-row';
     const number=document.createElement('span');number.textContent=String(i+1).padStart(2,'0');

@@ -62,10 +62,18 @@ struct StartView: View {
     @Environment(\.scenePhase) private var scene
     @ObservedObject private var link = RecordingLink.shared
     let routes: [WatchRoute]
+    /// The choices appear once sorted by where you are (or after a few seconds without a fix), so nothing moves under
+    /// a finger as the nearby route jumps to the top.
+    @State private var settled = false
     var body: some View {
         let list = nearby.sorted(routes)
         let suggestion = list.first.flatMap { ($0.distance ?? .infinity) <= Self.nearbyLimit ? $0 : nil }
+        let ready = settled || nearby.here != nil || routes.isEmpty
         List {
+            if link.remote == nil, !ready {
+                HStack { ProgressView().frame(width: 24); Text("Finding routes near you…").font(.footnote) }
+                    .task { try? await Task.sleep(for: .seconds(3)); settled = true }
+            }
             if let peer = link.remote {
                 // The iPhone is already recording a hike: nothing to choose, just show it here too.
                 Section("Recording on iPhone") {
@@ -74,7 +82,7 @@ struct StartView: View {
                         .listItemTint(lime).disabled(workout.phase == .starting)
                 }
             }
-            if link.remote == nil, let suggestion {
+            if link.remote == nil, ready, let suggestion {
                 Section("Nearby") {
                     Button { follow(suggestion.route) } label: {
                         VStack(alignment: .leading, spacing: 2) {
@@ -85,14 +93,14 @@ struct StartView: View {
                     }.listItemTint(lime).disabled(workout.phase == .starting)
                 }
             }
-            if link.remote == nil {
+            if link.remote == nil, ready {
                 Button { follow(nil) } label: { Label("Free hike", systemImage: "figure.hiking").foregroundStyle(suggestion == nil ? .black : .white) }
                     .listItemTint(suggestion == nil ? lime : Color.white.opacity(0.15)).disabled(workout.phase == .starting)
             }
             if !workout.unsaved.isEmpty {
                 Section("Not in Apple Health yet") {
                     ForEach(workout.unsaved, id: \.self) { url in
-                        let saving = workout.savingBackups.contains(url)
+                        let saving = workout.savingBackups.contains(url.lastPathComponent)
                         Button { Task { await workout.save(url) } } label: {
                             Label(saving ? "Saving to Health…" : "Save hike \(Self.date(url))", systemImage: saving ? "hourglass" : "square.and.arrow.down")
                         }
@@ -103,7 +111,7 @@ struct StartView: View {
                     }
                 }
             }
-            if link.remote == nil { Section(nearby.here == nil ? "Follow a route" : "Routes, nearest first") {
+            if link.remote == nil, ready { Section(nearby.here == nil ? "Follow a route" : "Routes, nearest first") {
                 if routes.isEmpty { Text("Open Route Crafter on your iPhone to send your routes here.").font(.footnote).foregroundStyle(.secondary) }
                 ForEach(list.filter { $0.route.id != suggestion?.route.id }, id: \.route.id) { item in
                     Button { follow(item.route) } label: {
@@ -123,7 +131,7 @@ struct StartView: View {
         .onDisappear { nearby.cancel() }
         .confirmationDialog("Discard this GPS track?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), titleVisibility: .visible) {
             Button("Discard", role: .destructive) { if let doomed { workout.discard(doomed) }; doomed = nil }
-                .disabled(doomed.map { workout.savingBackups.contains($0) } ?? true)
+                .disabled(doomed.map { workout.savingBackups.contains($0.lastPathComponent) } ?? true)
         }
         #if DEBUG
         // Simulator checks: launch with `-followRoute 0` (a route index) or `-followRoute -1` (free hike) to start at once.
@@ -162,6 +170,7 @@ struct WorkoutView: View {
     @EnvironmentObject private var workout: WorkoutManager
     private var look = Look()
     @ObservedObject private var link = RecordingLink.shared
+    @State private var profile: RouteProfile?
     @State private var page = WorkoutView.first
     private static var first: Int {
         #if DEBUG
@@ -176,15 +185,40 @@ struct WorkoutView: View {
             GeometryReader { display in
                 let safe = safeArea.safeAreaInsets
                 let content = EdgeInsets(top: safe.top, leading: safe.leading,
-                                         bottom: max(safe.bottom, 18), trailing: safe.trailing)
+                                         bottom: max(safe.bottom, 18) + (workout.phase == .paused ? 24 : 0), trailing: safe.trailing)
                 let layout = WorkoutPageLayout(size: display.size, insets: content, palette: look.palette)
                 TabView(selection: $page) {
                     ControlsView().scenePadding(.horizontal).padding(content).modifier(layout).tag(0)
-                    WireframeView(active: page == 1, insets: content).modifier(layout).tag(1)
-                    if workout.route != nil { ProfileView(active: page == 2).padding(content).modifier(layout).tag(2) }
+                    WireframeView(active: page == 1, insets: content, profile: profile).modifier(layout).tag(1)
+                    if let profile { ProfileView(profile: profile).padding(content).modifier(layout).tag(2) }
                     HealthView(active: page == 3, insets: content).modifier(layout).tag(3)
                 }
+                .task(id: workout.route) {
+                    var next = workout.route?.profile
+                    if next == nil, let grid = workout.route?.terrain, let line = workout.line {
+                        next = await Task.detached(priority: .utility) { RouteProfile(line, on: grid) }.value
+                    }
+                    guard !Task.isCancelled else { return }
+                    profile = next
+                    if page == 2 && next == nil { page = 1 }
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .tabViewStyle(.page)
+                // Walking back the way you came: asked once (with a tap on the wrist).
+                .alert("Turning around?", isPresented: Binding(get: { workout.askTurn }, set: { if !$0 && workout.askTurn { workout.declineTurn() } })) {
+                    Button("Turn around") { workout.turnAround() }
+                    Button("No", role: .cancel) { workout.declineTurn() }
+                } message: { Text("To go counts the way back to the start.") }
+                .overlay(alignment: .bottom) {
+                    if workout.phase == .paused {
+                        Label("PAUSED", systemImage: "pause.fill").font(.caption2.bold())
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .foregroundStyle(.black).background(lime, in: Capsule())
+                            .opacity(look.dim ? 0.45 : 1)
+                            .padding(.bottom, max(safe.bottom, 18)).allowsHitTesting(false)
+                            .accessibilityLabel("Paused")
+                    }
+                }
             }
             .ignoresSafeArea(.all)
         }
@@ -237,6 +271,7 @@ struct ControlsView: View {
     /// Whether a low battery (or Low Power Mode) may switch the battery saver on.
     @AppStorage(WorkoutManager.saverKey) private var saver = true
     @State private var confirmEnd = false
+    @State private var confirmTurn = false
     @State private var confirmDiscard = false
     var body: some View {
         ScrollView { controls }
@@ -254,16 +289,27 @@ struct ControlsView: View {
                     else { RecordingLink.shared.userControl(.paused); workout.pause() } }
                 control("End", "xmark", warn) { confirmEnd = true }
             }
+            // Heading back early: the walked part becomes the way back (also asked when you start walking back).
+            if workout.canTurnAround {
+                Button { confirmTurn = true } label: { Label("Turn around", systemImage: "arrow.uturn.backward") }
+                    .font(.footnote).buttonStyle(.bordered).controlSize(.small)
+            }
             // The terrain view's look, and whether a low battery may switch the battery saver on.
             HStack(spacing: 6) {
                 Button { theme = looks[((looks.firstIndex(of: theme) ?? 0) + 1) % looks.count]; settingsChanged() } label: { Label(theme.capitalized, systemImage: theme == "day" ? "sun.max.fill" : theme == "night" ? "moon.fill" : "circle.lefthalf.filled") }
                     .accessibilityLabel("Map look: \(theme)")
                 Button { saver.toggle(); settingsChanged(); workout.judgeSaver() } label: { Label(saver ? (workout.saver ? "On" : "Auto") : "Off", systemImage: "battery.25") }
                     .accessibilityLabel("Battery saver: \(saver ? (workout.saver ? "on" : "automatic") : "off")")
-            }.font(.footnote).buttonStyle(.bordered).controlSize(.mini)
-            Button("Discard", role: .destructive) { confirmDiscard = true }
+            }.font(.footnote).buttonStyle(.bordered).controlSize(.small)
+            Divider()
+            Button(role: .destructive) { confirmDiscard = true } label: { Text("Discard").frame(minHeight: 44) }
                 .font(.footnote).buttonStyle(.plain)
         }.foregroundStyle(look.palette.ink)
+        // One stray tap would fold the route for the rest of the hike.
+        .confirmationDialog("Turn around here?", isPresented: $confirmTurn, titleVisibility: .visible) {
+            Button("Turn around") { workout.turnAround() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("To go counts the way back to the start.") }
         .confirmationDialog("End this hike?", isPresented: $confirmEnd, titleVisibility: .visible) {
             Button("Save hike") { workout.end() }
             Button("Keep going", role: .cancel) {}
@@ -292,6 +338,12 @@ struct SummaryView: View {
                     Label(feet(workout.climb), systemImage: "arrow.up.right").lineLimit(1).minimumScaleFactor(0.75).accessibilityLabel("Gained \(Units.spoken(workout.climb))")
                     Text(workout.healthStatus == .needsRoute ? "Workout saved · GPS incomplete" : "Saved to Apple Health").font(.footnote).foregroundStyle(.secondary)
                 } else { Text("Workout not saved").font(.footnote) }
+                if let url = workout.finishedBackup {
+                    if let message = workout.retryMessage { Text(message).font(.footnote) }
+                    Text("Kept on Watch").font(.footnote)
+                    Button("Try again") { Task { await workout.save(url) } }
+                        .disabled(workout.savingBackups.contains(url.lastPathComponent))
+                }
                 Button("Done") { workout.dismiss() }.tint(lime).padding(.top, 6)
             }
         }

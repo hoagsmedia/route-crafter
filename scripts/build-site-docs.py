@@ -15,6 +15,7 @@ GUIDES = {
     "CONFIGURATION": "Server configuration",
     "PRIVACY": "Data and privacy",
     "IOS": "iPhone and Apple Watch setup",
+    "CALCULATIONS": "How the numbers are calculated",
 }
 
 

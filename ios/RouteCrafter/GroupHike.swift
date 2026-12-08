@@ -343,7 +343,7 @@ import UserNotifications
         // the track (it may have started offline, mid-pause), and a pause still open pauses it.
         if let sync = syncRecording, let hike = recorder.active, hike.id == sync {
             syncRecording = nil
-            let began = hike.startedAt.flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
+            let began = hike.startedAt.flatMap { TrackTime.parse($0) } ?? Date()
             for (i, c) in events.enumerated() where c.type == "pause" && i + 1 < events.count && events[i + 1].type == "resume" {
                 let to = local(events[i + 1].at)
                 if to > began { _ = recorder.groupInterval(from: local(c.at), to: to) }
@@ -821,8 +821,7 @@ import UserNotifications
     private static func serverTime(_ value: Any?) -> Date? {
         if let ms = value as? NSNumber, ms.doubleValue.isFinite, ms.doubleValue > 0 { return Date(timeIntervalSince1970: ms.doubleValue / 1000) }
         guard let text = value as? String else { return nil }
-        let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+        return TrackTime.parse(text)
     }
 }
 

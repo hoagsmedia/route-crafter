@@ -6,7 +6,7 @@ import {addTerrainContours,needsVectorFallback} from '../public/terrain-contours
 
 test('surface contours and labelled vector tiles share all six zoom bands in both units',()=>{
   for(const [feet,expected] of [[true,[500,400,200,100,40,20]],[false,[200,100,100,50,20,10]]]){
-    const factor=feet?3.28084:1;
+    const factor=feet?(1/0.3048):1;
     assert.equal(contourBandMetres(9,feet),null);
     expected.forEach((minor,i)=>{
       assert.deepEqual(contourThresholds(feet)[10+i],[minor,minor*5]);
@@ -117,8 +117,8 @@ test('the full mixed-zoom cover uses current DEMs and tile-specific index origin
   assert.equal(state.lookups.length,90);
   assert.equal(state.draws.length,60);
   const last=state.draws.at(-1);
-  assert.equal(last.intervalMetres,200/3.28084);
-  assert.equal(last.origin,-1000/3.28084);
+  assert.equal(last.intervalMetres,200/(1/0.3048));
+  assert.equal(last.origin,-1000/(1/0.3048));
   assert.equal(last.texture,'child');
   assert.equal(last.exaggeration,.5);
   remove();

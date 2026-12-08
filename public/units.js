@@ -15,7 +15,7 @@ function guess(){const tag=navigator.languages?.[0]||navigator.language||'en-US'
   try{region=new Intl.Locale(tag).maximize().region;}catch{}
   return !region||['US','LR','MM','GB'].includes(region)?'imperial':'metric';}
 const deviceUnits=()=>{const v=read(deviceKey);return valid(v)?v:guess();};
-if(window.plannerBoot){
+if(globalThis.window?.plannerBoot){
   const {units,deviceUnits}=window.plannerBoot;
   if(valid(deviceUnits))write(deviceKey,deviceUnits);
   // A choice made on the app's own Settings screen while this page was closed is a new choice, to send to the account.
@@ -33,17 +33,22 @@ export function setUnits(value,{fromApp=false,fromAccount=false,at}={}){
   if(!fromApp)try{app()?.postMessage({type:'units',units:choice});}catch{}
   apply();window.dispatchEvent(new CustomEvent('unitschoicechange'));
 }
-window.addEventListener('appunits',e=>{const {choice:fromApp,device}=e.detail||{};if(valid(device))write(deviceKey,device);
+globalThis.window?.addEventListener('appunits',e=>{const {choice:fromApp,device}=e.detail||{};if(valid(device))write(deviceKey,device);
   // The app has no choice yet (first launch of this version): it adopts the one made here.
   if(fromApp==null){try{app()?.postMessage({type:'units',units:choice});}catch{}apply();return;}
   setUnits(fromApp,{fromApp:true});});
-const trim=n=>n.toFixed(n<10?2:1);
+const trim=(m,unit)=>{
+  const digits=Math.round(m/(unit/100))>=1000?1:2;
+  const scale=digits===2?100:10,n=Math.round(m/(unit/scale))/scale;
+  return n.toLocaleString('en-US',{useGrouping:false,minimumFractionDigits:digits,maximumFractionDigits:digits});
+};
 // Long distances: "3.42 mi" / "5.50 km".
-export function distanceParts(m){return current==='metric'?{value:trim(m/1000),unit:'km'}:{value:trim(m/1609.344),unit:'mi'};}
+export function distanceParts(m){return current==='metric'?{value:trim(m,1000),unit:'km'}:{value:trim(m,1609.344),unit:'mi'};}
 export const formatDistance=m=>{const p=distanceParts(m);return `${p.value} ${p.unit}`;};
 // Heights and short lengths: "1,487 ft" / "453 m".
-export const formatElevation=m=>current==='metric'?`${Math.round(m).toLocaleString()} m`:`${Math.round(m*3.28084).toLocaleString()} ft`;
-export const elevationValue=m=>current==='metric'?m:m*3.28084;
+export const formatElevation=m=>(Math.sign(m)*Math.round(Math.abs(elevationValue(m)))||0).toLocaleString()+' '+elevationUnit();
+export const formatLength=m=>m<800?formatElevation(m):formatDistance(m);
+export const elevationValue=m=>current==='metric'?m:m/0.3048;
 export const elevationUnit=()=>current==='metric'?'m':'ft';
 export function formatMinutes(value){const minutes=Math.max(1,Math.round(value));return minutes<60?`${minutes} min`:`${Math.floor(minutes/60)} h ${String(minutes%60).padStart(2,'0')} min`;}
 // The estimate alone: moving time and the pace's source took the panel's room and said little.

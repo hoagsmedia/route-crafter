@@ -490,7 +490,8 @@ export function carvedTerrain(gl){
       return index.plans.get(g);
     }
     gl.addProtocol('rcdem',async(params,abort)=>{const [z,x,y]=params.url.replace('rcdem://','').split(/[/?]/).map(Number);
-      const url=terrainTileUrl(`${z}/${x}/${y}`),asTile=async(pixels,cacheControl)=>({data:await createImageBitmap(new ImageData(seatEdges(pixels),SIZE,SIZE),options),cacheControl});
+      // The hillshade's tiles (shade=1) keep their edges: seated edges are for the 3D mesh, and shading them draws a line along every tile edge.
+      const url=terrainTileUrl(`${z}/${x}/${y}`),seat=/[?&]shade=1/.test(params.url)?d=>d:seatEdges,asTile=async(pixels,cacheControl)=>({data:await createImageBitmap(new ImageData(seat(pixels),SIZE,SIZE),options),cacheControl});
       // The tile itself, or null when its download failed (a server error such as 503 "Terrain is busy", or no network).
       const ask=()=>{const tile=sharedTile(url,abort.signal);return {tile,real:tile.done.then(v=>v.blob?v:null,()=>null)};};
       let {tile,real}=ask();
@@ -522,10 +523,10 @@ export function carvedTerrain(gl){
         abort.signal.throwIfAborted();
         rasterize(image.data,z,x,y,plans.filter(Boolean),raw);
       }
-      seatEdges(image.data);
+      seat(image.data);
       return {data:await createImageBitmap(image,options),cacheControl,expires};});}
   return {
-    url:(flat=false)=>flat?'rcdem://{z}/{x}/{y}?flat=1':carvedUrl(),
+    url:(flat=false,shade=false)=>flat?`rcdem://{z}/{x}/{y}?flat=1${shade?'&shade=1':''}`:carvedUrl(),
     /** Fetches the coarse ground for a view (at most 16 small requests, once each), ahead of the detailed tiles. */
     warm(lng,lat,zoom,area){
       for(const [z,x,y] of coarseTiles(lng,lat,zoom,area)){const key=`${z}/${x}/${y}`;if(ground.has(key)||warming.has(key))continue;warming.add(key);

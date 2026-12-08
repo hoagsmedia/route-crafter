@@ -6,12 +6,15 @@ import { promisify } from 'node:util';
 import { resolve, extname } from 'node:path';
 import { randomBytes, timingSafeEqual, createHmac, createHash } from 'node:crypto';
 import {createPaceCache} from './lib/personal-pace.mjs';
+import {fillHikeTerrain} from './lib/hike-elevation.mjs';
+import {trackDistance} from './public/geo.js';
 import { DatabaseSync } from 'node:sqlite';
 import { validateDocument,validateMarkup,validCoordinate,distance,checkNewGaps } from './lib/geo.mjs';
 import { proposalSections,sectionStatus,waypointSuggestions,waypointStatus,stretchKey,reverseLeg } from './public/route-merge.js';
 import { Networks,routeWidening,nearestRoad } from './lib/network.mjs';
 import { MissingSidewalks } from './lib/sidewalks.mjs';
 import { DetectedSidewalks } from './lib/detected.mjs';
+import {watchGridCache} from './lib/terrain-paths.mjs';
 import { Terrain,watchGridBox,routeBoxes,LIDAR_MIN } from './lib/terrain.mjs';
 import { crossings,passages } from './lib/crossings.mjs';
 import { routeOnGraph,describeTrack } from './public/routing.js';
@@ -29,7 +32,7 @@ import { preparePermitWatch,PermitWatcher } from './lib/permit-watch.mjs';
 import { Apns } from './lib/push.mjs';
 const permitAvailability=new PermitAvailability({enabled:process.env.PERMIT_AVAILABILITY==='on'});
 import { TrailTiles } from './lib/trailtiles.mjs';
-import { gapEnds,pathAlong,choosePath,fillGap,recordedSegments } from './public/bridge.js';
+import { gapEnds,gpsBlips,pathAlong,choosePath,fillGap,recordedSegments } from './public/bridge.js';
 import { prepareMapCache } from './lib/tilecache.mjs';
 import { Imagery } from './lib/imagery.mjs';
 import { BasemapAssets, assetPath } from './lib/assets.mjs';
@@ -88,6 +91,24 @@ if(!db.prepare('PRAGMA table_info(documents)').all().some(c=>c.name==='owner')){
   try{db.exec('CREATE TABLE documents_v2 (owner TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY (owner,id))');db.prepare('INSERT INTO documents_v2 SELECT ?,id,kind,body,updated FROM documents').run(legacyOwner);const moved=db.prepare('SELECT count(*) AS n FROM documents_v2').get().n;db.exec('DROP TABLE documents; ALTER TABLE documents_v2 RENAME TO documents; COMMIT');console.log(`Migrated ${moved} items to ${legacyOwner}. To reassign later: UPDATE documents SET owner='<login>' WHERE owner='${legacyOwner}'`);}
   catch(e){db.exec('ROLLBACK');throw e;}
 }
+// Preserve sync revisions and creation IDs. A malformed legacy document stays available for repair.
+if(db.prepare('PRAGMA user_version').get().user_version<2){
+  db.exec('BEGIN IMMEDIATE');
+  try{
+    const update=db.prepare('UPDATE documents SET body=? WHERE owner=? AND id=?');
+    for(const row of db.prepare("SELECT owner,id,body FROM documents WHERE kind='activities' ORDER BY rowid").iterate()){
+      let hike;
+      try{
+        hike=JSON.parse(row.body);
+        if(!Array.isArray(hike.points)||!hike.points.every(p=>p&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p.lng)&&Math.abs(p.lng)<=180))throw Error('invalid track');
+        hike.elevationSource??='terrain';
+        if(hike.points.length>=2)hike.distance=trackDistance(hike.points,hike.pauses);
+      }catch{console.warn('Skipped unreadable activity during metrics upgrade:',row.id);continue;}
+      update.run(JSON.stringify(hike),row.owner,row.id);
+    }
+    db.exec('PRAGMA user_version=2; COMMIT');
+  }catch(error){db.exec('ROLLBACK');throw error;}
+}
 // Cover the id + updated library revision query without touching geometry in the documents table.
 db.exec('CREATE INDEX IF NOT EXISTS documents_library ON documents (owner,kind,updated,id); DROP INDEX IF EXISTS documents_owner_kind');
 // Keep the first version even after deletion so a lost create acknowledgement can be retried safely.
@@ -101,7 +122,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS permit_notes(owner TEXT NOT NULL,route TEXT 
     DELETE FROM permit_notes WHERE owner=old.owner AND route=old.id;
   END`);
 // Folder lookups (rename, folder shares and grants) would otherwise read every hike's whole body: 1.4 s at 200 hikes on a Raspberry Pi 5.
-db.exec("CREATE INDEX IF NOT EXISTS documents_folder ON documents (owner,json_extract(body,'$.folder'))");
+db.exec("CREATE INDEX IF NOT EXISTS documents_folder ON documents (owner,json_extract(body,'$.folder')) WHERE json_valid(body)");
 // Map caches (elevation, aerial imagery, label fonts and icons) live in their own file, so the library database (and
 // its backups) holds only your routes, tracks and markups. Tables from before the split are dropped.
 // Full permit dates on saved routes, watched for an opening; a push to the owner's phones when one opens (needs APNS_*).
@@ -304,7 +325,7 @@ const water=basemapURL?new Water((z,x,y)=>basemapTile(z,x,y)):null;
 // Named lakes for search (lib/lakes.mjs), from the same basemap tiles' label points.
 const lakes=basemapURL?new Lakes((z,x,y)=>basemapTile(z,x,y)):null;
 // Recent Watch terrain grids (by box), made one at a time.
-const terrainGrids=new Map(),pendingGrids=new Map();let gridQueue=Promise.resolve();
+const watchGrid=watchGridCache(terrain,networks);
 // Tiles pass through still gzip-compressed, exactly as the cluster stores them.
 // `signal`: the map moved on (the browser dropped the request), so a tile still queued for a socket is never fetched.
 function basemapTile(z,x,y,signal){return new Promise((resolve,reject)=>{const req=httpRequest({host:basemapURL.hostname,port:basemapURL.port,path:`/us/${z}/${x}/${y}.mvt`,agent:basemapAgent,timeout:15000,signal},r=>{const chunks=[];r.on('data',c=>chunks.push(c));r.on('end',()=>resolve({status:r.statusCode,body:Buffer.concat(chunks),encoding:r.headers['content-encoding']}));r.on('error',reject);});
@@ -408,7 +429,7 @@ const trackCache=new Map();
 const boxOf=pts=>pts.reduce((b,p)=>({s:Math.min(b.s,p.lat),n:Math.max(b.n,p.lat),w:Math.min(b.w,p.lng),e:Math.max(b.e,p.lng)}),{s:90,n:-90,w:180,e:-180});
 function ownTracks(owner){
   const rev=libraryRevision.get(owner,'activities'),key=rev.key,hit=trackCache.get(owner);if(hit?.key===key)return hit.tracks;
-  const tracks=db.prepare("SELECT body FROM documents WHERE owner=? AND kind='activities'").all(owner).map(r=>{const b=JSON.parse(r.body);return {id:b.id,routeId:b.routeId??null,segments:recordedSegments(b),box:boxOf(b.points||[])};});
+  const tracks=db.prepare("SELECT body FROM documents WHERE owner=? AND kind='activities' AND json_valid(body)").all(owner).map(r=>{const b=JSON.parse(r.body);return {id:b.id,routeId:b.routeId??null,segments:recordedSegments(b),box:boxOf(b.points||[])};});
   if(trackCache.size>20)trackCache.delete(trackCache.keys().next().value);trackCache.set(owner,{key,tracks});return tracks;
 }
 function walkedTracks(owner){
@@ -428,6 +449,31 @@ const staticCache=new Map(),networkPayloads=new WeakMap(),activityCache=new Map(
 // Local writes and commits through other connections both invalidate suggestion counts (including grants and declines).
 const activityRevision=db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
 const mime = {'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.json':'application/json','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
+// The likely path across a gap in a hike (g from gapEnds). Candidates, most trusted first: this hike's own other pass
+// (an out & back), the planned route it followed, your earlier hikes there, the trail network, a straight line. Only
+// recorded segments are searched: never across this gap, another pause, or an earlier fill. `trailWait` bounds the
+// trail-network lookup (ms), for fills made while a hike is being saved.
+async function gapPath(owner,item,g,{trailWait=Infinity}={}){
+  const A=item.points[g.a],B=item.points[g.b],tagged=(source,c)=>c&&{...c,source};
+  const candidates=[tagged('outAndBack',pathAlong(item,A,B,{skip:[A,B]}))];
+  if(item.routeId){const route=db.prepare("SELECT body FROM documents WHERE owner=? AND kind='routes' AND id=?").get(owner,item.routeId);if(route){const r=JSON.parse(route.body);candidates.push(tagged('route',pathAlong({points:r.points},A,B)));}}
+  // Your other hikes (same route first), from the parsed cache; only those whose area covers both ends are searched.
+  const pad=.001,covers=b=>b.s-pad<=Math.min(A.lat,B.lat)&&b.n+pad>=Math.max(A.lat,B.lat)&&b.w-pad<=Math.min(A.lng,B.lng)&&b.e+pad>=Math.max(A.lng,B.lng);
+  const others=ownTracks(owner).filter(t=>t.id!==item.id&&covers(t.box)).sort((x,y)=>(y.routeId===item.routeId)-(x.routeId===item.routeId)).slice(0,100);
+  candidates.push(tagged('history',others.flatMap(t=>t.segments.map(seg=>pathAlong({points:seg},A,B))).filter(Boolean).sort((x,y)=>x.m-y.m)[0]));
+  // The trail network: "no path here" just means no candidate; a download or service failure is reported.
+  let trailsUnavailable=false;
+  if(g.straight<=25000){try{const osm=await Promise.race([networks.get([A,B]),...(Number.isFinite(trailWait)?[new Promise((_,no)=>setTimeout(()=>no(Error('slow')),trailWait))]:[])]),r=routeOnGraph(osm,A,B,{maxSnap:200});candidates.push(tagged('trails',{points:r.points,m:r.distance}));}
+    catch(e){if(!/walkable|disconnected/i.test(e?.message||''))trailsUnavailable=true;}}
+  candidates.push({points:[A,B],m:g.straight,source:'straight'});
+  return {pick:choosePath(candidates,g.straight,g.walked),candidates,trailsUnavailable};
+}
+// A Watch or Health hike's brief GPS drop-outs (gpsBlips) are filled in as it is saved: dotted, marked assumed, and
+// never across a long drop (those are told, and offered, on the hike's page).
+async function fillBlips(owner,item){
+  for(let n=0;n<40;n++){const g=gpsBlips(item)[0];if(!g)break;const {pick}=await gapPath(owner,item,g,{trailWait:3000});item=fillGap(item,g.i,pick.points,pick.source);}
+  return item;
+}
 const handler=async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('X-Frame-Options','DENY');
   try {
@@ -503,22 +549,20 @@ const handler=async(req,res)=>{
       // trusted first: this hike's own other pass (an out & back), the planned route it followed, your earlier hikes
       // (same route first), the trail network, a straight line. The step counter's distance picks among them. Nothing
       // is saved here; the page saves the preview like any edit.
+      // An older Watch or Health hike opened on its page: its brief GPS drop-outs are filled now, as new ones are on upload.
+      const blipPath=url.pathname.match(/^\/api\/activities\/([a-zA-Z0-9_-]{1,100})\/fill-blips$/);
+      if(blipPath&&req.method==='POST'){const row=db.prepare("SELECT body,updated FROM documents WHERE owner=? AND kind='activities' AND id=?").get(owner,blipPath[1]);
+        if(!row)return json(res,404,{error:'Not found.'});const item=JSON.parse(row.body);
+        if(item.source==='ios'||!gpsBlips(item).length)return json(res,200,{...item,updatedAt:row.updated});
+        const filled=validateDocument(await fillBlips(owner,item),true),now=Date.now(),last=Date.parse(row.updated),updatedAt=new Date(Math.max(now,Number.isFinite(last)?last+1:0)).toISOString(),doc={...filled,id:item.id,updatedAt};
+        const done=db.prepare("UPDATE documents SET body=?,updated=? WHERE owner=? AND kind='activities' AND id=? AND updated=?").run(JSON.stringify(doc),updatedAt,owner,item.id,row.updated);
+        if(!done.changes)return json(res,409,{error:'This item changed on another device since you opened it.',conflict:true});
+        wantSoon();return json(res,200,doc);}
       const fillPath=url.pathname.match(/^\/api\/activities\/([a-zA-Z0-9_-]{1,100})\/fill-gap$/);
       if(fillPath&&req.method==='POST'){const v=await body(req),row=db.prepare("SELECT body FROM documents WHERE owner=? AND kind='activities' AND id=?").get(owner,fillPath[1]);
         if(!row)return json(res,404,{error:'Not found.'});const item=JSON.parse(row.body),i=v?.pause,g=Number.isInteger(i)?gapEnds(item,i):null;
-        if(!g)throw Error('That pause has no gap to fill.');const A=item.points[g.a],B=item.points[g.b],tagged=(source,c)=>c&&{...c,source};
-        // Only recorded segments are searched: never across this gap, another pause, or an earlier fill.
-        const candidates=[tagged('outAndBack',pathAlong(item,A,B,{skip:[A,B]}))];
-        if(item.routeId){const route=db.prepare("SELECT body FROM documents WHERE owner=? AND kind='routes' AND id=?").get(owner,item.routeId);if(route){const r=JSON.parse(route.body);candidates.push(tagged('route',pathAlong({points:r.points},A,B)));}}
-        // Your other hikes (same route first), from the parsed cache; only those whose area covers both ends are searched.
-        const pad=.001,covers=b=>b.s-pad<=Math.min(A.lat,B.lat)&&b.n+pad>=Math.max(A.lat,B.lat)&&b.w-pad<=Math.min(A.lng,B.lng)&&b.e+pad>=Math.max(A.lng,B.lng);
-        const others=ownTracks(owner).filter(t=>t.id!==item.id&&covers(t.box)).sort((x,y)=>(y.routeId===item.routeId)-(x.routeId===item.routeId)).slice(0,100);
-        candidates.push(tagged('history',others.flatMap(t=>t.segments.map(seg=>pathAlong({points:seg},A,B))).filter(Boolean).sort((x,y)=>x.m-y.m)[0]));
-        // The trail network: "no path here" just means no candidate; a download or service failure is reported.
-        let trailsUnavailable=false;
-        if(g.straight<=25000){try{const osm=await networks.get([A,B]),r=routeOnGraph(osm,A,B,{maxSnap:200});candidates.push(tagged('trails',{points:r.points,m:r.distance}));}catch(e){if(!/walkable|disconnected/i.test(e?.message||''))trailsUnavailable=true;}}
-        candidates.push({points:[A,B],m:g.straight,source:'straight'});
-        const pick=choosePath(candidates,g.straight,g.walked);
+        if(!g)throw Error('That pause has no gap to fill.');
+        const {pick,candidates,trailsUnavailable}=await gapPath(owner,item,g);
         return json(res,200,{doc:fillGap(item,i,pick.points,pick.source),source:pick.source,metres:Math.round(pick.m),straight:Math.round(g.straight),...(Number.isFinite(g.walked)?{walked:g.walked}:{}),
           ...(trailsUnavailable?{trailsUnavailable:true}:{}),options:candidates.filter(c=>c?.points?.length>1).map(c=>({source:c.source,metres:Math.round(c.m)}))});}
       const groupSharePath=url.pathname.match(/^\/api\/activities\/([a-zA-Z0-9_-]{1,100})\/share-with-group$/);
@@ -531,7 +575,8 @@ const handler=async(req,res)=>{
       if(url.pathname==='/api/devices'&&req.method==='POST')return json(res,200,devices.hello(owner,await body(req)));
       {const m=url.pathname.match(/^\/api\/devices\/([a-zA-Z0-9_-]{8,64})(?:\/(send|done))?$/);
         if(m&&m[2]&&req.method==='POST'){const v=await body(req);return json(res,200,m[2]==='done'?devices.done(owner,m[1],v?.route,v?.sent):v?.area?devices.sendArea(owner,m[1],v.area):devices.send(owner,m[1],v?.route));}
-        if(m&&!m[2]&&req.method==='DELETE')return json(res,200,devices.forget(owner,m[1]));}
+        if(m&&!m[2]&&req.method==='DELETE')return json(res,200,devices.forget(owner,m[1]));
+        if(m&&!m[2]&&req.method==='PATCH'){const v=await body(req);return json(res,200,devices.rename(owner,m[1],v?.name));}}
       if(url.pathname==='/api/grants'&&req.method==='GET')return json(res,200,grants.given(owner).map(g=>({...g,granteeName:people.name(g.grantee)})));
       // Grant changes recheck open live streams at once: a revoked or view-only editor stops receiving updates.
       // The person it is shared with hears of a new share (or a new level) at once, in any tab they have open.
@@ -555,11 +600,11 @@ const handler=async(req,res)=>{
         const v=await body(req);if(!v||typeof v.name!=='string'||!v.name.trim()||v.name.length>120||typeof v.newName!=='string'||v.newName.length>120)throw Error('Invalid folder name.');const name=v.name,newName=v.newName.trim(),now=Date.now();
         let rows;db.exec('BEGIN IMMEDIATE');try{
           // An empty destination can still have readers through a link or a person-to-person grant.
-          if(newName&&newName!==name&&db.prepare(`SELECT 1 FROM documents WHERE owner=:owner AND json_extract(body,'$.folder')=:folder
+          if(newName&&newName!==name&&db.prepare(`SELECT 1 FROM documents WHERE owner=:owner AND json_valid(body) AND json_extract(body,'$.folder')=:folder
             UNION ALL SELECT 1 FROM shares WHERE owner=:owner AND json_extract(scope,'$.folder')=:folder AND expires>:now
             UNION ALL SELECT 1 FROM grants WHERE owner=:owner AND json_extract(scope,'$.folder')=:folder LIMIT 1`).get({owner,folder:newName,now}))throw Error(`A folder named “${newName}” already exists. Choose another name; merging folders could share items you did not mean to share.`);
           // updatedAt is each record's conflict version: it must strictly increase, as on PUT.
-          rows=db.prepare("SELECT id,kind,body,updated FROM documents WHERE owner=? AND json_extract(body,'$.folder')=?").all(owner,name);const update=db.prepare('UPDATE documents SET body=?,updated=? WHERE owner=? AND id=?');for(const row of rows){const last=Date.parse(row.updated),updatedAt=row.updated=new Date(Math.max(now,Number.isFinite(last)?last+1:0)).toISOString(),document={...JSON.parse(row.body),folder:newName,updatedAt};update.run(JSON.stringify(document),updatedAt,owner,row.id);}if(newName)db.prepare("UPDATE shares SET scope=json_set(scope,'$.folder',?) WHERE owner=? AND json_extract(scope,'$.folder')=?").run(newName,owner,name);else db.prepare("DELETE FROM shares WHERE owner=? AND json_extract(scope,'$.folder')=?").run(owner,name);grants.renameFolder(owner,name,newName);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
+          rows=db.prepare("SELECT id,kind,body,updated FROM documents WHERE owner=? AND json_valid(body) AND json_extract(body,'$.folder')=?").all(owner,name);const update=db.prepare('UPDATE documents SET body=?,updated=? WHERE owner=? AND id=?');for(const row of rows){const last=Date.parse(row.updated),updatedAt=row.updated=new Date(Math.max(now,Number.isFinite(last)?last+1:0)).toISOString(),document={...JSON.parse(row.body),folder:newName,updatedAt};update.run(JSON.stringify(document),updatedAt,owner,row.id);}if(newName)db.prepare("UPDATE shares SET scope=json_set(scope,'$.folder',?) WHERE owner=? AND json_extract(scope,'$.folder')=?").run(newName,owner,name);else db.prepare("DELETE FROM shares WHERE owner=? AND json_extract(scope,'$.folder')=?").run(owner,name);grants.renameFolder(owner,name,newName);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}
         // Anyone with one of these routes open takes the new version; their next save would otherwise be a conflict.
         for(const row of rows)if(row.kind==='routes')announce(owner,row.id,null,owner,row.updated);
         return json(res,200,{ok:true,updated:rows.length});
@@ -604,6 +649,10 @@ const handler=async(req,res)=>{
         if(!entry){const {cached:_c,fetchedAt:_f,plain:_p,...network}=area;entry={raw:JSON.stringify(network)};
           if(entry.raw.length<=4*1024*1024)networkPayloads.set(area,entry);}
         return json(res,200,null,{entry});}
+      if(url.pathname==='/api/hike-elevation'&&req.method==='POST'){
+        const hike=validateDocument(await body(req),true);
+        return json(res,200,{...await fillHikeTerrain(hike,terrain),id:"profile"});
+      }
       if(url.pathname==='/api/elevation'&&req.method==='POST'){const v=await body(req);if(!Array.isArray(v?.points)||v.points.length<2||v.points.length>100000||v.points.some(p=>!validCoordinate(p)))throw Error('Invalid profile coordinates.');
         // Stretches under or over a structure: the ground there is a road embankment or a cut, not the path. Best effort:
         // a slow map download only means the profile is drawn without that correction.
@@ -623,21 +672,9 @@ const handler=async(req,res)=>{
         return json(res,200,{...await routeCrossings(v.points),attribution:'© OpenStreetMap contributors (ODbL)'});}
       // Legacy clients always receive up to 64 samples per side. New clients opt into the mountain relief probe.
       if(url.pathname==='/api/terrain-grid'&&req.method==='GET'){
-        const params=url.searchParams,box=watchGridBox(params),modes=params.getAll('adaptive');
-        if(modes.length>1||(modes.length===1&&modes[0]!=='1'))throw Error('Invalid terrain mode.');
-        const adaptive=modes.length===1,key=JSON.stringify([box,adaptive]);
-        if(terrainGrids.has(key))return json(res,200,terrainGrids.get(key));
-        let job=pendingGrids.get(key);
-        if(!job){
-          if(pendingGrids.size>=16)return json(res,503,{error:'Terrain is busy. Try again in a moment.'});
-          job=gridQueue.then(()=>terrain.watchGrid(box,adaptive)).then(grid=>{
-            terrainGrids.set(key,grid);
-            if(terrainGrids.size>64)terrainGrids.delete(terrainGrids.keys().next().value);
-            return grid;
-          }).finally(()=>pendingGrids.delete(key));
-          pendingGrids.set(key,job);gridQueue=job.catch(()=>{});
-        }
-        return json(res,200,await job);}
+        const params=url.searchParams,box=watchGridBox(params);
+        const optIn=name=>{const v=params.getAll(name);if(v.length&&(v.length!==1||v[0]!=='1'))throw Error('Invalid terrain mode.');return v.length===1;};
+        return json(res,200,await watchGrid(box,optIn('adaptive'),optIn('paths')));}
       // One point's ground elevation (lidar where surveyed), for a waypoint's page.
       if(url.pathname==='/api/elevation-point'&&req.method==='GET'){const q=k=>url.searchParams.get(k)?.trim()?Number(url.searchParams.get(k)):NaN,p={lat:q('lat'),lng:q('lng')};if(!validCoordinate(p))throw Error('Invalid location.');const v=await terrain.sample(p);return json(res,200,{elevation:v.value,lidar:v.lidar});}
       const vector=url.pathname.match(/^\/api\/basemap\/(\d+)\/(\d+)\/(\d+)\.mvt$/);
@@ -690,14 +727,16 @@ const handler=async(req,res)=>{
         const q=url.searchParams,num=k=>q.get(k)?.trim()?Number(q.get(k)):NaN;
         return json(res,200,await getElevationWeather(num('lat'),num('lng'),q.has('elevationMeters')?num('elevationMeters'):undefined,q.get('time')??undefined));
       }
-      if(['/api/weather','/api/air-quality'].includes(url.pathname)&&req.method==='GET'){const lat=Number(url.searchParams.get('lat')),lng=Number(url.searchParams.get('lng'));if(!url.searchParams.has('lat')||!url.searchParams.has('lng')||!validCoordinate({lat,lng}))throw Error('Invalid forecast location.');const air=url.pathname==='/api/air-quality';if(!air&&inNwsRegion(lat,lng)){try{return json(res,200,{...(await nwsWeather(lat,lng,external)),fetchedAt:new Date().toISOString()});}catch{}}const upstream=new URL(air?'https://air-quality-api.open-meteo.com/v1/air-quality':'https://api.open-meteo.com/v1/forecast');upstream.search=new URLSearchParams(air?{latitude:lat.toFixed(3),longitude:lng.toFixed(3),current:'us_aqi,pm2_5,pm10',timezone:'auto'}:{latitude:lat.toFixed(3),longitude:lng.toFixed(3),current:'temperature_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m',hourly:'temperature_2m,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m',daily:'temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',forecast_days:'7',timezone:'auto'});return json(res,200,{...(await external(upstream)),source:'Open-Meteo',fetchedAt:new Date().toISOString()});}
+      if(['/api/weather','/api/air-quality'].includes(url.pathname)&&req.method==='GET'){const lat=Number(url.searchParams.get('lat')),lng=Number(url.searchParams.get('lng'));if(!url.searchParams.has('lat')||!url.searchParams.has('lng')||!validCoordinate({lat,lng}))throw Error('Invalid forecast location.');const air=url.pathname==='/api/air-quality';if(!air&&inNwsRegion(lat,lng)){try{return json(res,200,{...(await nwsWeather(lat,lng,external)),fetchedAt:new Date().toISOString()});}catch{}}const upstream=new URL(air?'https://air-quality-api.open-meteo.com/v1/air-quality':'https://api.open-meteo.com/v1/forecast');upstream.search=new URLSearchParams(air?{latitude:lat.toFixed(3),longitude:lng.toFixed(3),current:'us_aqi,pm2_5,pm10',timezone:'auto'}:{latitude:lat.toFixed(3),longitude:lng.toFixed(3),current:'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m',hourly:'temperature_2m,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m',daily:'temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',forecast_days:'7',timezone:'auto'});return json(res,200,{...(await external(upstream)),source:'Open-Meteo',fetchedAt:new Date().toISOString()});}
       if(req.method==='GET'&&url.pathname==='/api/poi')return json(res,200,await poiInfo(url.searchParams));
       // The permits a planned route likely needs (lib/permits.mjs). The route stays on this server.
       // Live permit availability for one permit and month (Recreation.gov's undocumented feed; lib/permit-availability.mjs).
       // An entrance code narrows it to that entrance. No answer (unsupported permit, feed down): an empty object.
+      // An entrance's own page text (description, Need to know, the agency map) from the same feed, cached a day.
+      if(url.pathname==='/api/permit-entrance'&&req.method==='GET'){const g=await permitAvailability.guide(url.searchParams.get('permit')||'',url.searchParams.get('code')||'');return json(res,200,g||{});}
       if(url.pathname==='/api/permit-availability'&&req.method==='GET'){const q=k=>url.searchParams.get(k)||'',month=await permitAvailability.month(q('permit'),q('month'));
         const code=q('entrance');const entrances=month&&code?Object.fromEntries(Object.entries(month.entrances).filter(([c])=>c===code)):month?.entrances;
-        return json(res,200,month?{checkedAt:month.checkedAt,entrances}:{});}
+        return json(res,200,month?{checkedAt:month.checkedAt,entrances,released:month.released??null,quota:!!month.quota}:{});}
       // The iPhone's push address for this person, and the full permit dates to watch on their saved routes.
       if(url.pathname==='/api/push-token'&&req.method==='POST'){const v=await body(req);permitWatcher.setToken(owner,v?.token,v?.env);return json(res,200,{ok:true});}
       if(url.pathname==='/api/permit-watch'&&req.method==='PUT'){const v=await body(req);
@@ -808,12 +847,12 @@ const handler=async(req,res)=>{
         // Name and point count let a phone recognise its own copies (and edits made here: a rename or a trim). Reading
         // them parses every body, so the answer is kept until the library changes.
         if(url.searchParams.get('index')==='1'){const key=rev.key,slot=owner+'\n'+kind;let hit=indexCache.get(slot);
-          if(hit?.key!==key){hit={key,raw:JSON.stringify(db.prepare("SELECT id,updated,json_extract(body,'$.name') AS name,json_array_length(body,'$.points') AS points,json_extract(body,'$.trimmedAt') AS trimmedAt,json_extract(body,'$.watchTrack') AS watchTrack FROM documents WHERE owner=? AND kind=? ORDER BY updated DESC").all(owner,kind).map(r=>({id:r.id,updatedAt:r.updated,name:r.name,points:r.points,...(r.trimmedAt?{trimmedAt:r.trimmedAt}:{}),...(r.watchTrack?{watchTrack:r.watchTrack}:{})})))};
+          if(hit?.key!==key){hit={key,raw:JSON.stringify(db.prepare("SELECT id,updated,json_extract(body,'$.name') AS name,json_array_length(body,'$.points') AS points,json_extract(body,'$.trimmedAt') AS trimmedAt,json_extract(body,'$.watchTrack') AS watchTrack FROM documents WHERE owner=? AND kind=? AND json_valid(body) ORDER BY updated DESC").all(owner,kind).map(r=>({id:r.id,updatedAt:r.updated,name:r.name,points:r.points,...(r.trimmedAt?{trimmedAt:r.trimmedAt}:{}),...(r.watchTrack?{watchTrack:r.watchTrack}:{})})))};
             indexCache.delete(slot);if(indexCache.size>50)indexCache.delete(indexCache.keys().next().value);indexCache.set(slot,hit);}
           return json(res,200,null,{raw:hit.raw,etag});}
         // Concurrent clients share the stored JSON and gzip for this owner's revision. Bound retained memory.
         const slot=owner+'\n'+kind;let entry=lists.get(slot);
-        if(entry?.etag!==etag){entry={etag,raw:Buffer.from('['+db.prepare('SELECT body FROM documents WHERE owner=? AND kind=? ORDER BY updated DESC').all(owner,kind).map(x=>x.body).join(',')+']')};
+        if(entry?.etag!==etag){entry={etag,raw:Buffer.from('['+db.prepare('SELECT body FROM documents WHERE owner=? AND kind=? AND json_valid(body) ORDER BY updated DESC').all(owner,kind).map(x=>x.body).join(',')+']')};
           lists.delete(slot);if(entry.raw.length<=4e6){if(lists.size>=8)lists.delete(lists.keys().next().value);lists.set(slot,entry);}}
         return json(res,200,null,{entry,etag});
       }
@@ -822,6 +861,10 @@ const handler=async(req,res)=>{
         // A browser can switch accounts between checking its session and sending the recording.
         if(kind==='activities'&&Object.hasOwn(payload,'recordedBy')&&payload.recordedBy!==(identity?.login.toLowerCase()??''))
           return json(res,403,{error:`This recording belongs to ${payload.recordedBy||'the local account'}. Switch back to upload it.`});
+        // Terrain outages must never prevent saving a recording. Missing heights can be filled on detail or retry.
+        if(kind==='activities')try{await fillHikeTerrain(value,terrain);}catch{}
+        // A new Watch or Health hike: its brief GPS drop-outs are filled before it is stored.
+        if(kind==='activities'&&value.source!=='ios'&&!db.prepare('SELECT 1 FROM documents WHERE owner=? AND id=?').get(owner,id||''))try{const filled=await fillBlips(owner,value);if(filled!==value){for(const k of Object.keys(value))if(!(k in filled))delete value[k];Object.assign(value,filled);}}catch{}
         const docId=id||randomBytes(12).toString('hex');
         const existing=db.prepare('SELECT kind,updated,body FROM documents WHERE owner=? AND id=?').get(owner,docId);
         if(!existing&&Object.hasOwn(payload,'baseUpdatedAt'))return json(res,409,{error:'This item was deleted.',conflict:true,deleted:true});
