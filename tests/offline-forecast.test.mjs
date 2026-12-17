@@ -8,7 +8,6 @@ import {openPlanner} from './support/planner.mjs';
 import {createElevationWeather,packForecast} from '../lib/elevation-weather.mjs';
 import {externalCache} from '../lib/external.mjs';
 import {packCells,validBounds,snapshotForecast,hourIndex,validSnapshot,LAPSE} from '../public/forecast-snapshot.js';
-import {monitorServer} from '../public/reachability.js';
 
 const HOUR=3600000,now=Date.parse('2026-11-23T17:40Z'),iso=ms=>new Date(ms).toISOString();
 const zone='America/Los_Angeles',gridURL='https://api.weather.gov/gridpoints/SEW/12,34';
@@ -24,7 +23,7 @@ function service(get){
   return {calls,get:createElevationWeather({db:new DatabaseSync(':memory:'),external,clock:()=>now,sample:async()=>({value:0})})};
 }
 
-test('pack forecast: bounds are validated, cells are capped at 64, and each cell carries its hours to the forecast end',async()=>{
+test('bounded forecast packs keep up to 64 cells with all available hours',async()=>{
   const s=service(nws);
   for(const input of [null,{},{bounds:null},{bounds:{s:47,n:47,w:-121,e:-120}},{bounds:{s:47,n:46,w:-121,e:-120}},{bounds:{s:'47',n:48,w:-121,e:-120}},
     {bounds:{s:40,n:46,w:-121,e:-120}},{bounds:{s:47,n:48,w:-190,e:-120}},{bounds:{s:47,n:48,w:-121,e:NaN}},{bounds:{s:89,n:91,w:0,e:1}}])
@@ -51,7 +50,7 @@ test('pack forecast: bounds are validated, cells are capped at 64, and each cell
   await assert.rejects(packForecast(down.get,{bounds:{s:47,n:47.01,w:-121.01,e:-121}}),e=>e.status===503);
 });
 
-test('pack forecast endpoint: only a bounded box is accepted, and the reply is the snapshot',async t=>{
+test('the forecast endpoint returns a snapshot only for a bounded area',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'rc-pack-forecast-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   Object.assign(process.env,{DATA_DIR:dir,AUTH_MODE:'development',HOST:'127.0.0.1',PROXY_PORT:'',SOCKET_PATH:'',NWS_CONTACT:'ops.example'});
   t.mock.method(globalThis,'fetch',async url=>{
@@ -78,7 +77,7 @@ function cell(lng,referenceElevationMeters,temps,source='nws_forecast'){
 const snapshot=(extra={})=>({v:1,id:'pack-a',fetchedAt:iso(start),bounds:{s:46.95,n:47.05,w:-121.1,e:-120.9},lapseRateFPerMeter:LAPSE,
   cells:[cell(-121.05,100,[50,52,54]),cell(-120.95,600,[44.1,46.1,48.1])],...extra});
 
-test('offline downscaling: lapse rate from the nearest cells, the hour that holds the time, and nothing stale or outside',()=>{
+test('offline temperatures use nearby cells and exclude stale or out-of-area forecasts',()=>{
   const list=[snapshot()];
   // On a cell: its own reading, lapse-adjusted to the height asked about.
   let w=snapshotForecast(list,{lat:47,lng:-121.05,elevationMeters:1100,now});
@@ -104,29 +103,10 @@ test('offline downscaling: lapse rate from the nearest cells, the hour that hold
   assert.equal(snapshotForecast([list[0],newer],{lat:47,lng:-121.05,elevationMeters:100,now,periods:1}).saved.id,'pack-a');
 });
 
-test('snapshot validation and bounds',()=>{
+test('forecast snapshots reject invalid versions, cells and oversized areas',()=>{
   assert.ok(validSnapshot(snapshot()));
   for(const bad of [null,{...snapshot(),v:2},{...snapshot(),cells:[]},{...snapshot(),bounds:{s:0,n:0,w:0,e:1}},{...snapshot(),cells:[{lat:47}]}])assert.equal(validSnapshot(bad),false);
   assert.equal(validBounds({s:-1,n:4,w:175,e:180}),true);assert.equal(validBounds({s:-1,n:4.1,w:0,e:1}),false);
-});
-
-test('the connection banner alone says the weather is a saved forecast, and from when',async t=>{
-  t.mock.timers.enable({apis:['setInterval','setTimeout','Date'],now:100000});
-  const status={},dismiss={},retry={},banner={hidden:true,querySelector:s=>({'[role=status]':status,'[data-dismiss]':dismiss,'[data-retry]':retry})[s]};
-  const win=new EventTarget();let recovered=0;
-  Object.assign(globalThis,{window:win,document:{createElement:()=>banner,body:{prepend(){}}}});
-  Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false});
-  t.after(()=>{delete navigator.onLine;delete globalThis.window;delete globalThis.document;});
-  t.mock.method(globalThis,'fetch',async()=>{throw new TypeError('network');});
-  monitorServer(()=>recovered++);
-  assert.equal(status.title,"You're offline. Saved offline maps still work.");
-  const savedAt='2026-11-23T17:40:00Z',when=new Date(savedAt).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
-  dismiss.onclick();assert.equal(banner.hidden,true);
-  win.dispatchEvent(new CustomEvent('saved-forecast',{detail:{savedAt}}));
-  assert.equal(status.title,`You're offline. Showing saved maps and the forecast saved ${when}.`);
-  assert.equal(banner.hidden,false);// a saved forecast now on screen brings a dismissed banner back
-  win.dispatchEvent(new CustomEvent('saved-forecast',{detail:{savedAt:null}}));
-  assert.equal(status.title,"You're offline. Saved offline maps still work.");
 });
 
 // A minimal IndexedDB for the pack store: requests answer on a later turn, and a transaction completes once its

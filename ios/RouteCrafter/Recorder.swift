@@ -142,7 +142,7 @@ import UserNotifications
             source: "ios", guideId: route?.id ?? peer?.routeId, pausedAt: peer?.sharedPause == true || locationSettingsReason != nil ? now : nil,
             recordedBy: store.account, autoNamed: route == nil && peer?.routeId == nil ? true : nil, workoutSessionUUID: id,
             watchRecordsHealth: watchID == nil ? nil : true, recordingBeganAt: now, needsWatchTrack: peer.map { now.timeIntervalSince1970 > $0.started },
-            pausedForLocation: locationSettingsReason != nil && peer?.sharedPause != true, pendingUploadServer: store.server
+            pausedForLocation: locationSettingsReason != nil && peer?.sharedPause != true, pendingUploadServer: store.recordingServer
         )
         guide = route.flatMap { RouteGuide(route: $0, hikeID: id.uuidString) }
         if let peer, let local = recordingState, let point = peer.turnaround(for: local) { turnAround(at: point) }
@@ -301,11 +301,12 @@ import UserNotifications
     private var weatherAsked: (id: String, at: Date)?
     /// The weather where the hike started, for its workout in Apple Health: asked at a fix, again every five minutes until known.
     private func askWeather(_ location: CLLocation) {
-        guard let id = active?.id, let store, store.weather(for: id) == nil,
+        guard let id = active?.id, let store, active?.recordedBy == store.account, store.weather(for: id) == nil,
               weatherAsked.map({ $0.id != id || Date().timeIntervalSince($0.at) > 300 }) ?? true else { return }
+        let account = store.account
         weatherAsked = (id, Date())
         Task { @MainActor in
-            if let weather = HikeWeather(current: await store.currentWeather(lat: location.coordinate.latitude, lng: location.coordinate.longitude)) { store.setWeather(weather, for: id) }
+            if store.account == account, let weather = HikeWeather(current: await store.currentWeather(lat: location.coordinate.latitude, lng: location.coordinate.longitude)), store.account == account { store.setWeather(weather, for: id) }
         }
     }
     private func record(_ location: CLLocation, after previous: CLLocation?) {
@@ -469,7 +470,7 @@ import UserNotifications
         if let saved = store.hikes.first(where: { $0.id == hike.id || (session != nil && ($0.workoutSessionUUID == session || UUID(uuidString: $0.id) == session)) }) {
             hike = saved.merging(recovered: hike)
         }
-        hike.pendingUploadServer = hike.pendingUploadServer ?? store.server
+        hike.pendingUploadServer = hike.pendingUploadServer ?? store.recordingServer
         do { try store.add(hike) }
         catch {
             if !fromWatch { RecordingLink.shared.userControl(.paused) }

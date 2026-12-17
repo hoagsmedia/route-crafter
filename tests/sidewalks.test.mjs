@@ -14,12 +14,14 @@ test('only the listed stretch of a street is marked sidewalk=no',()=>{const out=
   assert.ok(routeOnGraph({elements:out},{lat:32.75,lng:-117.2},{lat:32.75,lng:-117.2+4*.00107}).distance>390);});
 test('another street, or OSM sidewalk tags, are left alone',()=>{const other={...street,tags:{highway:'residential',name:'Catalina Boulevard'}},tagged={...street,tags:{...street.tags,sidewalk:'separate'}};
   for(const w of [other,tagged]){const els=[...nodes,w];assert.equal(markMissingSidewalks(els,parseSegments(city)),els);}});
-test('the list downloads once, is kept on the server, and a failure never blocks routing',async()=>{let calls=0;const db=new DatabaseSync(':memory:');
+test('the list downloads once, is kept on the server, and a failure never blocks routing',async t=>{
+  const warn=t.mock.method(console,'warn',()=>{});let calls=0;const db=new DatabaseSync(':memory:');
   const ok=new MissingSidewalks(db,{fetch:async()=>{calls++;return {ok:true,json:async()=>city};}});
   assert.deepEqual(await ok.current(),[]);await ok.loading;assert.equal((await ok.current()).length,1);assert.equal(calls,1);
   assert.equal((await new MissingSidewalks(db,{fetch:async()=>{throw Error('offline');}}).current()).length,1);
   const down=new MissingSidewalks(new DatabaseSync(':memory:'),{fetch:async()=>{throw Error('offline');}});const els=[...nodes,street];
-  assert.equal(await down.mark(els),els);});
+  assert.equal(await down.mark(els),els);await down.loading;
+  assert.match(warn.mock.calls[0].arguments[0],/not refreshed/);});
 import {parseDetected,addDetected} from '../lib/detected.mjs';
 import {walkCost} from '../public/routing.js';
 test('AI-detected sidewalks join the walking graph at their ends and are mildly preferred',()=>{
@@ -162,12 +164,14 @@ test('a join never crosses a ground railway or freeway',()=>{
   const bridge=[{...rail[0],bridge:true}];
   assert.ok(detectedWays(addDetected(els,[lineAt([10,12],[290,12])],AREA,bridge)).length>0,'a rail bridge overhead is no barrier');});
 
-test('the detected file reloads on any change, and a damaged file keeps the last good copy',()=>{
+test('the detected file reloads on any change, and a damaged file keeps the last good copy',t=>{
+  const warn=t.mock.method(console,'warn',()=>{});
   const dir=mkdtempSync(join(tmpdir(),'rc-detected-')),file=join(dir,'d.geojson');
   const fc=n=>JSON.stringify({features:Array.from({length:n},(_,i)=>({properties:{status:'new'},geometry:{type:'LineString',coordinates:[[-117.2,32.75+i*.001],[-117.1999,32.75+i*.001]]}}))});
   const d=new DetectedSidewalks(file);assert.equal(d.current().length,0,'no file');
   writeFileSync(file,fc(1));assert.equal(d.current().length,1);
-  const warn=console.warn;console.warn=()=>{};try{writeFileSync(file,'{"features":[');assert.equal(d.current().length,1,'half-written: previous copy kept');}finally{console.warn=warn;}
+  writeFileSync(file,'{"features":[');assert.equal(d.current().length,1,'half-written: previous copy kept');
+  assert.match(warn.mock.calls[0].arguments[0],/keeping the previous copy/);
   const T=1700000000;utimesSync(file,T,T);d.current();const before=statSync(file).mtimeMs;
   writeFileSync(file,fc(2)+' '.repeat(Math.max(0,fs0(file)-fc(2).length)));utimesSync(file,T,T);assert.equal(statSync(file).mtimeMs,before);
   assert.equal(d.current().length,2,'replaced with the same modification time: reloaded');});
@@ -175,7 +179,7 @@ const fs0=f=>statSync(f).size;
 
 test('simultaneous route requests share one sidewalk build',async()=>{
   let builds=0;const detected={lines:[1],current(){return this.lines;},add(els){builds++;return [...els];}};
-  const sidewalks={segments:[],async current(){return [];},async mark(els){await new Promise(r=>setTimeout(r,5));return els;}};
+  const sidewalks={segments:[],async current(){return [];},async mark(els){await new Promise(setImmediate);return els;}};
   const nets=new Networks(new DatabaseSync(':memory:'),{detected,sidewalks});const net={elements:[],bounds:AREA,structures:[]};
   const [a,b]=await Promise.all([nets.withSidewalks(net),nets.withSidewalks(net)]);
   assert.equal(builds,1);assert.equal(a,b);});
@@ -188,7 +192,7 @@ test('a trail server answer that is not a map area falls back to the next provid
     assert.equal(asked.length,2);assert.match(net.provider,/OpenStreetMap map API/);assert.ok(net.elements.some(e=>e.type==='way'));}
   finally{globalThis.fetch=real;}});
 
-test('City list: the street type must match, a damaged or empty saved copy is downloaded again, and a collapsed answer is not trusted',async()=>{
+test('the city list matches street types and rejects damaged, empty or incomplete replacements',async()=>{
   const court={...street,tags:{highway:'residential',name:'Voltaire Court'}};
   assert.equal(markMissingSidewalks([...nodes,court],parseSegments(city)).filter(e=>e.tags?.sidewalk).length,0,'VOLTAIRE ST does not mark Voltaire Court');
   assert.equal(parseSegments({features:[null,{properties:{rd20full:'A ST'},geometry:{type:'LineString'}},...city.features]}).length,1,'malformed features skipped');
@@ -204,7 +208,7 @@ test('City list: the street type must match, a damaged or empty saved copy is do
     await shrink.refresh();assert.equal(shrink.segments.length,4,'a list that lost more than half is not trusted');}
   finally{console.warn=warn;}});
 
-test('review follow-ups: a detected line crossing a railway is left out; bridge points from the structures; budgets and padding',()=>{
+test('detected sidewalks respect railway crossings, bridge points and area limits',()=>{
   // Two roads 40 m apart, linked by a street at x=110; a railway between them at y=20; a detection from road to road at x=100.
   const els=[at(1,0,0),at(2,200,0),at(3,0,40),at(4,200,40),at(5,110,0),at(6,110,40),
     {type:'way',id:1,nodes:[1,5,2],tags:{highway:'residential'}},{type:'way',id:2,nodes:[3,6,4],tags:{highway:'residential'}},{type:'way',id:3,nodes:[5,6],tags:{highway:'residential'}}];
@@ -225,7 +229,7 @@ test('review follow-ups: a detected line crossing a railway is left out; bridge 
   const k=1/(111320*Math.cos(80*Math.PI/180)),n80=[{type:'node',id:1,lat:80,lon:0},{type:'node',id:2,lat:80.002,lon:0},{type:'way',id:1,nodes:[1,2],tags:{highway:'residential'}}];
   assert.ok(detectedWays(addDetected(n80,[[{lat:80.0001,lng:8*k},{lat:80.0019,lng:8*k}]],{south:79.9,north:80.1,west:-1,east:1})).length>0);});
 
-test('review follow-ups: Overpass areas keep node tags, and a smaller City list is believed when it comes twice',async()=>{
+test('Overpass keeps node tags and a smaller city list needs two matching downloads',async()=>{
   const real=globalThis.fetch,env=process.env.OVERPASS_URL;let sent='';
   process.env.OVERPASS_URL='http://overpass.test/api';globalThis.fetch=async(url,o)=>{sent=String(o?.body||'');return {ok:true,status:200,text:async()=>JSON.stringify({elements:[{type:'node',id:1,lat:32.75,lon:-117.2,tags:{barrier:'gate',foot:'no'}}]})};};
   try{const net=await new Networks(new DatabaseSync(':memory:')).get([{lat:32.75,lng:-117.2}]);

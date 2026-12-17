@@ -16,7 +16,7 @@ test('tile requests ask the newest-first NAIP mosaic for a WebP tile',()=>{
 });
 
 test('tiles are fetched once, cached, and shared by concurrent requests; the mosaic is registered once',async()=>{
-  const f=fake(async()=>{await new Promise(r=>setTimeout(r,15));return image(webp);}),im=new Imagery(new DatabaseSync(':memory:'),{fetcher:f.fetcher});
+  const f=fake(async()=>{await new Promise(setImmediate);return image(webp);}),im=new Imagery(new DatabaseSync(':memory:'),{fetcher:f.fetcher});
   const [a,b]=await Promise.all([im.tile(16,1,2),im.tile(16,1,2)]);
   assert.equal(f.calls.tiles,1);assert.equal(a.type,'image/webp');assert.deepEqual(a.body,b.body);
   await im.tile(16,1,3);assert.equal(f.calls.register,1);
@@ -46,15 +46,15 @@ test('zoom and tile numbers outside the served range are refused',async()=>{
 });
 
 test('at most `concurrency` upstream requests run at once, and past its size budget the store drops the least used',async()=>{
-  let active=0,peak=0;const db=new DatabaseSync(':memory:'),im=new Imagery(db,{budget:webp.length*3,concurrency:2,fetcher:fake(async()=>{active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,10));active--;return image(webp);}).fetcher});
+  let active=0,peak=0;const db=new DatabaseSync(':memory:'),im=new Imagery(db,{budget:webp.length*3,concurrency:2,fetcher:fake(async()=>{active++;peak=Math.max(peak,active);await new Promise(setImmediate);active--;return image(webp);}).fetcher});
   await Promise.all([0,1,2,3,4,5].map(i=>im.tile(15,i,0)));assert.equal(peak,2);
   assert.ok(db.prepare('SELECT COUNT(*) n FROM naip_tiles').get().n<=3);
 });
 
 test('past the queue limit, imagery requests are refused with 503 instead of piling up',async()=>{
-  let release;const gate=new Promise(r=>{release=r;});
-  const im=new Imagery(new DatabaseSync(':memory:'),{concurrency:1,maxWaiting:1,fetcher:fake(async()=>{await gate;return image(webp);}).fetcher});
-  const a=im.tile(15,1,0),b=im.tile(15,2,0);await new Promise(r=>setTimeout(r,10));
+  const gate=Promise.withResolvers(),started=Promise.withResolvers();
+  const im=new Imagery(new DatabaseSync(':memory:'),{concurrency:1,maxWaiting:1,fetcher:fake(async()=>{started.resolve();await gate.promise;return image(webp);}).fetcher});
+  const a=im.tile(15,1,0),b=im.tile(15,2,0);await started.promise;
   await assert.rejects(im.tile(15,3,0),e=>e.status===503);
-  release();assert.equal((await a).type,'image/webp');assert.equal((await b).type,'image/webp');
+  gate.resolve();assert.equal((await a).type,'image/webp');assert.equal((await b).type,'image/webp');
 });

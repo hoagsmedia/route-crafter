@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {TileStore,MONTH} from '../lib/tilecache.mjs';
+import {TileStore,MONTH,prepareMapCache} from '../lib/tilecache.mjs';
 
 const tile=n=>Buffer.alloc(n,1);
 
@@ -47,4 +47,51 @@ test('empty results consume budget, including negative results kept before the u
   for(let i=0;i<10;i++)store.put('empty'+i,Buffer.alloc(0));
   assert.ok(db.prepare('SELECT count(*) AS n FROM tiles').get().n<=2);
   db.exec('UPDATE tiles SET size=0');assert.ok(new TileStore(db,'tiles').bytes>0);db.close();
+});
+
+test('the file-backed map cache limits its WAL and uses NORMAL commits',async t=>{
+  const {mkdtempSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os');
+  const dir=mkdtempSync(tmpdir()+'/map-cache-'),db=new DatabaseSync(dir+'/cache.sqlite');
+  t.after(()=>{db.close();rmSync(dir,{recursive:true});});
+  prepareMapCache(db,dir);
+  for(const [name,value] of Object.entries({journal_mode:'wal',synchronous:1,journal_size_limit:67108864,busy_timeout:2000}))
+    assert.equal(Object.values(db.prepare('PRAGMA '+name).get())[0],value);
+});
+
+test('one trim drains across ticks, counting concurrent puts and committed drops exactly',async()=>{
+  const db=new DatabaseSync(':memory:'),store=new TileStore(db,'tiles',{budget:Infinity});
+  for(let i=0;i<6000;i++)store.put(String(i),tile(10));
+  store.get('1');store.budget=10000;store.trim();
+  assert.equal(store.bytes,58000);assert.equal(store.stats.dropped,200);
+  store.put('extra',tile(10));assert.equal(store.bytes,58010);
+  await store.waitForDrain();
+  assert.equal(store.bytes,9500);assert.equal(store.bytes,db.prepare('SELECT sum(size) n FROM tiles').get().n);
+  const {maxCommitMs,...counts}=store.stats;assert.ok(maxCommitMs>0);
+  assert.deepEqual(counts,{written:6001,writtenBytes:60010,dropped:5051,droppedBytes:50510,flushes:1});
+  db.close();
+});
+
+test('a read between eviction batches protects the next oldest tile',async()=>{
+  let now=0;
+  const db=new DatabaseSync(':memory:'),store=new TileStore(db,'tiles',{budget:Infinity,now:()=>++now});
+  for(let i=0;i<221;i++)store.put(String(i),tile(1));
+  store.budget=20;store.trim();
+  assert.equal(store.stats.dropped,200);
+  assert.ok(store.get('200'));
+  await store.waitForDrain();
+  assert.equal(store.bytes,19);
+  assert.equal(db.prepare('SELECT key FROM tiles ORDER BY used DESC LIMIT 1').get().key,'200');
+  assert.equal(store.get('202'),null);
+  db.close();
+});
+
+test('minute reports reset even when quiet and include only aggregate store activity',()=>{
+  const store=new TileStore(new DatabaseSync(':memory:'),'tiles'),lines=[],report=()=>store.report(line=>lines.push(line));
+  const limit=8*2**20;
+  Object.assign(store.stats,{writtenBytes:limit,droppedBytes:limit,maxCommitMs:100});report();
+  assert.equal(lines.length,0);assert.equal(store.stats.writtenBytes,0);
+  for(const change of [{writtenBytes:limit+1},{droppedBytes:limit+1},{maxCommitMs:101}]){
+    Object.assign(store.stats,change);report();report();
+  }
+  assert.equal(lines.length,3);assert.ok(lines.every(line=>line.startsWith('tiles ')));
 });

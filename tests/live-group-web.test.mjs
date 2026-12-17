@@ -1,14 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {classify,catchUp,clockOffset,toLocal,pauseStart,resumeEnd,positionGate,vitalsFrom,initials,hikeElapsed,behindLead,alongRoute,vitalsFresh,joinToken,joinPauseAt,groupMayResume,signalBaseline,clusterPoints,spiderOffsets,separationAlerts,separationOf,autoSweep,countdownChoice,nextSunset,nextClockTime,reachability,positionsUnverified,memberRecorder,clearMatches,fixAge,applyAck,seenBy,recorderReport,sameIncident,sendableFixAt,replaySteps,insertInterval,pendingLeave,LEAVE_KEY,putLeave,dropLeave,readLeaves,signalOrder,classifySignal,SOS_ENABLED,positionOrder,senderPhase} from '../public/live-group-core.js';
+import {groupCapacity,classify,catchUp,clockOffset,toLocal,pauseStart,resumeEnd,positionGate,vitalsFrom,initials,hikeElapsed,behindLead,alongRoute,vitalsFresh,joinToken,joinPauseAt,groupMayResume,signalBaseline,clusterPoints,spiderOffsets,separationAlerts,separationOf,autoSweep,countdownChoice,nextSunset,nextClockTime,reachability,positionsUnverified,memberRecorder,clearMatches,fixAge,applyAck,seenBy,recorderReport,sameIncident,sendableFixAt,replaySteps,insertInterval,pendingLeave,LEAVE_KEY,putLeave,dropLeave,readLeaves,signalOrder,classifySignal,SOS_ENABLED,positionOrder,senderPhase} from '../public/live-group-core.js';
 import {qrMatrix,qrCodewords,rsDivisor,rsRemainder,formatBits,functionModules,dataOrder,maskAt} from '../public/qr.js';
-import {trackSegments,trackDistance,walkedSegments,activityStats,distance} from '../public/geo.js';
-import {playbackTimeline} from '../public/playback.js';
+import {trackSegments,trackDistance,walkedSegments,distance} from '../public/geo.js';
 import {recordedSegments} from '../public/bridge.js';
 import {pointMenuRow} from '../public/point-menu.js';
 
 // ---- commands in seq order ----
-test('commands apply once, in seq order; a gap asks for a refetch',()=>{
+test('commands apply once in order and a gap triggers a fresh request',()=>{
   assert.equal(classify(3,{seq:4}),'apply');
   assert.equal(classify(3,{seq:3}),'drop');
   assert.equal(classify(3,{seq:1}),'drop');
@@ -38,7 +37,7 @@ test('a group resume ends only a pause the group started',()=>{
   assert.ok(!groupMayResume({from:'2026-11-23T10:00:00Z',to:'2026-11-23T10:05:00Z',group:true}),'already over');
   assert.ok(!groupMayResume(undefined));
 });
-test('join codes: a bare token, or a join link from this server only',()=>{
+test('group joins accept bare tokens and links from the current server',()=>{
   const tok='ab'.repeat(32),origin='https://trails.example.org';
   assert.equal(joinToken(tok,origin),tok);
   assert.equal(joinToken(`  ${tok}\n`,origin),tok);
@@ -82,30 +81,8 @@ test('a group pause that arrived late keeps its points but does not count them a
   assert.ok(Math.abs(trackDistance(points.slice(0,5),[{from:at(30)}])-distance(points.slice(0,3)))<1e-6);
 });
 
-// ---- trackSegments: a pause's end starts a segment, inner fixes are not walked ----
-test('trackSegments: unchanged without pauses, or for a pause with no fixes inside it',()=>{
-  const at=min=>new Date(Date.UTC(2026,10,14,8,0)+min*60000).toISOString();
-  const points=[0,1,2,10,11,12].map((m,i)=>({lat:37.70+i*0.001,lng:-119.6,time:at(m),altitude:100+i*5}));
-  assert.deepEqual(trackSegments(points,[]),[points]);
-  assert.deepEqual(trackSegments(points,undefined),[points]);
-  assert.equal(trackDistance(points,[]),distance(points));
-  const pauses=[{from:at(2.5),to:at(9.5)}];
-  assert.deepEqual(trackSegments(points,pauses).map(s=>s.length),[3,3]);
-  assert.equal(trackDistance(points,pauses),distance(points.slice(0,3))+distance(points.slice(3)));
-  // A pause ending exactly on a fix: that fix is walked again (it is not strictly inside).
-  assert.deepEqual(trackSegments(points,[{from:at(2.5),to:at(10)}]).map(s=>s.length),[3,3]);
-  // Fixes inside a pause make a segment of their own and leave distance, climb and playback alone.
-  const inner=[...points.slice(0,3),{lat:38,lng:-119,time:at(5),altitude:900},...points.slice(3)];
-  assert.deepEqual(trackSegments(inner,pauses).map(s=>s.length),[3,1,3]);
-  assert.equal(trackDistance(inner,pauses),trackDistance(points,pauses));
-  const end=at(12);
-  assert.equal(activityStats({points:inner,pauses,startedAt:at(0),endedAt:end}).climb,activityStats({points,pauses,startedAt:at(0),endedAt:end}).climb);
-  const a=playbackTimeline(inner,pauses),b=playbackTimeline(points,pauses);
-  assert.equal(a.length,b.length);assert.equal(a.total,b.total);assert.equal(a.times.length,inner.length);
-});
-
 // ---- positions ----
-test('positions go at most every 5 s; a refused one is dropped, not retried early',()=>{
+test('positions send at most every five seconds even after a refusal',()=>{
   const g=positionGate(5000);let sent=[];
   const tryPost=(now,refused=false)=>{if(!g.ready(now))return;g.sent(now);if(!refused)sent.push(now);};
   tryPost(0);tryPost(1000);tryPost(4999);tryPost(5000,true);tryPost(6000);tryPost(9999);tryPost(10000);
@@ -130,7 +107,7 @@ test('initials, vitals freshness and the group clock',()=>{
   assert.equal(hikeElapsed({state:'paused',startedAt:now-600000,pausedAt:now-100000,pausedMs:0},now),500000);
   assert.equal(hikeElapsed({state:'idle',startedAt:null},now),0);
 });
-test('behind the lead: along the route when both are on it, else in a straight line',()=>{
+test('distance behind the lead follows the route when both members are on it',()=>{
   const route=[0,1,2,3,4].map(i=>({lat:37.70+i*0.01,lng:-119.6}));// ~4.4 km north
   const me={lat:37.71,lng:-119.6},lead={lat:37.73,lng:-119.6};
   const b=behindLead(route,me,lead);assert.ok(b.along);assert.ok(Math.abs(b.metres-distance([me,lead]))<5);
@@ -184,7 +161,7 @@ test('QR codes decode back to the join link, from version 1 to 10',()=>{
 });
 
 // ---- batch 2: guide and safety ----
-test('signals: a hello sets the baseline (even lower, after a restart); other snapshots only move it forward',()=>{
+test('only a new connection can lower the signal baseline after a restart',()=>{
   assert.equal(signalBaseline(7,2,true),2,'the server restarted: its counter began again');
   assert.equal(signalBaseline(7,9,false),9);
   assert.equal(signalBaseline(7,7,false),7);
@@ -195,7 +172,7 @@ test('signals: a hello sets the baseline (even lower, after a restart); other sn
   for(const s of [{seq:1},{seq:2},{seq:3},{seq:3},{seq:5}]){const c=classify(seq,s);if(c==='apply'){seq=s.seq;done.push(s.seq);}else if(c==='gap')done.push('gap');}
   assert.deepEqual(done,[3,'gap']);
 });
-test('pucks within 25 px share a bubble; an SOS never hides in one; spread offsets are 44 px targets apart',()=>{
+test('nearby markers cluster without hiding an SOS or crowding tap targets',()=>{
   const c=clusterPoints([{id:'a',x:0,y:0},{id:'b',x:20,y:0},{id:'c',x:24,y:7},{id:'d',x:100,y:100},{id:'e',x:10,y:10,alone:true}],25);
   assert.deepEqual(c.map(x=>x.ids),[['a','b','c'],['d'],['e']]);
   assert.ok(Math.abs(c[0].x-44/3)<1e-9&&Math.abs(c[0].y-7/3)<1e-9,'the bubble sits in the middle');
@@ -205,7 +182,7 @@ test('pucks within 25 px share a bubble; an SOS never hides in one; spread offse
     for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)assert.ok(Math.hypot(o[i].dx-o[j].dx,o[i].dy-o[j].dy)>=44,`${n}: ${i} and ${j} far enough apart`);}
   assert.deepEqual(spiderOffsets(2)[0],{dx:0,dy:-40},'the first one goes on top');
 });
-test('separation: surely over the threshold behind the lead, along the route, at most once per member per 5 min',()=>{
+test('a member far behind the lead triggers at most one warning every five minutes',()=>{
   const route=[0,1,2,3,4].map(i=>({lat:37.70+i*0.01,lng:-119.6})),seen=1e9,at=(lat,accuracy=10)=>({lat,lng:-119.6,accuracy});
   const members=[{login:'lead',name:'Lead',lastSeen:seen,position:at(37.74)},{login:'a',name:'Alex',lastSeen:seen,position:at(37.737)},
     {login:'b',name:'Bo',lastSeen:seen,position:at(37.70)},{login:'c',name:'Cy',lastSeen:null,position:null},{login:'d',name:'Di',lastSeen:seen,position:at(37.70)},
@@ -225,7 +202,7 @@ test('separation: surely over the threshold behind the lead, along the route, at
   assert.equal(autoSweep(members,route,'lead'),'b','auto sweep: last along the route (first of the tied)');
   assert.equal(autoSweep(members,route,'c'),null);
 });
-test('countdown chip: turnaround or sunset, whichever is first; amber under 30 min, red under 10, then past',()=>{
+test('the countdown warns as the earlier of turnaround and sunset approaches',()=>{
   const now=1e12,min=60000;
   assert.equal(countdownChoice({turnaround:NaN,sunset:NaN,now}),null);
   assert.deepEqual(countdownChoice({turnaround:now+90*min,sunset:now+60*min,now}),{kind:'sunset',at:now+60*min,left:60*min,level:'ok'});
@@ -249,7 +226,7 @@ test('sunset matches SunCalc; the turnaround time is the next hh:mm within 24 h'
   assert.equal(nextClockTime('10:00',now),new Date(2026,10,24,10,0).getTime());
   assert.equal(nextClockTime('25:00',now),null);assert.equal(nextClockTime('',now),null);
 });
-test('offline footer: reachable count, oldest sync, and positions unverified',()=>{
+test('the offline footer shows reachable members, oldest sync and unverified positions',()=>{
   const now=1e9,m=(login,age)=>({login,lastSeen:age==null?null:now-age});
   const r=reachability([m('me',0),m('a',10000),m('b',200000),m('c',null)],'me',now,120000);
   assert.deepEqual(r,{reachable:1,total:3,stale:['b'],oldest:200000});
@@ -259,7 +236,7 @@ test('offline footer: reachable count, oldest sync, and positions unverified',()
   assert.ok(!positionsUnverified({streamDown:false,reach:reachability([m('c',null)],'me',now)}));
 });
 
-test('member recorder: as reported, else unconfirmed (never guessed from the group); clears bind to a seq; fix age',()=>{
+test('the recorder state comes from the member and clears target a specific signal',()=>{
   const now=1e9;
   assert.equal(memberRecorder({lastSeen:now-1000},now),'unconfirmed','a recent position is not proof of recording');
   assert.equal(memberRecorder({lastSeen:now-1000,recorder:'running'},now),'recording');
@@ -276,7 +253,7 @@ test('member recorder: as reported, else unconfirmed (never guessed from the gro
   assert.equal(fixAge(null,now),'last known position (time unknown)');
 });
 
-test('SOS acknowledgements bind to that SOS, once per person; positions report this recorder’s state',()=>{
+test('each person acknowledges a specific SOS once and reports their own recorder state',()=>{
   const sos={seq:7,login:'jo',ackedBy:[]};
   assert.equal(seenBy(sos),'Not seen by anyone yet.');
   assert.ok(applyAck(sos,{type:'sos-ack',login:'jo',sos:7,ackedBy:'al',ackedByName:'Alex'}));
@@ -292,14 +269,14 @@ test('SOS acknowledgements bind to that SOS, once per person; positions report t
 });
 
 // ---- batch 2 review fixes ----
-test('the map point menu opens with no route to edit and nothing added (regression: the row was 0)',()=>{
+test('the map point menu opens with no route to edit and nothing added',()=>{
   const fake=()=>({kids:[],append(...k){this.kids.push(...k);}});
   assert.equal(pointMenuRow([null],fake),null,'no waypoint action, no regroup: no row, and nothing throws');
   assert.equal(pointMenuRow([],fake),null);
   assert.deepEqual(pointMenuRow([null,'regroup'],fake).kids,['regroup']);
   assert.deepEqual(pointMenuRow(['waypoint','regroup'],fake).kids,['waypoint','regroup']);
 });
-test('clears and acks name the incident id (seq on an older server); a fix time is only ever the fix’s own',()=>{
+test('clears and acknowledgements identify the incident and preserve the original fix time',()=>{
   const sos={id:'a'.repeat(32),seq:3,ackedBy:[]};
   assert.ok(sameIncident(sos,'a'.repeat(32),99),'the id decides: seq starts again after a restart');
   assert.ok(!sameIncident(sos,'b'.repeat(32),3),'same seq, another incident');
@@ -326,7 +303,7 @@ test('missed pause and resume replay as one completed interval, added to the pau
   assert.deepEqual(insertInterval([{from:T(5)}],{from:ms(10),to:ms(20)},{startedAt:start,now}),[{from:T(5)}],'inside an open pause: nothing to add');
   assert.deepEqual(insertInterval([],{from:ms(100),to:ms(200)},{startedAt:start,now}),[{from:T(100),to:T(120)}],'never past now');
 });
-test('pending leaves: one per (origin, login), only for a known login; older entries migrate or are dropped unsent',()=>{
+test('pending departures stay separate by server and account during migration',()=>{
   const store=new Map(),storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
   assert.equal(pendingLeave(storage,'https://a','jo'),null);
   assert.ok(putLeave(storage,'https://a','jo','g1'));assert.ok(putLeave(storage,'https://a','al','g2'));
@@ -351,7 +328,7 @@ test('a legacy leave survives storage filling up during migration and is retried
   assert.equal(pendingLeave(storage,'https://a','bo')?.id,'g');assert.ok(!store.has(LEAVE_KEY));
   dropLeave(storage,'https://a','bo','g');assert.equal(pendingLeave(storage,'https://a','bo'),null);
 });
-test('signals order by (epoch, signalSeq): an older boot never overrides a newer one',()=>{
+test('an earlier server epoch cannot override newer signals',()=>{
   assert.deepEqual(signalOrder({epoch:3,seq:9},{epoch:4,signalSeq:1},false),{epoch:4,seq:1},'a newer boot replaces everything');
   assert.equal(signalOrder({epoch:4,seq:1},{epoch:3,signalSeq:9},true),null,'a hello from the old boot too');
   assert.equal(signalOrder({epoch:4,seq:5},{epoch:4,signalSeq:3},false),null);
@@ -380,4 +357,11 @@ test('the sender’s own SOS follows the snapshot, by incident id',()=>{
   assert.equal(senderPhase('handing',null,{id}),'received');
   assert.equal(senderPhase('unconfirmed',null,undefined),'drop');
   assert.equal(senderPhase('waiting',null,undefined),'waiting');
+});
+
+test('member and open invitation limits are independent',()=>{
+  const capacity=(members,invites)=>groupCapacity({members:Array(members),invites:Array(invites)});
+  assert.deepEqual(capacity(29,29),{memberReason:'',inviteReason:''});
+  assert.equal(capacity(29,30).memberReason,'');assert.match(capacity(29,30).inviteReason,/invitation/);
+  assert.match(capacity(30,0).memberReason,/30 members/);assert.match(capacity(30,0).inviteReason,/30 members/);
 });

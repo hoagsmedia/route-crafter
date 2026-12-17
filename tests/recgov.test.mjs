@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {RecGov} from '../lib/recgov.mjs';
 
 const feature=(lng,lat,props)=>({type:'Feature',geometry:lng==null?null:{type:'Point',coordinates:[lng,lat]},properties:props});
-test('Recreation.gov places: within the view, located only, refused when zoomed out, reread when the file changes',()=>{
+test('Recreation.gov reloads changed files and returns located places within a bounded view',()=>{
   const dir=mkdtempSync(join(tmpdir(),'recgov-')),file=join(dir,'trails.geojson');
   try{
     const missing=new RecGov(join(dir,'none.geojson'));assert.equal(missing.within([-120,37,-119,38]).available,false);
@@ -32,7 +32,7 @@ test('Recreation.gov places: within the view, located only, refused when zoomed 
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('Recreation.gov: the 400-place limit counts only the kinds asked for',()=>{
+test('the 400-place limit counts only requested kinds',()=>{
   const dir=mkdtempSync(join(tmpdir(),'recgov-')),file=join(dir,'trails.geojson');
   try{
     const feats=[...Array.from({length:400},(_,i)=>feature(-119.5+i*1e-4,37.7,{kind:'facility',id:String(i),name:'F'+i})),
@@ -47,14 +47,14 @@ test('Recreation.gov: the 400-place limit counts only the kinds asked for',()=>{
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
-test('Recreation.gov: missing, blank or out-of-range map areas are refused, not read as 0',()=>{
+test('missing, blank and out-of-range map areas are rejected',()=>{
   const r=new RecGov('/nonexistent/trails.geojson');
   for(const b of [[null,null,'1','1'],['','-1','1','1'],['-1','-1',null,'1'],['179','93','180','94'],[-181,10,-180,11],[' ','1','2','3']])
     assert.throws(()=>r.within(b),/Invalid/,JSON.stringify(b));
   assert.equal(r.within(['-120','37','-119','38']).available,false);
 });
 
-test('Recreation.gov: one malformed record is skipped, a damaged file keeps the last good copy and is not reread each request',()=>{
+test('malformed records are skipped and damaged files retain the last valid index',()=>{
   const dir=mkdtempSync(join(tmpdir(),'recgov-')),file=join(dir,'trails.geojson');
   try{
     writeFileSync(file,JSON.stringify({type:'FeatureCollection',features:[

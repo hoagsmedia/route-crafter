@@ -37,7 +37,7 @@ test('a calculated leg keeps where it is rough, past a straight start to a far t
   assert.equal(doc([[3,9]]).routing.legs[0].rough,undefined);assert.equal(doc('x').routing.legs[0].rough,undefined);
 });
 
-test('waypoints on the way guide a tap: nearest first, never one already on the route or far out of the way',()=>{
+test('taps use nearby waypoints in order and exclude detours and points already on the route',()=>{
   const route=[{lat:37,lng:-119},{lat:37.01,lng:-119}],from=route.at(-1),to={lat:37.05,lng:-119};
   const w=(name,lat,lng)=>({lat,lng,name});
   const cps=[w('Lake',37.04,-119.005),w('Camp',37.02,-119.004),w('On route',37.005,-119),w('Far away',37.02,-118.9),w('At the tap',37.05,-119)];
@@ -50,7 +50,7 @@ test('waypoints on the way guide a tap: nearest first, never one already on the 
 // ---- Opus 5 review of the guidance ----
 const east=(m,north=0)=>({lat:37+north/111320,lng:-119+m/(111320*Math.cos(37*Math.PI/180))});
 const names=(list,cps)=>list.map(p=>cps.find(c=>Math.abs(c.lat-p.lat)<1e-9&&Math.abs(c.lng-p.lng)<1e-9)?.name);
-test('guidance: no zigzag, nothing behind you, nothing far to the side of a short tap',()=>{
+test('short taps avoid zigzags and exclude waypoints behind or far to the side',()=>{
   const cps=[{...east(300),name:'300'},{...east(900),name:'900'},{...east(-400),name:'-400'}];
   assert.deepEqual(names(viaWaypoints([],cps,east(0),east(1000)),cps),['300','900'],'in order along the way; the one behind is left');
   assert.deepEqual(viaWaypoints([],[{...east(50,1400),name:'aside'}],east(0),east(100)),[],'a 100 m tap does not reach 1.4 km to the side');
@@ -61,7 +61,7 @@ test('guidance: no zigzag, nothing behind you, nothing far to the side of a shor
   // Someone's own line counts as drawn: a waypoint on it is not pulled into yours.
   assert.deepEqual(viaWaypoints([[east(400,-100),east(400,100)]],[{...east(400),name:'on their line'}],east(0),east(1000)),[]);
 });
-test('guidance: Cottonwood Lakes to the Whitney summit goes by Crabtree, then Guitar Lake (the trail swings west, past the summit line)',()=>{
+test('the Cottonwood Lakes route to Whitney passes Crabtree before Guitar Lake',()=>{
   const cps=[{lat:36.573,lng:-118.3194,name:'Guitar Lake'},{lat:36.5586,lng:-118.36,name:'Crabtree Meadow'}];
   assert.deepEqual(names(viaWaypoints([],cps,{lat:36.4876,lng:-118.2065},{lat:36.5785,lng:-118.2923}),cps),['Crabtree Meadow','Guitar Lake']);
 });

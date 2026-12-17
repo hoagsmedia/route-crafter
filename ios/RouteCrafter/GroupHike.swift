@@ -48,7 +48,7 @@ import UserNotifications
     private var membershipVerified = false
 
     // ---- The group this person is in (the planner says so: groupJoined / groupLeft), kept across restarts ----
-    /// Bound to the server origin and Tailscale login that joined: after a switch of either, nothing is posted, polled
+    /// Bound to the deployment and library login that joined: after a switch of either, nothing is posted, polled
     /// or sent for it until that server's planner confirms the membership again (groupJoined).
     struct Joined: Codable, Equatable { var id: String; var shareVitals: Bool; var members: Int?; var account: String?; var origin: String? }
     private static let joinedKey = "liveGroupJoined"
@@ -82,10 +82,10 @@ import UserNotifications
                          account: store.account, origin: store.serverOrigin))
         membershipVerified = true
     }
-    /// The group as this phone may use it now: joined on this same server origin with the login Tailscale is signed in
+    /// The group as this phone may use it now: joined on this same deployment with the login the phone is signed in
     /// as, and not being left. `origin` goes with every request so a server switch in between sends nothing.
     private func usable(_ store: Store) -> (group: Joined, path: String, origin: String)? {
-        guard let group = joined, let origin = group.origin, origin == store.serverOrigin, group.account == store.account,
+        guard let group = joined, let origin = group.origin, store.matchesDeployment(origin), group.account == store.account,
               Self.validID(group.id), pendingLeave?.id != group.id else { return nil }
         return (group, "live-groups/\(group.id)", origin)
     }
@@ -673,7 +673,7 @@ import UserNotifications
     private func deliverSOS(store: Store) async {
         defer { delivery = nil }
         var wait = 3.0
-        while var pending = pendingSOSList.first(where: { $0.origin == store.serverOrigin && $0.account == store.account }), !Task.isCancelled {
+        while var pending = pendingSOSList.first(where: { store.matchesDeployment($0.origin) && $0.account == store.account }), !Task.isCancelled {
             let shown = pending.group == joined?.id
             // A long retry: a fix now too old for the server goes as a last-known position, and says so.
             if let ms = pending.fixAt, (Date().timeIntervalSince1970 + clockOffset) * 1000 - ms > 9 * 60_000 {
@@ -789,7 +789,7 @@ import UserNotifications
     }
     private func retryLeave(store: Store, announce: Bool) async {
         guard let pending = pendingLeave, !leaving else { return }
-        guard pending.origin == store.serverOrigin, pending.account == store.account else { return }  // only on that server, as that login
+        guard store.matchesDeployment(pending.origin), pending.account == store.account else { return }  // only on that server, as that login
         leaving = true; defer { leaving = false }
         let answer = await store.groupJSON("live-groups/\(pending.id)/leave", body: [:], origin: pending.origin, account: pending.account)
         guard pendingLeave == pending else { return }

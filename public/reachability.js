@@ -21,6 +21,28 @@ export async function serverFetch(input,options){
   finally{clearTimeout(slow);}
 }
 
+export function googleSignIn(body,beforeLeaving,notice){
+  if(body?.signIn!=='/welcome')return false;
+  const welcome='/welcome?return='+encodeURIComponent(location.pathname+location.search+location.hash);
+  const native=window.webkit?.messageHandlers?.routecrafter;
+  function leave(){
+    if(native)native.postMessage({type:'googleSessionEnded'});
+    else location.replace(welcome);
+  }
+  if(beforeLeaving?.()!==false)leave();
+  else if(notice&&!notice.querySelector('a')){
+    const link=document.createElement('a');
+    link.href=welcome;link.textContent='Sign in';
+    link.onclick=event=>{
+      event.preventDefault();
+      if(beforeLeaving()!==false||window.confirm('Storage is still full. Signing in will discard unsaved changes or recording data. Continue?'))leave();
+    };
+    notice.replaceChildren('Signed out. Storage full. ',link);
+    notice.hidden=false;
+  }
+  return true;
+}
+
 export function monitorServer(recovered){
   const banner=document.createElement('div');
   banner.id='server-banner';banner.hidden=true;
@@ -36,6 +58,7 @@ export function monitorServer(recovered){
   function message(){
     if(state==='offline')return savedAt?`You're offline. Showing saved maps and the forecast saved ${saved()}.`:"You're offline. Saved offline maps still work.";
     // A browser can't tell a weak signal from Tailscale being off (the iPhone app can, and says which): name both, signal first.
+    if(document.documentElement.dataset.auth==='google')return savedAt?`Can't reach your server. Forecast saved ${saved()}.`:"Can't reach your server. Saved offline maps still work.";
     return savedAt?`Can't reach your server. Showing saved maps and the forecast saved ${saved()}. Weak signal, or the server is unreachable.`:
       "Can't reach your server. Weak signal, or the server is unreachable. Saved offline maps still work.";
   }
@@ -43,6 +66,7 @@ export function monitorServer(recovered){
   const setText=()=>{const t=banner.querySelector('[role=status]');t.textContent=short();t.title=t.ariaLabel=message();};
   function short(){
     if(state==='offline')return savedAt?`Offline · forecast from ${saved()}`:'Offline · saved maps work';
+    if(document.documentElement.dataset.auth==='google')return 'No server connection';
     return 'No server · weak signal or unreachable';
   }
   // The iPhone app shows its own connection banner (this one stays hidden there); it is told about the saved forecast too.

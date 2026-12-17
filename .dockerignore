@@ -14,3 +14,10 @@ scripts
 examples
 *.md
 .env.example
+auth.env
+google.env
+google-members.txt
+session.secret
+proxy.secret
+.auth-*
+mapbox.token

@@ -44,7 +44,7 @@ test('a downloaded route map saves its walking network, one cell at a time, and 
   let running=0,most=0;
   t.mock.method(globalThis,'fetch',async url=>{
     if(url==='/api/elevation-weather/pack')return new Response(null,{status:503});
-    if(url.includes('/api/network-cell/')){running++;most=Math.max(most,running);await new Promise(r=>setTimeout(r,2));running--;
+    if(url.includes('/api/network-cell/')){running++;most=Math.max(most,running);await new Promise(setImmediate);running--;
       return Response.json(cellNetwork(...cellOf(url)));}
     return new Response(new Uint8Array(10),{headers:{'content-type':'image/png'}});
   });

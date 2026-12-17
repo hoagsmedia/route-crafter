@@ -156,6 +156,11 @@ import UIKit
             }
             return
         }
+        // A request to join opens Settings › Members.
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier, content.userInfo["open"] as? String == "members" {
+            await MainActor.run { NotificationCenter.default.post(name: MembersView.open, object: nil) }
+            return
+        }
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let link = response.notification.request.content.userInfo["permitBooking"] as? String,
               let url = Self.bookingURL(link, date: response.notification.request.content.userInfo["entryDate"] as? String) else { return }

@@ -10,7 +10,7 @@ function fake(){const asked=[];let fail=false;
     return {ok:true,status:200,json:async()=>url.includes('/permitcontent/')?content:feed};};
   return {asked,fetcher,fail:v=>{fail=v;}};}
 
-test('permit availability: entrances by code, days with a quota only, a whole month asked for',async()=>{
+test('monthly availability matches entrance codes and includes only days with quotas',async()=>{
   const f=fake(),a=new PermitAvailability({fetcher:f.fetcher,now:()=>Date.parse('2026-07-01T00:00:00Z')});
   const m=await a.month('233262','2026-07');
   assert.deepEqual(m.entrances.JM39,{name:'Cottonwood Lakes',days:{'2026-07-18':{remaining:3,total:8}}},'a no-quota day (900000) is left out');
@@ -19,7 +19,7 @@ test('permit availability: entrances by code, days with a quota only, a whole mo
   assert.ok(f.asked.some(u=>u.includes('/permitinyo/233262/availabilityv2?start_date=2026-07-01&end_date=2026-07-31')));
 });
 
-test('permit availability: one request per 15 minutes; errors back off and keep the last answer',async()=>{
+test('permit requests wait fifteen minutes between refreshes and retain the last answer on error',async()=>{
   let t=Date.parse('2026-07-01T00:00:00Z');const f=fake(),a=new PermitAvailability({fetcher:f.fetcher,now:()=>t});
   const first=await a.month('233262','2026-07');await a.month('233262','2026-07');
   assert.equal(f.asked.filter(u=>u.includes('availabilityv2')).length,1,'cached');
@@ -28,7 +28,7 @@ test('permit availability: one request per 15 minutes; errors back off and keep 
   assert.equal(await new PermitAvailability({fetcher:f.fetcher}).month('233262','2026-07'),null,'nothing to fall back on: null');
 });
 
-test('permit availability: only plain permit ids and months reach Recreation.gov',async()=>{
+test('only plain permit ids and months reach Recreation.gov',async()=>{
   const f=fake(),a=new PermitAvailability({fetcher:f.fetcher});
   for(const [p,m] of [['../x','2026-07'],['233262','2026-13'],['233262','2026-7'],['','2026-07']])assert.equal(await a.month(p,m),null);
   assert.equal(f.asked.length,0);
@@ -127,7 +127,7 @@ test('only an armed permit watch requests native notifications', async t => {
   assert.deepEqual(messages, [{type: 'permitWatch'}]);
 });
 
-test('next open dates: from today, across months, skipping full days, stopping at the limit; nothing when uncounted',async()=>{
+test('open dates span months and skip full days up to the search limit',async()=>{
   const {openDates}=await import('../public/permits.js');
   const months={'2026-12':{entrances:{}},'2027-01':{entrances:{JM23:{days:{'2027-01-05':{remaining:0,total:4}}}}},
     '2027-02':{entrances:{JM23:{days:{'2027-02-02':{remaining:3,total:4},'2027-02-01':{remaining:1,total:4},'2027-02-03':{remaining:2,total:4}}}}},
@@ -139,7 +139,7 @@ test('next open dates: from today, across months, skipping full days, stopping a
   assert.deepEqual(await openDates(async()=>({}),'445860','JM35','2026-12-07'),[]);
 });
 
-test('a month says why it has no counts: not released, no quota, or released part way',async()=>{
+test('missing counts distinguish unreleased dates from days without a quota',async()=>{
   const {monthNote}=await import('../public/permits.js');
   assert.equal(monthNote({checkedAt:'x',released:null,quota:false},{},'2027-07'),'Not released yet. Dates open 6 months ahead.');
   assert.equal(monthNote({checkedAt:'x',released:'2026-12-31',quota:false},{},'2026-12'),'No quota this month.');

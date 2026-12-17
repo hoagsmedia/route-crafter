@@ -1,0 +1,16 @@
+[
+  {
+    "type": "FeatureCollection",
+    "properties": {"exceededTransferLimit": true},
+    "features": [
+      {"type":"Feature","geometry":{"type":"Point","coordinates":[-119.876543,37.123456]},"properties":{"GNIS_NAME":null,"FTYPE":458,"FCODE":45800}},
+      {"type":"Feature","geometry":{"type":"Point","coordinates":[-119.81,37.2]},"properties":{"GNIS_NAME":null,"FTYPE":458,"FCODE":45800}}
+    ]
+  },
+  {
+    "type":"FeatureCollection","exceededTransferLimit":false,
+    "features":[
+      {"type":"Feature","geometry":{"type":"Point","coordinates":[-119.876543,37.123456]},"properties":{"GNIS_NAME":"Pine Spring","FTYPE":458,"FCODE":45800}}
+    ]
+  }
+]

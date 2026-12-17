@@ -41,7 +41,7 @@ test('a phone Apple says is gone is forgotten; past dates stop being watched; ba
   await assert.rejects(w.watch('alex',{route:'r1',permit:'233262',entrance:'jm39; drop',date:'2027-07-18'}));
 });
 
-test('APNs: an ES256 provider token Apple can verify, sent with the topic to the device path',async()=>{
+test('push requests sign a verifiable ES256 token and send the topic to the device path',async()=>{
   const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'P-256'});let request;
   const connect=()=>{const client=new EventEmitter();client.destroy=()=>{};client.request=headers=>{const req=new EventEmitter();req.setTimeout=()=>{};req.close=()=>{};
     req.end=body=>{request={headers,body:JSON.parse(body)};req.emit('response',{':status':200});req.emit('end');};return req;};return client;};
@@ -138,7 +138,7 @@ test('a cached opening during a feed outage waits for fresh confirmation',async(
   await w.tick();assert.equal(pushes.length,0);w.availability.month=month;await w.tick();assert.equal(pushes.length,1);
 });
 
-test('the card’s bell: a watched full date with pushes set up and a phone registered, and nothing else',async()=>{
+test('the bell appears only for a watched full date with push enabled and a registered phone',async()=>{
   const {db,w}=await setup(0),watch={route:'r1',permit:'233262',entrance:'JM39',date:'2027-07-18'};
   assert.equal(w.watching('alex',watch),true);
   assert.equal(w.watching('ana',watch),false);assert.equal(w.watching('alex',{...watch,date:'2027-07-19'}),false);assert.equal(w.watching('alex',{...watch,entrance:'JM34'}),false);

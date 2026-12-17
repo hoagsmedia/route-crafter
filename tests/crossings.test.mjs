@@ -95,3 +95,16 @@ test('a track on a mapped level crossing is not moved to a tunnel nearby',()=>{
   const found=crossings(track,[rail]);assert.equal(found[0]?.kind,'unknown');
   assert.ok(!passages(track,found,[rail],[tunnel,path]).some(x=>x.swap),'kept on the level crossing');
 });
+
+test('a failed crossings lookup is asked again; a refused one is remembered',async t=>{
+  t.after(()=>delete globalThis.window);
+  globalThis.window={addEventListener(){},dispatchEvent(){}};
+  const answers=[()=>{throw new TypeError('offline');},()=>new Response('busy',{status:503}),()=>Response.json({crossings:[{kind:'over'}]}),()=>new Response('{}',{status:400})];
+  let asked=0;const fetch0=globalThis.fetch;globalThis.fetch=async()=>answers[asked++]();t.after(()=>{globalThis.fetch=fetch0;});
+  const {crossingsOf}=await import('../public/crossings.js');
+  const line=[{lat:32.9,lng:-117},{lat:32.91,lng:-117}];
+  assert.deepEqual((await crossingsOf(line)).list,[]);assert.deepEqual((await crossingsOf(line)).list,[]);
+  assert.deepEqual((await crossingsOf(line)).list,[{kind:'over'}]);assert.deepEqual((await crossingsOf(line)).list,[{kind:'over'}]);assert.equal(asked,3);
+  const other=[{lat:33,lng:-117},{lat:33.01,lng:-117}];
+  assert.deepEqual((await crossingsOf(other)).list,[]);assert.deepEqual((await crossingsOf(other)).list,[]);assert.equal(asked,4);
+});

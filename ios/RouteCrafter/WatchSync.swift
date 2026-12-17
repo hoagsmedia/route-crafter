@@ -49,6 +49,7 @@ import CoreLocation
     private weak var lastStore: Store?
     /// When a route's terrain last failed to load: tried again after a few minutes, on the next send.
     private var failed: [String: Date] = [:]
+    private var lastConnection: [String]?
     private struct GridRequest {
         let box: String, legacyKey: String, adaptive: Bool
         var key: String { adaptive ? "mountain-v1|" + legacyKey : legacyKey }
@@ -78,6 +79,10 @@ import CoreLocation
 
     func send(_ routes: [RouteDocument], store: Store? = nil) {
         if let store {
+            if lastConnection != store.connectionID {
+                lastConnection = store.connectionID
+                failed.removeAll()
+            }
             lastStore = store
             guard store.cacheNotice == nil else { return }
         }
@@ -106,6 +111,7 @@ import CoreLocation
         latest = try? JSONEncoder().encode(Array(list)); flush(); sendSettings()
         // Fetch missing terrain for the newest routes (only with a Watch to send it to), then send the list again.
         guard let store, WCSession.isSupported(), session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        guard !store.server.isEmpty else { return }
         let server = store.server, account = store.account
         let missing = requests.compactMap { $0 }.filter { grids[$0.key] == nil && !fetching.contains($0.key) && failed[$0.key] == nil }
         guard !missing.isEmpty else { return }

@@ -9,12 +9,15 @@ import {createPaceCache} from './lib/personal-pace.mjs';
 import {fillHikeTerrain} from './lib/hike-elevation.mjs';
 import {trackDistance} from './public/geo.js';
 import { DatabaseSync } from 'node:sqlite';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { validateDocument,validateMarkup,validCoordinate,distance,checkNewGaps } from './lib/geo.mjs';
 import { proposalSections,sectionStatus,waypointSuggestions,waypointStatus,stretchKey,reverseLeg } from './public/route-merge.js';
 import { Networks,routeWidening,nearestRoad } from './lib/network.mjs';
 import { MissingSidewalks } from './lib/sidewalks.mjs';
 import { DetectedSidewalks } from './lib/detected.mjs';
 import {watchGridCache} from './lib/terrain-paths.mjs';
+import {UsgsFlow} from './lib/usgs-flow.mjs';
+import {waterIn,waterAlong,RidbWater,UsgsSprings,pickSources} from './lib/water-sources.mjs';
 import { Terrain,watchGridBox,routeBoxes,LIDAR_MIN } from './lib/terrain.mjs';
 import { crossings,passages } from './lib/crossings.mjs';
 import { routeOnGraph,describeTrack } from './public/routing.js';
@@ -43,7 +46,7 @@ import { LiveGroups } from './lib/live-group.mjs';
 import { Devices } from './lib/devices.mjs';
 import { GroupHikes,memberIdentity,setNames } from './lib/group-hikes.mjs';
 import { People,PALETTE } from './lib/people.mjs';
-import { withTracks } from './lib/tracks.mjs';
+import { withTracks,weighedCache } from './lib/tracks.mjs';
 import { Water } from './lib/water.mjs';
 import { Lakes, lakesQuery } from './lib/lakes.mjs';
 import { trailheadEnd } from './lib/access.mjs';
@@ -51,6 +54,13 @@ import { normalize as normalizeName } from './public/search-suggest.js';
 import { externalCache } from './lib/external.mjs';
 import {createElevationWeather,weatherGrid,waypointWeather,packForecast} from './lib/elevation-weather.mjs';
 import { nwsWeather,inNwsRegion } from './lib/weather.mjs';
+import {GoogleAccounts,googleMembership} from './lib/google-accounts.mjs';
+import {googleConfig,googleIdentity,googleRoutes,safeReturn} from './lib/google-auth.mjs';
+import {appleVerifier,appSiteAssociation} from './lib/apple-auth.mjs';
+import {ownerApi} from './lib/owner-api.mjs';
+import {JoinAlerts} from './lib/join-alerts.mjs';
+import {TestFlight} from './lib/testflight.mjs';
+import { privacyPage } from './lib/privacy-page.mjs';
 import { tailscaleIdentity,caddyIdentity,requestOriginAllowed,loopbackHostAllowed } from './lib/auth.mjs';
 
 const root = import.meta.dirname;
@@ -59,12 +69,16 @@ mkdirSync(dataDir, {recursive:true, mode:0o700});
 const tokenPath = resolve(dataDir,'access-token');
 const authMode=process.env.AUTH_MODE||'tailscale',socketPath=process.env.SOCKET_PATH;
 if(!['tailscale','token','development'].includes(authMode))throw Error('Unsupported AUTH_MODE.');
-const publicOrigin=process.env.PUBLIC_ORIGIN;
+const publicOrigin=process.env.PUBLIC_ORIGIN,google=googleConfig(process.env,authMode);
 const proxyPort=process.env.PROXY_PORT?Number(process.env.PROXY_PORT):null,proxySecret=process.env.PROXY_SECRET||'';
 if(proxyPort&&(authMode!=='tailscale'||!Number.isInteger(proxyPort)||proxySecret.length<32))throw Error('PROXY_PORT needs Tailscale mode and a PROXY_SECRET of at least 32 characters.');
 for(const o of publicOrigin?publicOrigin.split(',').map(s=>s.trim()):[])if(!['http:','https:'].includes(new URL(o).protocol)||new URL(o).origin!==o)throw Error('PUBLIC_ORIGIN must be an HTTP(S) origin without a path.');
-const allowedLogins=new Set((process.env.TAILSCALE_ALLOWED_LOGINS||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean));
-if(authMode==='tailscale'&&(!socketPath||!allowedLogins.size))throw Error('Tailscale authentication requires SOCKET_PATH and TAILSCALE_ALLOWED_LOGINS. See the README for Tailscale mode.');
+const loginSet=value=>new Set((value||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean));
+const tailscaleLogins=loginSet(process.env.TAILSCALE_ALLOWED_LOGINS),googleEmails=loginSet(process.env.GOOGLE_ALLOWED_EMAILS);
+const googleMembers=googleMembership(googleEmails,tailscaleLogins,process.env.GOOGLE_LINKS);
+// Tailscale logins plus the logins members open; refreshed in place whenever the owner changes membership.
+const allowedLogins=new Set(tailscaleLogins);
+if(authMode==='tailscale'&&(!socketPath||!tailscaleLogins.size))throw Error('Tailscale authentication requires SOCKET_PATH and TAILSCALE_ALLOWED_LOGINS. See the README for Tailscale mode.');
 if(authMode==='development'&&process.env.HOST&&!['127.0.0.1','::1'].includes(process.env.HOST))throw Error('Development mode must listen on loopback.');
 let token='';
 if(authMode==='token'){
@@ -79,8 +93,16 @@ if(authMode==='token'){
 const db = new DatabaseSync(resolve(dataDir,'routes.sqlite'));
 // Each person's library is private: documents and shares belong to a Tailscale login.
 // OWNER_LOGIN owns everything stored before libraries were per-person.
-const legacyOwner=(process.env.OWNER_LOGIN||(authMode==='tailscale'?[...allowedLogins][0]:authMode==='development'?'developer@localhost':'owner')||'').trim().toLowerCase();
-if(authMode==='tailscale'&&!allowedLogins.has(legacyOwner))throw Error('OWNER_LOGIN must be one of TAILSCALE_ALLOWED_LOGINS so the existing library has someone who can open it.');
+const legacyOwner=(process.env.OWNER_LOGIN||(authMode==='tailscale'?[...tailscaleLogins][0]:authMode==='development'?'developer@localhost':'owner')||'').trim().toLowerCase();
+if(authMode==='tailscale'&&!tailscaleLogins.has(legacyOwner))throw Error('OWNER_LOGIN must be one of TAILSCALE_ALLOWED_LOGINS so the existing library has someone who can open it.');
+// Routes and recorded hikes: clients treat an acknowledged save as stored, so it must survive a power cut. Keep
+// synchronous=FULL (the default, set here so it is never lowered by accident). A 2 s busy timeout lets a save wait
+// for the nightly backup's reader instead of failing; the WAL file is trimmed back to 32 MiB; 16 MiB of page cache.
+db.exec('PRAGMA synchronous=FULL; PRAGMA busy_timeout=2000; PRAGMA journal_size_limit=33554432; PRAGMA cache_size=-16384');
+// Public-server members (Google and Apple accounts): google-members.txt plus the owner's changes in Settings › Members.
+const googleAccounts=authMode==='tailscale'&&new GoogleAccounts(db,googleMembers,tailscaleLogins,legacyOwner);
+function refreshMembers(){allowedLogins.clear();for(const l of tailscaleLogins)allowedLogins.add(l);for(const l of googleAccounts?googleAccounts.logins():[])allowedLogins.add(l);}
+refreshMembers();
 db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS documents (owner TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY (owner,id))');
 if(!db.prepare('PRAGMA table_info(documents)').all().some(c=>c.name==='owner')){
   // One-time migration from the single-user schema; keep a full copy first.
@@ -129,23 +151,47 @@ db.exec("CREATE INDEX IF NOT EXISTS documents_folder ON documents (owner,json_ex
 preparePermitWatch(db);
 const permitWatcher=new PermitWatcher({db,availability:permitAvailability,apns:Apns.fromEnv(),isMember:login=>authMode!=='tailscale'||allowedLogins.has(login)});
 if(!process.env.NODE_TEST_CONTEXT)permitWatcher.start();
+// Event-loop lag: one line a minute, only when the p99 delay passed 100 ms (the p99 and max, nothing else).
+if(!process.env.NODE_TEST_CONTEXT){const lag=monitorEventLoopDelay({resolution:20});lag.enable();
+  setInterval(()=>{const p99=lag.percentile(99)/1e6;if(p99>100)console.warn(`Event loop delay: p99 ${Math.round(p99)} ms, max ${Math.round(lag.max/1e6)} ms`);lag.reset();},60000).unref();}
 const cacheDb=new DatabaseSync(resolve(dataDir,'map-cache.sqlite'));prepareMapCache(cacheDb,dataDir);
 for(const t of ['naip_tiles','basemap_assets','terrain_tiles'])db.exec(`DROP TABLE IF EXISTS ${t}`);
 const places=new Places(cacheDb);
 // The map's one trail layer (cluster/trails/display.py), cut into vector tiles; see lib/trailtiles.mjs.
 const trailTiles=new TrailTiles(cacheDb,{trails:(process.env.TRAILS_URL||'').trim()});
 // Recreation.gov trailheads (the RIDB export directory, mounted read-only at /ridb; see cluster/ridb/README.md).
+const waterData={ridb:new RidbWater(process.env.RIDB_WATER||'/ridb/water.geojson'),
+  springs:new UsgsSprings(process.env.USGS_SPRINGS||'/ridb/springs.geojson'),flow:new UsgsFlow()};
 const recgov=new RecGov(process.env.RIDB_TRAILS||'/ridb/trails.geojson'),wilderness=new Wilderness(process.env.WILDERNESS_FILE||'/ridb/wilderness.geojson');
 // Read once at startup, not inside the first permit check (it is large and read synchronously).
 setTimeout(()=>wilderness.load(),2000).unref();
+const loadWaterFiles=()=>{waterData.ridb.load();waterData.springs.load();};
+setTimeout(loadWaterFiles,2000).unref();
+setInterval(loadWaterFiles,60000).unref();
 setInterval(()=>{try{trailTiles.sweep();}catch{console.warn('Map cache maintenance deferred.');}},3600000).unref();
 const permits=new RidbPermits(process.env.RIDB_DIR||'/ridb',cacheDb,{key:process.env.RIDB_API_KEY});
 const poiInfo=createPoiInfo({permits,recgov,wilderness});
 const sidewalks=process.env.OSM_FIXTURE?null:new MissingSidewalks(cacheDb);// downloaded when the first route is calculated, then monthly
 const detected=process.env.OSM_FIXTURE?null:new DetectedSidewalks(resolve(dataDir,'detected-sidewalks.geojson'));
-const networks=new Networks(db,{trails:(process.env.TRAILS_URL||"").trim(),sidewalks,detected}),terrainPods=(process.env.LIDAR_URLS||'').split(',').map(u=>u.trim()).filter(u=>/^http:\/\/[0-9a-z.-]+:\d+$/i.test(u)),
+const networks=new Networks(cacheDb,{trails:(process.env.TRAILS_URL||"").trim(),sidewalks,detected}),terrainPods=(process.env.LIDAR_URLS||'').split(',').map(u=>u.trim()).filter(u=>/^http:\/\/[0-9a-z.-]+:\d+$/i.test(u)),
   // Four tiles at a time per lidar pod (each has four cores), a deep queue served newest first, and finished tiles kept in memory.
   terrain=new Terrain(cacheDb,{dir:dataDir,lidar:terrainPods,slots:Math.max(6,terrainPods.length*10),queue:400,ram:Math.max(0,Number(process.env.TERRAIN_RAM_MB||1024)||0)*2**20,budget:Math.max(1,Number(process.env.TERRAIN_CACHE_GB??16)||16)*2**30}),shares=new Shares(db,legacyOwner),grants=new Grants(db),routeEdits=new RouteEdits(db),proposals=new Proposals(db),devices=new Devices(db),people=new People(db,(()=>{try{return JSON.parse(Buffer.from(process.env.MEMBER_NAMES_B64||'','base64').toString()||'{}');}catch{return {};}})());setNames(login=>people.name(login));
+// Walking-network areas (several megabytes each) belong in the map cache, not the library: there they were committed
+// under FULL sync and copied into every library backup. Copied once in one transaction; the library's table is dropped
+// only after every row is confirmed in the cache. On any error both stay as they were (the cache refills by itself).
+if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='networks'").get()){
+  let attached=false,copied=false;
+  try{cacheDb.exec(`ATTACH DATABASE '${resolve(dataDir,'routes.sqlite').replaceAll("'","''")}' AS library`);attached=true;cacheDb.exec('BEGIN IMMEDIATE');
+    try{cacheDb.exec('INSERT INTO main.networks (key,body,fetched) SELECT key,body,fetched FROM library.networks WHERE true ON CONFLICT(key) DO UPDATE SET body=excluded.body,fetched=excluded.fetched WHERE excluded.fetched>networks.fetched');
+      const n=cacheDb.prepare('SELECT (SELECT count(*) FROM library.networks) AS old,(SELECT count(*) FROM main.networks WHERE key IN (SELECT key FROM library.networks)) AS moved').get();
+      if(n.old!==n.moved)throw Error(`${n.moved} of ${n.old} areas copied`);cacheDb.exec('COMMIT');copied=true;}
+    catch(e){cacheDb.exec('ROLLBACK');throw e;}
+    cacheDb.exec('DETACH DATABASE library');attached=false;
+    // The copy went through the cache's write-ahead log: fold it in and give that space back now.
+    try{cacheDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');}catch{}
+    db.exec('DROP TABLE networks');}
+  catch(e){if(attached)try{cacheDb.exec('DETACH DATABASE library');}catch{}console.warn(`Map areas left in the library file${copied?' (copied to the map cache)':''}:`,e.message);}
+}
 const editHistory=(owner,id)=>routeEdits.list(owner,id).map(e=>({...e,editorName:people.name(e.editor)}));
 // Who drew each leg of a route, decided here and never taken from the client: a leg identical (same mode and line) to
 // one already stored keeps that leg's author; a new or changed leg is the saver's. Colors each part when planning together.
@@ -306,8 +352,8 @@ async function liveGroupRoute(req,res,url,login,[,id,action,arg]){
   if(is('POST','join-tokens')&&arg===undefined)return json(res,200,G.createToken(login,id));
   if(is('DELETE','join-tokens')&&arg!==undefined)return json(res,200,G.revokeToken(login,id,arg));
   if(is('PUT','control')){const v=await body(req,4096);return json(res,200,G.setControl(login,id,v?.control));}
-  if(is('POST','command')){const v=await body(req,4096);return json(res,200,G.command(login,id,v));}
-  if(is('POST','position')){const v=await body(req,2048);return json(res,200,G.position(login,id,v));}
+  if(is('POST','command')){const v=await body(req,4096);return json(res,200,G.command(login,id,v,req.googleEmail));}
+  if(is('POST','position')){const v=await body(req,2048);return json(res,200,G.position(login,id,v,req.googleEmail));}
   if(is('PUT','vitals')){const v=await body(req,4096);return json(res,200,G.setVitals(login,id,v?.share));}
   if(is('POST','leave'))return json(res,200,G.leave(login,id));
   if(is('POST','end'))return json(res,200,G.end(login,id));
@@ -425,18 +471,50 @@ const boot=randomBytes(6).toString('hex');
 // Recorded tracks for snapping: parsed once per person per library change.
 // Each hike is kept as its recorded segments (split at pauses, filled-in guesses left out) with a bounding box, so
 // neither snapping nor gap filling ever treats a guess or a paused drive as a walked path.
-const trackCache=new Map();
+const pointsIn=segments=>segments.reduce((n,s)=>n+s.length,0);
+const trackCache=weighedCache(2e6);
 const boxOf=pts=>pts.reduce((b,p)=>({s:Math.min(b.s,p.lat),n:Math.max(b.n,p.lat),w:Math.min(b.w,p.lng),e:Math.max(b.e,p.lng)}),{s:90,n:-90,w:180,e:-180});
 function ownTracks(owner){
   const rev=libraryRevision.get(owner,'activities'),key=rev.key,hit=trackCache.get(owner);if(hit?.key===key)return hit.tracks;
   const tracks=db.prepare("SELECT body FROM documents WHERE owner=? AND kind='activities' AND json_valid(body)").all(owner).map(r=>{const b=JSON.parse(r.body);return {id:b.id,routeId:b.routeId??null,segments:recordedSegments(b),box:boxOf(b.points||[])};});
-  if(trackCache.size>20)trackCache.delete(trackCache.keys().next().value);trackCache.set(owner,{key,tracks});return tracks;
+  trackCache.set(owner,{key,tracks},1+tracks.reduce((n,t)=>n+pointsIn(t.segments),0));return tracks;
 }
-function walkedTracks(owner){
+// What decides a person's walked tracks, without reading a body: their own hikes, each grant they hold (id, owner,
+// scope, level) and whether its owner is still a member, and the hikes of everyone sharing with them (ids and versions
+// from the library index). Every save, move between folders and folder rename gives an item a new version; creating,
+// changing, declining, revoking or pruning a grant changes the grant rows; a write by another process changes
+// data_version. Any of these makes a new revision, so a cached answer is never used after the change.
+const heldGrants=db.prepare('SELECT id,owner,scope,level FROM grants WHERE grantee=? ORDER BY id'),dataVersion=db.prepare('SELECT data_version AS v FROM pragma_data_version');
+function walkedRevision(owner){
+  const parts=[owner,dataVersion.get().v,libraryRevisionRow.get(owner,'activities').every];
+  if(authMode==='tailscale'){const seen=new Set();for(const g of heldGrants.all(owner)){const member=allowedLogins.has(g.owner);parts.push([g.id,g.owner,g.scope,g.level,member]);
+    if(member&&!seen.has(g.owner)){seen.add(g.owner);parts.push([g.owner,libraryRevisionRow.get(g.owner,'activities').every]);}}}
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+const walkedCache=weighedCache(2e6);
+function walkedTracks(owner,rev=walkedRevision(owner)){
+  const hit=walkedCache.get(owner);if(hit?.rev===rev)return hit.tracks;
   const shared=authMode==='tailscale'?grants.received(owner,allowedLogins).filter(d=>d.kind==='activities').flatMap(d=>recordedSegments(d)):[];
-  return [...ownTracks(owner).flatMap(t=>t.segments),...shared].map(points=>({points}));
+  const tracks=[...ownTracks(owner).flatMap(t=>t.segments),...shared].map(points=>({points}));
+  return walkedCache.set(owner,{rev,tracks},1+pointsIn(tracks.map(t=>t.points))).tracks;
 }
-const indexCache=new Map(),lists=new Map();
+// The map network joined with a person's walked tracks, for lenient snapping. Keyed on the mapped network itself, the
+// person, their walked-track revision and the box (on a 0.02° grid, so neighbouring taps share it), so repeated taps
+// reuse the merged network and its routing graph; never shared between people. Each entry holds a copy of the area
+// and a graph, so the cache is weighed by the area's stored size (32 million characters, MERGED_NETWORKS_MB; 8 at most)
+// and an entry goes when its area leaves the network memo.
+const mergedNets=weighedCache((Number(process.env.MERGED_NETWORKS_MB)||32)*1e6,8),netIds=new WeakMap();let netSeq=0;
+function learnedNetwork(owner,mapped,box){
+  if(!netIds.has(mapped))netIds.set(mapped,++netSeq);
+  mergedNets.prune(e=>!networks.holds(e.mapped));
+  const rev=walkedRevision(owner),key=JSON.stringify([netIds.get(mapped),owner,rev,box.south,box.west,box.north,box.east]),hit=mergedNets.get(key);
+  if(hit&&hit.owner===owner&&hit.mapped===mapped)return hit.learned;
+  const learned=withTracks(mapped,walkedTracks(owner,rev),box);
+  return mergedNets.set(key,{owner,mapped,learned},Math.max(1,networks.chars(mapped))).learned;
+}
+// Per-person caches hold a busy evening's worth of people: index lists for 64 people's three kinds, stored lists (which
+// keep whole bodies) up to 64 MiB in all, and suggestion counts (activityCache, small) for 128 people.
+const indexCache=new Map(),lists=weighedCache(64*2**20);
 // A library's revision covers every item's id and version (read from the owner/kind/updated index), so any edit changes
 // it, even one whose new version stays below another item's (count and newest version alone would miss that).
 const libraryRevisionRow=db.prepare("SELECT coalesce(group_concat(id||'@'||updated,','),'') AS every FROM documents WHERE owner=? AND kind=?");
@@ -474,16 +552,54 @@ async function fillBlips(owner,item){
   for(let n=0;n<40;n++){const g=gpsBlips(item)[0];if(!g)break;const {pick}=await gapPath(owner,item,g,{trailWait:3000});item=fillGap(item,g.i,pick.points,pick.source);}
   return item;
 }
+const recheckStreams=()=>{live.recheck();liveGroups.streams.recheck();};
+// Requests to join: a push to the owner's iPhones; approval sends a TestFlight invite when App Store Connect is set up.
+const joinAlerts=new JoinAlerts({db,apns:permitWatcher.apns,owner:legacyOwner});
+const testflight=TestFlight.fromEnv();
+async function inviteTester(id){
+  const account=googleAccounts.account(id);if(!account)return;
+  if(!testflight)return googleAccounts.setTestflight(id,'manual');
+  const result=await testflight.invite(account);
+  googleAccounts.setTestflight(id,result.status,result.reason);
+  if(result.status==='failed')console.warn('TestFlight invite failed:',result.reason);
+}
+const handleGoogle=google&&googleRoutes(google,googleAccounts,people,{
+  readBody:body,verifyApple:appleVerifier(),onRevoke:recheckStreams,onJoin:refreshMembers,
+  onRequest:({name})=>{joinAlerts.notify(name).catch(()=>{});}
+});
+const handleOwner=googleAccounts&&ownerApi({members:googleAccounts,people,tailscale:tailscaleLogins,ownerLogin:legacyOwner,origin:google?.origin,readBody:body,json,inviteTester,
+  onChange:()=>{refreshMembers();recheckStreams();}});
 const handler=async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('X-Frame-Options','DENY');
   try {
     // Parsed inside the try: a malformed request target must answer 400, not reject the handler.
+    if(req.viaPublic&&req.headers.host!==google.host)return json(res,421,{error:'Unexpected public host.'});
     const url=new URL(req.url,'http://localhost');
-    if(url.pathname==='/healthz') return json(res,200,{ok:true});
+    const listenerOrigin=req.viaPublic?google.origin:publicOrigin;
+    // The privacy policy is public on every listener (Google's sign-in screen links to it).
+    if(url.pathname==='/privacy'&&(req.method==='GET'||req.method==='HEAD'))return privacyPage(res);
+    // Universal links for invites. Only the public server has them (Apple fetches this file without a session).
+    if(url.pathname==='/.well-known/apple-app-site-association'&&req.viaPublic&&(req.method==='GET'||req.method==='HEAD')){
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'public, max-age=3600'});return res.end(req.method==='HEAD'?undefined:appSiteAssociation);}
+    if(url.pathname==='/welcome'||url.pathname.startsWith('/auth/')||url.pathname.startsWith('/invite/')){
+      if(!req.viaPublic)return json(res,404,{error:'Not found.'});
+      if(!requestOriginAllowed(req,publicOrigin,google?.origin))return json(res,403,{error:'Cross-origin request refused.'});
+      return await handleGoogle(req,res,url);
+    }
+    const publicUser=req.viaPublic?googleIdentity(req,google.secret,googleAccounts):null;
+    if(url.pathname==='/healthz'){
+      if(req.viaPublic&&!publicUser)return json(res,401,{error:'Sign in with Google.'});
+      return json(res,200,{ok:true});
+    }
     if(authMode==='development'&&!loopbackHostAllowed(req)) return json(res,421,{error:'Development mode only answers localhost.'});
     if(url.pathname.startsWith('/api/')) {
+      if(req.viaPublic&&!publicUser)return json(res,401,{error:'Sign in with Google.',signIn:'/welcome'});
+      if(publicUser){
+        req.googleEmail=publicUser.key;
+        req.googleSessionValid=()=>!!googleIdentity(req,google.secret,googleAccounts);
+      }
       const origin = req.headers.origin;
-      if (!requestOriginAllowed(req,publicOrigin)) return json(res,403,{error:'Cross-origin request refused.'});
+      if (!requestOriginAllowed(req,publicOrigin,google?.origin)) return json(res,403,{error:'Cross-origin request refused.'});
       if(url.pathname==='/api/shared'){
         const lookup=()=>shares.find((req.headers.authorization||'').replace(/^Bearer /,''),authMode==='tailscale'?allowedLogins:null);
         const share=lookup();if(!share)return json(res,401,{error:'This sharing link is invalid, expired, or revoked.'});
@@ -506,7 +622,7 @@ const handler=async(req,res)=>{
       }
       const sid=(req.headers.cookie||'').split('; ').find(x=>x.startsWith('rc_session='))?.slice(11)||'';
       const [expiry, signature='']=sid.split('.');
-      const identity=authMode==='tailscale'?(req.viaCaddy?caddyIdentity(req,proxySecret,allowedLogins):tailscaleIdentity(req,allowedLogins)):authMode==='development'&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)?{login:'developer@localhost',name:'Local development'}:null;
+      const identity=req.viaPublic?publicUser:authMode==='tailscale'?(req.viaCaddy?caddyIdentity(req,proxySecret,tailscaleLogins):tailscaleIdentity(req,tailscaleLogins)):authMode==='development'&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)?{login:'developer@localhost',name:'Local development'}:null;
       const sessionOK=authMode==='token'&&Number(expiry)>Date.now()&&equal(signature,createHmac('sha256',token).update(expiry||'').digest('hex'));
       let bearerOK=false;
       if(authMode==='token'&&!sessionOK&&req.headers.authorization){
@@ -519,14 +635,22 @@ const handler=async(req,res)=>{
       const owner=identity?identity.login.toLowerCase():legacyOwner;
       // The iPhone names the account it is syncing: a Tailscale switch between its requests must not mix two libraries.
       const expectedAccount=req.headers['x-rc-account'];
-      if(identity&&typeof expectedAccount==='string'&&expectedAccount.toLowerCase()!==owner)return json(res,409,{error:'The Tailscale account changed during this sync. Nothing was read or saved; tap Sync again.'});
+      if(identity&&typeof expectedAccount==='string'&&expectedAccount.toLowerCase()!==owner)return json(res,409,{error:req.viaPublic?'The Google account changed during this sync. Try again.':'The Tailscale account changed during this sync. Nothing was read or saved; tap Sync again.'});
       if(identity)people.seen(owner,identity.name);
+      if(req.viaPublic&&['/api/login','/api/logout'].includes(url.pathname))return json(res,404,{error:'Not found.'});
       if(url.pathname==='/api/login'){
         if(authMode==='token'){res.setHeader('Allow','POST');return json(res,405,{error:'Use POST to sign in with an access token.'});}
         return json(res,410,{error:'App token sign-in has been replaced by automatic Tailscale identity.'});
       }
       if(url.pathname==='/api/logout'&&req.method==='POST'){if(authMode!=='token')return json(res,200,{ok:true,message:'Your Tailscale connection manages authentication. Switch or disconnect accounts in Tailscale.'});res.setHeader('Set-Cookie','rc_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(res,200,{ok:true});}
-      if(url.pathname==='/api/session')return json(res,200,{ok:true,auth:authMode,user:identity&&{...identity,name:people.name(owner),chosenName:people.chosen(owner),color:people.color(owner),units:people.units(owner)},palette:PALETTE,origin:publicOrigin?publicOrigin.split(',')[0].trim():null,mapboxToken,vectorBasemap:!!basemapURL});
+      // The owner (OWNER_LOGIN on any listener, or a Google/Apple account linked to it) manages members.
+      const isOwner=authMode==='tailscale'&&!!identity&&owner===legacyOwner;
+      if(url.pathname.startsWith('/api/owner/')){
+        if(!isOwner||!handleOwner)return json(res,403,{error:'Only the owner can manage members.'});
+        return await handleOwner(req,res,url,owner);
+      }
+      // A public-server session reports auth 'google' whichever provider signed in (provider says which).
+      if(url.pathname==='/api/session')return json(res,200,{ok:true,auth:req.viaPublic?'google':authMode,owner:isOwner,...(req.viaPublic?{signOut:'/auth/logout',provider:identity.via}:{}),user:identity&&{...identity,login:owner,name:people.name(owner,req.viaPublic?owner:undefined),chosenName:people.chosen(owner),color:people.color(owner),units:people.units(owner)},palette:PALETTE,origin:listenerOrigin?listenerOrigin.split(',')[0].trim():null,mapboxToken,vectorBasemap:!!basemapURL});
       // The name others see this person by (empty goes back to the tailnet's name), or the color of what they draw.
       if(url.pathname==='/api/me'&&req.method==='PUT'){const v=await body(req);
         if(v&&Object.hasOwn(v,'units'))return json(res,200,{units:people.chooseUnits(owner,v.units,v.at)});
@@ -592,7 +716,13 @@ const handler=async(req,res)=>{
       if(url.pathname==='/api/me/live'){if(req.method!=='GET')return json(res,405,{error:'Use GET.'});const client=clientOf(url.searchParams.get('client'));if(!client)throw Error('Invalid live client.');
         live.join(userRoom(owner),req,res,{login:owner,name:people.name(owner),color:people.color(owner),client,check:()=>authMode!=='tailscale'||allowedLogins.has(owner),hello:{}});return;}
       if(url.pathname.startsWith('/api/shared-with-me/')&&req.method==='DELETE'){const gid=url.pathname.slice('/api/shared-with-me/'.length),left=db.prepare("SELECT owner,json_extract(scope,'$.id') AS rid FROM grants WHERE id=? AND grantee=?").get(gid,owner);grants.decline(gid,owner);if(left?.rid)proposals.remove(left.owner,left.rid,owner);if(left)nudge(left.owner);live.recheck();return json(res,200,{ok:true});}
-      if(url.pathname==='/api/shared-with-me'&&req.method==='GET'){const kind=url.searchParams.get('kind');return json(res,200,(authMode==='tailscale'?grants.received(owner,allowedLogins):[]).filter(d=>!kind||d.kind===kind).map(d=>({...d,sharedByName:people.name(d.sharedBy),...(d.editedBy?{editedByName:people.name(d.editedBy)}:{})})));}
+      // Revalidated like the library lists. The ETag signs this person, the filter and the exact answer, so any change to
+      // a grant, a shared item, a displayed name or membership gives a new one, and one person's never matches another's.
+      if(url.pathname==='/api/shared-with-me'&&req.method==='GET'){const kind=url.searchParams.get('kind');
+        const raw=JSON.stringify((authMode==='tailscale'?grants.received(owner,allowedLogins):[]).filter(d=>!kind||d.kind===kind).map(d=>({...d,sharedByName:people.name(d.sharedBy),...(d.editedBy?{editedByName:people.name(d.editedBy)}:{})})));
+        const etag=`"${createHmac('sha256',boot).update(JSON.stringify([owner,kind])+'\n').update(raw).digest('hex').slice(0,24)}"`;
+        if(req.headers['if-none-match']===etag){res.writeHead(304,{'Cache-Control':'private, no-cache',ETag:etag,'Vary':'Accept-Encoding'});return res.end();}
+        return json(res,200,null,{raw,etag});}
       if(url.pathname==='/api/shares'&&req.method==='GET')return json(res,200,shares.list(owner));
       if(url.pathname==='/api/shares'&&req.method==='POST')return json(res,200,shares.create(await body(req),owner));
       if(url.pathname.startsWith('/api/shares/')&&req.method==='DELETE'){shares.revoke(url.pathname.slice('/api/shares/'.length),owner);return json(res,200,{ok:true});}
@@ -618,12 +748,13 @@ const handler=async(req,res)=>{
         // Routed on the trails around the two points, over a wider area when the way between them leaves it (lib/network.mjs).
         return json(res,200,await routeWidening(async margin=>{const mapped=await networks.get([v.start,v.end],{sidewalks:true,margin});
         // Lenient snapping also follows trails the person has walked (their tracks and tracks shared with them).
-        const pad=Math.max(.02,margin||0),box={south:Math.min(v.start.lat,v.end.lat)-pad,north:Math.max(v.start.lat,v.end.lat)+pad,west:Math.min(v.start.lng,v.end.lng)-pad,east:Math.max(v.start.lng,v.end.lng)+pad};
-        const learned=v.lenient===true?withTracks(mapped,walkedTracks(owner),box):null,opts={maxSnap:v.lenient===true?1500:200,reuse:true};
+        // The box is rounded outward to a 0.02° grid: a larger box only ever adds more of the tracks this person may use.
+        const pad=Math.max(.02,margin||0),out=(x,f)=>f(x*50)/50,box={south:out(Math.min(v.start.lat,v.end.lat)-pad,Math.floor),north:out(Math.max(v.start.lat,v.end.lat)+pad,Math.ceil),west:out(Math.min(v.start.lng,v.end.lng)-pad,Math.floor),east:out(Math.max(v.start.lng,v.end.lng)+pad,Math.ceil)};
+        const learned=v.lenient===true?learnedNetwork(owner,mapped,box):null,opts={maxSnap:v.lenient===true?1500:200,reuse:true};
         // Your hiked tracks may only help: if routing with them fails (a track lying exactly on a trail's own points can
         // disconnect the merged graph), route on the mapped trails alone.
         let route=null,withYours=false;
-        if(learned?.used){try{route=routeOnGraph(learned.network,v.start,v.end,{maxSnap:opts.maxSnap});withYours=true;}catch{}}
+        if(learned?.used){try{route=routeOnGraph(learned.network,v.start,v.end,opts);withYours=true;}catch{}}
         // Sidewalk data may only help too: if the route fails with it, route on the plain map.
         if(!route)try{route=routeOnGraph(mapped,v.start,v.end,opts);}catch(e){const plain=await networks.get([v.start,v.end],{margin});if(plain===mapped)throw e;route=routeOnGraph(plain,v.start,v.end,opts);}
         return {...route,mapOnly:!learned?.used,stale:!!mapped.stale,usedTracks:withYours&&route.points.some(learned.isTrackPoint)};}));}
@@ -751,6 +882,16 @@ const handler=async(req,res)=>{
       if(req.method==='GET'&&url.pathname==='/api/permits/entrances')return json(res,200,await permits.nearby(url.searchParams));
       if(req.method==='GET'&&url.pathname.startsWith('/api/permits/entrances/'))return json(res,200,await permits.detail(url.pathname.slice('/api/permits/entrances/'.length)));
       if(req.method==='GET'&&url.pathname==='/api/permits/demand')return json(res,200,permits.demand(url.searchParams));
+      // Share file indexes and the live gauge cache between map and route requests.
+      if(url.pathname==='/api/water-sources'&&req.method==='GET'){
+        const box=Object.fromEntries(['west','south','east','north'].map(key=>[key,Number(url.searchParams.get(key)?.trim()||NaN)]));
+        return json(res,200,await waterIn(networks,box,{...waterData,zoom:Number(url.searchParams.get('zoom')??Infinity),sources:pickSources(url.searchParams.get('sources'))}));
+      }
+      if(url.pathname==='/api/water-along'&&req.method==='POST'){
+        const v=await body(req);
+        if(!Array.isArray(v?.points)||v.points.length>100000||v.points.some(p=>!validCoordinate(p)))throw Error('Invalid route coordinates.');
+        return json(res,200,await waterAlong(networks,v.points,{...waterData,sources:pickSources(v.sources)}));
+      }
       if(url.pathname==='/api/recgov'&&req.method==='GET')return json(res,200,recgov.within(['west','south','east','north'].map(k=>url.searchParams.get(k)),url.searchParams.get('kinds')));
       if(url.pathname==='/api/fires'&&req.method==='GET'){const bounds=['west','south','east','north'].map(k=>url.searchParams.get(k)?.trim()?Number(url.searchParams.get(k)):NaN);if(bounds.some(x=>!Number.isFinite(x))||bounds[0]<-180||bounds[2]>180||bounds[1]<-90||bounds[3]>90||bounds[2]-bounds[0]>2||bounds[3]-bounds[1]>2||bounds[2]<=bounds[0]||bounds[3]<=bounds[1])throw Error('Zoom in to load fire perimeters.');const upstream=new URL('https://services3.arcgis.com/T4QMspbfLg3qTGWY/ArcGIS/rest/services/WFIGS_Interagency_Perimeters/FeatureServer/0/query');upstream.search=new URLSearchParams({where:'1=1',geometry:bounds.join(','),geometryType:'esriGeometryEnvelope',inSR:'4326',spatialRel:'esriSpatialRelIntersects',outFields:'poly_IncidentName,poly_DateCurrent,poly_GISAcres',outSR:'4326',f:'geojson',resultRecordCount:'200',maxAllowableOffset:'0.0001'});const result=await external(upstream,900000);if(result.error)throw Error('Fire perimeter provider is unavailable.');return json(res,200,{...result,fetchedAt:new Date().toISOString(),source:'NIFC / WFIGS; may be delayed or incomplete'});}
       // Co-editing a route someone shared with you for editing. Every request checks the live grant, so a revoke,
@@ -801,7 +942,7 @@ const handler=async(req,res)=>{
           const row=db.prepare("SELECT body FROM documents WHERE owner=? AND kind='routes' AND id=?").get(owner,p.id),count=openCount(p,row&&JSON.parse(row.body));if(!count)continue;
           const r=out.get(p.id)||{id:p.id,count:0,people:[]};r.count+=count;r.people.push({login:p.author,name:people.name(p.author),color:people.color(p.author),count});out.set(p.id,r);}
         const value=[...out.values()];
-        activityCache.set(owner,{...rev,value});if(activityCache.size>32)activityCache.delete(activityCache.keys().next().value);
+        activityCache.delete(owner);activityCache.set(owner,{...rev,value});if(activityCache.size>128)activityCache.delete(activityCache.keys().next().value);
         return json(res,200,value);}
       const routeSuggest=url.pathname.match(/^\/api\/routes\/([a-zA-Z0-9_-]{1,100})\/proposals(?:\/([^/]{1,200})(\/decline)?)?$/);
       if(routeSuggest){const rid=routeSuggest[1],author=routeSuggest[2]&&(()=>{try{return decodeURIComponent(routeSuggest[2]).toLowerCase();}catch{throw Error('Invalid person.');}})();
@@ -848,12 +989,12 @@ const handler=async(req,res)=>{
         // them parses every body, so the answer is kept until the library changes.
         if(url.searchParams.get('index')==='1'){const key=rev.key,slot=owner+'\n'+kind;let hit=indexCache.get(slot);
           if(hit?.key!==key){hit={key,raw:JSON.stringify(db.prepare("SELECT id,updated,json_extract(body,'$.name') AS name,json_array_length(body,'$.points') AS points,json_extract(body,'$.trimmedAt') AS trimmedAt,json_extract(body,'$.watchTrack') AS watchTrack FROM documents WHERE owner=? AND kind=? AND json_valid(body) ORDER BY updated DESC").all(owner,kind).map(r=>({id:r.id,updatedAt:r.updated,name:r.name,points:r.points,...(r.trimmedAt?{trimmedAt:r.trimmedAt}:{}),...(r.watchTrack?{watchTrack:r.watchTrack}:{})})))};
-            indexCache.delete(slot);if(indexCache.size>50)indexCache.delete(indexCache.keys().next().value);indexCache.set(slot,hit);}
+            indexCache.delete(slot);if(indexCache.size>=192)indexCache.delete(indexCache.keys().next().value);indexCache.set(slot,hit);}
           return json(res,200,null,{raw:hit.raw,etag});}
         // Concurrent clients share the stored JSON and gzip for this owner's revision. Bound retained memory.
         const slot=owner+'\n'+kind;let entry=lists.get(slot);
         if(entry?.etag!==etag){entry={etag,raw:Buffer.from('['+db.prepare('SELECT body FROM documents WHERE owner=? AND kind=? AND json_valid(body) ORDER BY updated DESC').all(owner,kind).map(x=>x.body).join(',')+']')};
-          lists.delete(slot);if(entry.raw.length<=4e6){if(lists.size>=8)lists.delete(lists.keys().next().value);lists.set(slot,entry);}}
+          lists.delete(slot);if(entry.raw.length<=4e6)lists.set(slot,entry,entry.raw.length);}
         return json(res,200,null,{entry,etag});
       }
       if((req.method==='PUT' && id)||(req.method==='POST'&&!id)) {
@@ -912,6 +1053,11 @@ const handler=async(req,res)=>{
     }
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405);return res.end();}
     let path;try{path=url.pathname==='/'?'/index.html':decodeURIComponent(url.pathname);}catch{res.writeHead(400);return res.end();}
+    if(req.viaPublic&&!publicUser&&!['/sw.js','/manifest.webmanifest','/icon.svg'].includes(url.pathname)){
+      if(extname(path)&&extname(path).toLowerCase()!=='.html')return json(res,401,{error:'Sign in with Google.'});
+      res.writeHead(302,{Location:'/welcome?return='+encodeURIComponent(safeReturn(req.url)),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+      return res.end();
+    }
     // Browser libraries straight from node_modules (no bundler): URL prefix → package folder.
     const mounts={'/zones/':'node_modules/@photostructure/tz-lookup','/vendor/':'node_modules/leaflet/dist','/maplibre/':'node_modules/maplibre-gl/dist','/protomaps/':'node_modules/@protomaps/basemaps/dist/esm','/contour/':'node_modules/maplibre-contour/dist'};
     const mount=Object.keys(mounts).find(m=>path.startsWith(m)),base=resolve(root,mount?mounts[mount]:'public');
@@ -923,7 +1069,7 @@ const handler=async(req,res)=>{
       const etag=`W/"${info.size.toString(36)}-${Math.round(info.mtimeMs).toString(36)}"`,type=mime[extname(file)]||'application/octet-stream',headers={'Content-Type':type,'Cache-Control':'no-cache',ETag:etag,'Vary':'Accept-Encoding'};
       if(req.headers['if-none-match']===etag){res.writeHead(304,headers);return res.end();}
       let entry=staticCache.get(file);
-      if(entry?.etag!==etag){entry={etag,read:readFile(file)};if(info.size<=3e6){if(staticCache.size>=64)staticCache.delete(staticCache.keys().next().value);staticCache.set(file,entry);}}
+      if(entry?.etag!==etag){entry={etag,read:readFile(file)};if(info.size<=3e6){if(staticCache.size>=256)staticCache.delete(staticCache.keys().next().value);staticCache.set(file,entry);}}
       try{entry.raw??=await entry.read;}catch(e){if(staticCache.get(file)===entry)staticCache.delete(file);throw e;}let content=entry.raw;
       if(content.length>=1024&&compressible.test(type)){
         const br=encodingQuality(req,'br'),gzip=encodingQuality(req,'gzip');
@@ -964,9 +1110,13 @@ async function routeCrossings(points){
 }
 // A promise someone forgot to catch is logged, not allowed to stop the server (and every open live stream with it).
 process.on('unhandledRejection',e=>console.error('Unhandled rejection:',e));
-const server=http.createServer(handler);
+// The proxies in front (Tailscale Serve, Caddy, cloudflared) keep idle connections longer than Node's 5 s default;
+// closing first showed up as sporadic resets. Headers must be allowed a little longer than an idle connection.
+const serve=h=>Object.assign(http.createServer(h),{keepAliveTimeout:65000,headersTimeout:66000});
+const server=serve(handler);
+if(google)serve((req,res)=>{req.viaPublic=true;return handler(req,res);}).listen(google.port,process.env.PROXY_HOST||'127.0.0.1',()=>console.log(`Route Crafter: Google listener :${google.port}`));
 // The trusted reverse proxy's private listener: identity comes from caddyIdentity, never from Tailscale headers.
-if(proxyPort)http.createServer((req,res)=>{req.viaCaddy=true;return handler(req,res);}).listen(proxyPort,process.env.PROXY_HOST||'127.0.0.1',()=>console.log(`Route Crafter: Caddy listener :${proxyPort}`));
+if(proxyPort)serve((req,res)=>{req.viaCaddy=true;return handler(req,res);}).listen(proxyPort,process.env.PROXY_HOST||'127.0.0.1',()=>console.log(`Route Crafter: Caddy listener :${proxyPort}`));
 
 if(socketPath){
   if(existsSync(socketPath)){if(!lstatSync(socketPath).isSocket())throw Error('SOCKET_PATH is not a socket.');unlinkSync(socketPath);}

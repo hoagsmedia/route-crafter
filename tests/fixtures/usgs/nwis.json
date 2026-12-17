@@ -1,0 +1,9 @@
+{"value":{"timeSeries":[
+  {"sourceInfo":{"siteName":"PINE CREEK NEAR BISHOP","siteCode":[{"value":"10271060"}],"geoLocation":{"geogLocation":{"latitude":37.005,"longitude":-119.005}}},
+   "variable":{"noDataValue":-999999},"values":[{"value":[{"value":"21.6","dateTime":"2026-06-01T09:00:00-07:00"},{"value":"0","dateTime":"2026-06-01T09:15:00-07:00"}]}]},
+  {"sourceInfo":{"siteName":"UNAVAILABLE","siteCode":[{"value":"2"}],"geoLocation":{"geogLocation":{"latitude":37.001,"longitude":-119.001}}},
+   "variable":{"noDataValue":-999999},"values":[{"value":[{"value":"-999999","dateTime":"2026-06-01T09:15:00-07:00"}]}]},
+  {"sourceInfo":{"siteName":"STALE SERIES","siteCode":[{"value":"10271060"}],"geoLocation":{"geogLocation":{"latitude":37.005,"longitude":-119.005}}},
+   "values":[{"value":[{"value":"20","dateTime":"2026-06-01T08:45:00-07:00"}]}]},
+  {"sourceInfo":{"siteName":"NO READING","siteCode":[{"value":"3"}],"geoLocation":{"geogLocation":{"latitude":37.001,"longitude":-119.001}}},"values":[{"value":[]}]}
+]}}

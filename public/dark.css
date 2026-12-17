@@ -191,6 +191,15 @@ body.dark .permit-week button[data-mark=few]::after{background:color-mix(in srgb
 body.dark .permit-week button[data-mark=full]::after{background:color-mix(in srgb,var(--night-dim) 28%,transparent)!important}
 body.dark .poi-warning{background:var(--night-raised)!important;color:var(--night-text)!important}
 body.dark .color-pop{background:var(--night-surface)}
+body.dark .wn-title,body.dark .wn-head,body.dark .wn-items,body.dark .wn-step,body.dark .wn-history{color:var(--night-text)!important}
+body.dark .wn-kicker{color:var(--night-strong)!important}
+body.dark .wn-date{color:var(--night-dim)!important}
+body.dark .wn-step{border-color:var(--night-line)!important;background:none!important}
+body.dark .wn-timeline{border-color:var(--night-line)!important}
+body.dark .wn-stop{background:none!important}
+body.dark .wn-stop.current{background:var(--night-raised)!important}
+body.dark .wn-stop::before{background:var(--night-bg)!important;border-color:var(--night-dim)!important}
+body.dark .wn-stop.current::before{background:var(--night-strong)!important;border-color:var(--night-strong)!important}
 /* Neutral greys instead of night red; the accent stays green. */
 body.shell.dark{--night-bg:#0f1311;--night-surface:#1a201d;--night-raised:#252d29;--night-line:#323c37;--night-text:#dfe6e1;--night-dim:#98a59d;--night-strong:#ffffff;background:#0f1311;color:var(--night-text);color-scheme:dark}
 body.shell.dark{--paper:#1a201d;--ink:#dfe6e1;--muted:#98a59d;--line:#323c37;--float:#1a201df2}

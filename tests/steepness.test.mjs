@@ -28,7 +28,7 @@ test('a long straight leg is split at the sample boundaries inside it',()=>{
   assert.ok(Math.abs(distance(runs[0].points)-total/2)<0.5,'the flat run ends half way along the leg');
 });
 
-test('no profile, no runs',()=>{assert.deepEqual(gradeRuns(route,[]),[]);assert.deepEqual(gradeRuns([route[0]],profile([1,2])),[]);});
+test('a missing profile yields no steep stretches',()=>{assert.deepEqual(gradeRuns(route,[]),[]);assert.deepEqual(gradeRuns([route[0]],profile([1,2])),[]);});
 
 test('a boundary exactly at a route point colours the segment before it with its own interval',()=>{
   // Samples at 0, 100 (= route[1]) and 400 m: steep first 100 m, flat after.

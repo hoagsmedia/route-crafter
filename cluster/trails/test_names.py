@@ -98,6 +98,7 @@ class Names(unittest.TestCase):
     def test_the_names_endpoint(self):
         import shutil, tempfile, threading, urllib.request, urllib.error
         import trails
+        real = (trails.REGION_DIR, trails.log)
         d = tempfile.mkdtemp()
         try:
             f = os.path.join(d, 'test.sqlite')
@@ -106,21 +107,25 @@ class Names(unittest.TestCase):
             index(net)
             net.db.commit()
             net.db.execute(f"VACUUM INTO '{f}'")
-            real = (trails.REGION_DIR, trails.log)
             trails.REGION_DIR, trails.log = d, (lambda *a: None)
-            srv = trails.ThreadingHTTPServer(('127.0.0.1', 0), trails.Handler)
-            threading.Thread(target=srv.serve_forever, daemon=True).start()
-            base = f'http://127.0.0.1:{srv.server_address[1]}/names'
-            get = lambda q: json.load(urllib.request.urlopen(base + q, timeout=10))
-            r = get('?q=high%20sierra&lat=40.01&lng=-122.99&limit=5')['results']
-            self.assertEqual([(x['name'], x['ref'], x['source']) for x in r], [('High Sierra Trail', 'FS 31E10', 'osm')])
-            self.assertEqual(set(r[0]), {'name', 'ref', 'lat', 'lng', 'bbox', 'kind', 'lengthKm', 'source'})
-            self.assertEqual(get('?q=zz')['results'], [])
-            for bad in ('?q=a', '?q=' + 'x' * 101, '?q=ok&lat=40', '?q=ok&limit=0', '?q=ok&limit=26', '?q=ok&lat=91&lng=0', ''):
-                with self.subTest(bad=bad), self.assertRaises(urllib.error.HTTPError) as e:
-                    urllib.request.urlopen(base + bad, timeout=10)
-                self.assertEqual(e.exception.code, 400)
-            srv.shutdown()
+            with trails.ThreadingHTTPServer(('127.0.0.1', 0), trails.Handler) as srv:
+                # Avoid the default half-second shutdown poll after the last request.
+                thread = threading.Thread(target=srv.serve_forever, kwargs={'poll_interval': 0.01})
+                thread.start()
+                try:
+                    base = f'http://127.0.0.1:{srv.server_address[1]}/names'
+                    get = lambda q: json.load(urllib.request.urlopen(base + q, timeout=10))
+                    r = get('?q=high%20sierra&lat=40.01&lng=-122.99&limit=5')['results']
+                    self.assertEqual([(x['name'], x['ref'], x['source']) for x in r], [('High Sierra Trail', 'FS 31E10', 'osm')])
+                    self.assertEqual(set(r[0]), {'name', 'ref', 'lat', 'lng', 'bbox', 'kind', 'lengthKm', 'source'})
+                    self.assertEqual(get('?q=zz')['results'], [])
+                    for bad in ('?q=a', '?q=' + 'x' * 101, '?q=ok&lat=40', '?q=ok&limit=0', '?q=ok&limit=26', '?q=ok&lat=91&lng=0', ''):
+                        with self.subTest(bad=bad), self.assertRaises(urllib.error.HTTPError) as e:
+                            urllib.request.urlopen(base + bad, timeout=10)
+                        self.assertEqual(e.exception.code, 400)
+                finally:
+                    srv.shutdown()
+                    thread.join()
         finally:
             trails.REGION_DIR, trails.log = real
             shutil.rmtree(d, ignore_errors=True)

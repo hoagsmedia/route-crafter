@@ -8,7 +8,7 @@ const line=(...pts)=>{const out=[];for(let i=1;i<pts.length;i++){const [a,b]=[pt
 
 test('a square walked round is a loop',()=>assert.equal(routeShape(line([0,0],[800,0],[800,800],[0,800],[0,0])),'loop'));
 test('there and back along the same path is an out & back, not a loop',()=>{const r=line([0,0],[900,0],[900,600],[900,0],[0,0]);assert.ok(retraceShare(r)>.9);assert.equal(routeShape(r),'outAndBack');});
-test('a Q: a big loop with a short out-and-back stem is still a loop',()=>{const r=line([0,0],[200,0],[200,700],[900,700],[900,0],[200,0],[0,0]);assert.ok(retraceShare(r)<.3,String(retraceShare(r)));assert.equal(routeShape(r),'loop');});
+test('a large loop with a short out-and-back stem still counts as a loop',()=>{const r=line([0,0],[200,0],[200,700],[900,700],[900,0],[200,0],[0,0]);assert.ok(retraceShare(r)<.3,String(retraceShare(r)));assert.equal(routeShape(r),'loop');});
 test('ending away from the start is one way',()=>assert.equal(routeShape(line([0,0],[2000,0])),'oneWay'));
 test('names follow the shape',()=>{
   const trails=[{name:'Bay Trail',m:3000}];

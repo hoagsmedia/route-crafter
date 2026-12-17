@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {routingOf,flatten,calculate,splitLeg,insertRoutePoint,removeAnchor,suggestName,composeName,hasAutomaticName,metres,editableState,hasUnsavedChanges} from '../public/route-edit.js';
+import {plannerSaveState,routingOf,flatten,calculate,splitLeg,insertRoutePoint,removeAnchor,suggestName,composeName,hasAutomaticName,metres,editableState,hasUnsavedChanges} from '../public/route-edit.js';
 
 const line=(n,lat=37.7,lng=-119.6)=>Array.from({length:n},(_,i)=>({lat:lat+i*0.0001,lng:lng+Math.sin(i/7)*0.001}));
 const noSnap=()=>{throw Error('snap must not be called for hand-drawn legs');};
@@ -33,7 +33,7 @@ test('dragging the end of a large imported track keeps every recorded point',asy
   assert.deepEqual(points[0],track[0]);
 });
 
-test('mixed snapped and hand-drawn legs: moving a shared anchor recalculates both sides only',async()=>{
+test('moving a shared anchor recalculates only the adjacent snapped and hand-drawn legs',async()=>{
   const a={lat:37.70,lng:-119.60},b={lat:37.71,lng:-119.59},c={lat:37.72,lng:-119.58};
   const routing={anchors:[a,b,c],legs:[{mode:'snap',points:[a,{lat:37.705,lng:-119.601},b]},{mode:'point',points:[b,c]}]};
   const calls=[];
@@ -82,7 +82,7 @@ test('unsaved-change detection ignores server-only fields and defaults',()=>{
 // A mapped trail running north along lng -119.6; taps off it are unofficial-trail points.
 const trailSnap=async(a,b)=>{const on=p=>({lat:p.lat,lng:-119.6});return {points:[on(a),{lat:(a.lat+b.lat)/2,lng:-119.6},on(b)]};};
 
-test('lenient snap: a tap near the trail moves onto it; a tap off it stays put and the straight part is marked',async()=>{
+test('lenient snapping moves nearby taps onto the trail and marks distant taps as off-trail',async()=>{
   const start={lat:37.70,lng:-119.6},near={lat:37.71,lng:-119.6001},far={lat:37.72,lng:-119.599};
   const events=[];
   const r={anchors:[start,near],legs:[{mode:'snap',points:[start,near]}]};
@@ -99,7 +99,7 @@ test('lenient snap: a tap near the trail moves onto it; a tap off it stays put a
   assert.deepEqual(t.anchors[0],far);assert.deepEqual(t.legs[0].offTrail,[[0,1]]);
 });
 
-test('no mapped trail nearby: a dashed straight leg, reported; other routing failures still throw',async()=>{
+test('only a missing nearby trail permits a marked straight leg in lenient mode',async()=>{
   const a={lat:37.7,lng:-119.6},b={lat:37.71,lng:-119.58},events=[];
   const r={anchors:[a,b],legs:[{mode:'snap',points:[a,b]}]};
   await calculate(r,[0],async()=>{throw Error('No walkable path within 1500 m. Move the point closer to a trail or use Straight line.');},null,{onOffTrail:e=>events.push(e)});
@@ -142,7 +142,7 @@ test('Snap to trail on a segment follows the mapped trail even when it is the lo
   assert.deepEqual(r.legs[0].points[0],a);assert.deepEqual(r.legs[0].points.at(-1),b);assert.deepEqual(r.anchors,[a,b]);
 });
 
-test('removing a point closes the gap: middle points join their neighbours, end points drop with their leg',()=>{
+test('removing an interior point joins its neighbours and removing an endpoint drops its leg',()=>{
   const p=i=>({lat:37.7+i/100,lng:-119.6});
   const route=()=>({anchors:[p(0),p(1),p(2),p(3)],legs:[{mode:'snap',points:[p(0),p(.5),p(1)]},{mode:'point',points:[p(1),p(2)]},{mode:'snap',points:[p(2),p(3)]}]});
   let r=route();assert.deepEqual(removeAnchor(r,1),[0],'the new joining leg is recalculated');
@@ -163,7 +163,7 @@ test('new routes are named from their longest trails, with Loop or Out & Back',(
   assert.equal(suggestName({points:line.points,routing:{legs:[{mode:'point',points:line.points}]}}),'','no named trail, no suggestion');
 });
 
-test('summits lead a name: the highest first, then the main trail; typed names are never automatic',()=>{
+test('automatic names put the highest summit first and preserve typed names',()=>{
   const trails=[{name:'Mist Trail',m:2000},{name:'John Muir Trail',m:1500}];
   assert.equal(composeName({trails,peaks:[{name:'Half Dome',ele:2694}]}),'Half Dome via Mist Trail');
   assert.equal(composeName({trails,peaks:[{name:'Liberty Cap',ele:2142},{name:'Half Dome',ele:2694}]}),'Half Dome & Liberty Cap via Mist Trail');
@@ -265,7 +265,7 @@ test('an interior deletion leaves the following snapped or traced leg intact',as
   }
 });
 
-test('Delete is offered only when it changes the route: not for a lone interior leg',async()=>{
+test('Delete stays unavailable for a lone interior leg',async()=>{
   const {deleteKeepsShape}=await import('../public/route-edit.js');
   const r={legs:[0,1,2,3].map(()=>({mode:'snap',points:[]}))};
   assert.equal(deleteKeepsShape(r,[1]),true);   // rebuilt between the same two points
@@ -273,4 +273,28 @@ test('Delete is offered only when it changes the route: not for a lone interior 
   assert.equal(deleteKeepsShape(r,[1,2]),false); // a run of two drops the point between
   assert.equal(deleteKeepsShape(r,[0]),false);   // the first leg is trimmed
   assert.equal(deleteKeepsShape({legs:[{}]},[0]),false);
+});
+
+test('planner Save labels and availability follow the edit and acknowledgement',()=>{
+  const state=changes=>plannerSaveState({points:2,name:'Trail',...changes});
+  for(const [changes,label,enabled] of [
+    [{},'Saved',false],[{dirty:true},'Save',true],[{draft:true},'Finalize draft',true],
+    [{draft:true,dirty:true},'Finalize draft',true],[{saving:true,draft:true},'Saving…',false],
+    [{suggest:true,dirty:true},'Send suggestion',true],[{suggest:true,sent:true,dirty:true},'Suggestion sent',false],
+  ]){
+    const s=state(changes);assert.equal(s.label,label);assert.equal(!s.reason,enabled);
+  }
+  for(const points of [0,1])assert.match(state({points,draft:true}).reason,/two route points/);
+  assert.match(state({dirty:true,routing:true}).reason,/calculation/);
+  assert.match(state({dirty:true,removing:true}).reason,/removed/);
+  assert.match(state({dirty:true,name:'  '}).reason,/name/);
+});
+
+test('editing a proposed waypoint name marks the suggestion as changed',()=>{
+  const points=[{lat:1,lng:2},{lat:2,lng:3}],saved={name:'Trail',notes:'',points,checkpoints:[{lat:1,lng:2,name:'Camp'}]};
+  const open={...saved,canSuggest:true,notes:'Earlier editor change',checkpoints:[{name:'Camp',lng:2,lat:1}]};
+  const fields=['points','checkpoints','routing'];
+  assert.equal(hasUnsavedChanges(open,saved,fields),false);
+  assert.equal(hasUnsavedChanges({...open,canSuggest:false},saved),true);
+  assert.equal(hasUnsavedChanges({...open,checkpoints:[{...open.checkpoints[0],name:'Water'}]},saved,fields),true);
 });

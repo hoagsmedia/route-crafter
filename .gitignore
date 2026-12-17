@@ -13,3 +13,9 @@ __pycache__/
 apns/
 *.p8
 examples/tailscale/auth.env
+google.env
+google-members.txt
+session.secret
+proxy.secret
+.auth-*
+mapbox.token

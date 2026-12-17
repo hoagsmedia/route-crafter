@@ -29,7 +29,7 @@ test('only the named pieces, each once; trailheads are the farthest-apart loose 
   assert.deepEqual(trailRoute([{features:[loop]}],'Lake Loop').ends,[]);
 });
 
-test('a trail joined into one path from end to end: through junctions, past a spur, across a mapping gap',async()=>{
+test('a single trail follows junctions across a mapping gap and skips a spur',async()=>{
   const {trailPath}=await import('../lib/trail-route.mjs');
   // a → b reversed, a spur off b's middle, then a 300 m gap to c.
   const a=[[-118.75,36.55],[-118.74,36.55],[-118.73,36.55]],b=[[-118.71,36.55],[-118.72,36.55],[-118.73,36.55]];
@@ -53,7 +53,7 @@ test('a trail joined into one path from end to end: through junctions, past a sp
   assert.equal(path.length,5);assert.deepEqual(gaps,[]);
 });
 
-test('an editable copy of a trail: few points, trail legs snapped, a mapped gap drawn by hand',async()=>{
+test('an editable trail copy keeps snapped legs and marks the gap as hand-drawn',async()=>{
   const {routingFromTrail,flatten}=await import('../public/route-edit.js');
   const pts=[];for(let i=0;i<=800;i++)pts.push({lat:36.55,lng:-118.75+i*0.001});// ~72 km in ~90 m steps
   pts.push({lat:36.55,lng:-117.94});// then a ~1 km gap

@@ -127,7 +127,8 @@ test('the full mixed-zoom cover uses current DEMs and tile-specific index origin
   assert.deepEqual(state.released,['vao','program']);
 });
 
-test('runtime failures and empty covers restore vector paint and remove the pass once',async()=>{
+test('runtime failures and empty covers restore vector paint and remove the pass once',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
   for(const fail of [
     s=>{s.tiles.length=0;}, s=>{s.state.data={};}, s=>{s.map.painter.renderToTexture=null;},
     s=>{s.map.terrain.getTerrainData=()=>{throw Error('changed private API');};}
@@ -141,7 +142,7 @@ test('runtime failures and empty covers restore vector paint and remove the pass
     assert.deepEqual(s.paint['line-layer-opacity-transition'],{duration:250});
     assert.equal(s.state.removals,0);
     layer.render();
-    await new Promise(resolve=>setTimeout(resolve,0));
+    t.mock.timers.tick(0);
     assert.equal(s.state.removals,1);
     assert.equal(s.state.draws.length,30);
     remove();

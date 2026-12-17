@@ -26,6 +26,8 @@ spec:
               image: python:3.12-slim-bookworm
               imagePullPolicy: IfNotPresent
               command: [python3, -B, -u, /app/refresh-export.py, /ridb]
+              # The 0.5 GB download and its unpacking stay in memory (scratch), not on the SD card; only ~40 MB is kept.
+              env: [{name: RIDB_SCRATCH, value: /scratch}]
               resources:
                 requests: {cpu: 100m, memory: 128Mi}
                 limits: {memory: 4Gi}
@@ -36,11 +38,14 @@ spec:
               volumeMounts:
                 - {name: data, mountPath: /ridb}
                 - {name: code, mountPath: /app, readOnly: true}
+                - {name: scratch, mountPath: /scratch}
           volumes:
             - name: data
               hostPath: {path: /srv/route-crafter/ridb, type: Directory}
             - name: code
               configMap: {name: ridb-code}
+            - name: scratch
+              emptyDir: {medium: Memory, sizeLimit: 1500Mi}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -97,6 +102,50 @@ spec:
           volumes:
             - name: ridb-api
               secret: {secretName: ridb-api}
+            - name: data
+              hostPath: {path: /srv/route-crafter/ridb, type: Directory}
+            - name: code
+              configMap: {name: ridb-code}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: springs, namespace: route-crafter}
+spec:
+  schedule: "30 2 1 * *"
+  timeZone: America/Los_Angeles
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 43200
+      template:
+        spec:
+          nodeSelector: {kubernetes.io/hostname: app-node}  # the node that runs the app container
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: springs
+              image: python:3.12-slim-bookworm
+              imagePullPolicy: IfNotPresent
+              command: [python3, -B, -u, /app/build-springs.py, /ridb]
+              resources:
+                requests: {cpu: 100m, memory: 128Mi}
+                limits: {memory: 4Gi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: data, mountPath: /ridb}
+                - {name: code, mountPath: /app, readOnly: true}
+          volumes:
             - name: data
               hostPath: {path: /srv/route-crafter/ridb, type: Directory}
             - name: code

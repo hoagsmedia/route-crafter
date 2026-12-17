@@ -10,7 +10,7 @@ test('gaps and far points fail explicitly',()=>{assert.throws(()=>routeOnGraph(g
 test('foot restrictions override general access; ordinary road one-way does not restrict walkers',()=>{assert.equal(walkable({highway:'path',foot:'no'}),false);assert.equal(walkable({highway:'path',access:'private'}),false);assert.equal(walkable({highway:'path',access:'private',foot:'designated'}),true);const g={elements:[...nodes,{type:'way',nodes:[1,2],tags:{highway:'footway',oneway:'yes'}}]};assert.doesNotThrow(()=>routeOnGraph(g,{lat:37.001,lng:-119},{lat:37,lng:-119}));g.elements.at(-1).tags['oneway:foot']='yes';assert.throws(()=>routeOnGraph(g,{lat:37.001,lng:-119},{lat:37,lng:-119}),/disconnected/);});
 test('markup measurements and metadata round trip',()=>{const points=[{lat:0,lng:0},{lat:0,lng:.001},{lat:.001,lng:.001},{lat:.001,lng:0}];const area=validateMarkup({name:'Camp boundary',type:'area',points,folder:'Trips',notes:'Creek side',color:'#345678'});assert.ok(area.area>12000&&area.area<13000);assert.equal(area.folder,'Trips');assert.ok(polygonArea(points)>0);assert.throws(()=>validateMarkup({name:'bad',type:'waypoint',points:[]}),/geometry/);const route=validateDocument({name:'test',points:points.slice(0,2),notes:'keep',folder:'Plans'});assert.equal(route.notes,'keep');});
 
-test('out & back: the flag round-trips on routes only and counts as an unsaved change',async()=>{
+test('only routes retain the out-and-back flag and changing it marks an unsaved edit',async()=>{
   const {hasUnsavedChanges,editableState}=await import('../public/route-edit.js');
   const pts=[{lat:37,lng:-119},{lat:37.001,lng:-119},{lat:37,lng:-119}];
   assert.equal(validateDocument({name:'R',points:pts,outAndBack:true}).outAndBack,true);
@@ -46,13 +46,20 @@ test('a road whose sidewalk is mapped separately sends the route along that side
   assert.ok(walkCost({highway:'residential',sidewalk:'both'})<walkCost({highway:'residential'}));
   assert.ok(walkCost({highway:'primary',sidewalk:'no'})>walkCost({highway:'primary'}));});
 
-test('review hardening: exact one-way endpoints, one-sided sidewalks and directional foot access',()=>{
+test('one-way footpaths allow turns at a shared endpoint in either listing order',()=>{
   const n=(id,lat,lng)=>({type:'node',id,lat,lon:lng});
-  // A one-way footpath from node 1 east, and a two-way path from node 1 north. Starting exactly at node 1 and going
-  // north must work whichever way is listed first.
   const ns=[n(1,32.75,-117.2),n(2,32.75,-117.199),n(3,32.7504,-117.2)];
-  const oneway={type:'way',id:10,nodes:[1,2],tags:{highway:'footway','oneway:foot':'yes'}},north={type:'way',id:11,nodes:[1,3],tags:{highway:'footway'}};
-  for(const ways of [[oneway,north],[north,oneway]])assert.ok(routeOnGraph({elements:[...ns,...ways]},{lat:32.75,lng:-117.2},{lat:32.7504,lng:-117.2}).distance>40);
+  const north={type:'way',id:11,nodes:[1,3],tags:{highway:'footway'}};
+  const junction={lat:32.75,lng:-117.2},top={lat:32.7504,lng:-117.2};
+  for(const direction of ['yes','-1']){
+    const oneWay={type:'way',id:10,nodes:[1,2],tags:{highway:'footway','oneway:foot':direction}};
+    for(const ways of [[oneWay,north],[north,oneWay]]){
+      const graph={elements:[...ns,...ways]};
+      assert.ok(routeOnGraph(graph,junction,top).distance>40,'start at node 1');
+      assert.ok(routeOnGraph(graph,top,junction).distance>40,'end at node 1');
+      if(direction==='yes')assert.ok(routeOnGraph(graph,top,{lat:32.75,lng:-117.199}).distance>100,'end at the far node');
+    }
+  }
   // A sidewalk drawn on one side keeps the road cheap even if the other side is mapped separately.
   assert.equal(walkCost({highway:'primary','sidewalk:right':'yes','sidewalk:left':'separate'}),walkCost({highway:'primary','sidewalk:right':'yes'}));
   assert.equal(walkCost({highway:'primary',sidewalk:'separate'}),5);
@@ -60,18 +67,7 @@ test('review hardening: exact one-way endpoints, one-sided sidewalks and directi
   const way={type:'way',id:12,nodes:[1,2],tags:{highway:'footway','foot:backward':'no'}};
   assert.ok(routeOnGraph({elements:[...ns,way]},{lat:32.75,lng:-117.2},{lat:32.75,lng:-117.199}).distance>80);
   assert.throws(()=>routeOnGraph({elements:[...ns,way]},{lat:32.75,lng:-117.199},{lat:32.75,lng:-117.2}),/disconnected/);
-  assert.equal(walkable({highway:'footway','foot:forward':'no','foot:backward':'no'}),false);});
-
-test('review follow-ups: exact endpoints on one-way ways that run the other way, and contradictory foot tags',()=>{
-  const n=(id,lat,lng)=>({type:'node',id,lat,lon:lng});const ns=[n(1,32.75,-117.2),n(2,32.75,-117.199),n(3,32.7504,-117.2)];
-  // Walkable only from node 2 to node 1 (oneway:foot=-1). Ending exactly at node 1 from the north, and starting exactly
-  // at node 1 heading north, must work whichever way is listed first.
-  const back={type:'way',id:10,nodes:[1,2],tags:{highway:'footway','oneway:foot':'-1'}},north={type:'way',id:11,nodes:[1,3],tags:{highway:'footway'}};
-  for(const ways of [[back,north],[north,back]]){
-    assert.ok(routeOnGraph({elements:[...ns,...ways]},{lat:32.7504,lng:-117.2},{lat:32.75,lng:-117.2}).distance>40,'end at node 1');
-    assert.ok(routeOnGraph({elements:[...ns,...ways]},{lat:32.75,lng:-117.2},{lat:32.7504,lng:-117.2}).distance>40,'start at node 1');}
-  const ow={type:'way',id:10,nodes:[1,2],tags:{highway:'footway','oneway:foot':'yes'},};
-  assert.ok(routeOnGraph({elements:[...ns,ow,north]},{lat:32.7504,lng:-117.2},{lat:32.75,lng:-117.199}).distance>100,'end at the far node of a forward one-way');
+  assert.equal(walkable({highway:'footway','foot:forward':'no','foot:backward':'no'}),false);
   // oneway:foot=-1 with foot:backward=no closes both directions.
   assert.equal(walkable({highway:'footway','oneway:foot':'-1','foot:backward':'no'}),false);
   assert.equal(walkable({highway:'footway','oneway:foot':'yes','foot:forward':'no'}),false);

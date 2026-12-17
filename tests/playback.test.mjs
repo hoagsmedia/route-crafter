@@ -38,4 +38,7 @@ test('a GPS timestamp that goes backwards adds no time',()=>{
   assert.equal(playbackTimeline(glitch).total,3*60000);
 });
 
-test('clock shows minutes, or hours when needed',()=>{assert.equal(clock(65000),'1:05');assert.equal(clock(3723000),'1:02:03');});
+test('the playback clock rounds seconds into minutes and minutes into hours',()=>{
+  assert.equal(clock(65000),'1:05');assert.equal(clock(3723000),'1:02:03');
+  assert.equal(clock(59600),'1:00');assert.equal(clock(3599600),'1:00:00');
+});

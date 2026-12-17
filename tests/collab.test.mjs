@@ -1,20 +1,21 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
+import {openStream} from './support/stream.mjs';
+import {startServer,stopServer} from './support/server.mjs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {once} from 'node:events';
 
 // Co-editing a route: a real server in Tailscale mode on a Unix socket, with invited people.
 const dir=mkdtempSync(join(tmpdir(),'rc-collab-')),socket=join(dir,'http.sock');let child;
 const OWNER='owner@example.com',EDITOR='editor@example.com',VIEWER='viewer@example.com',OTHER='other@example.com';
 async function start(logins){
-  child=spawn(process.execPath,['server.mjs'],{cwd:join(import.meta.dirname,'..'),env:{...process.env,AUTH_MODE:'tailscale',SOCKET_PATH:socket,DATA_DIR:dir,OWNER_LOGIN:logins[0],TAILSCALE_ALLOWED_LOGINS:logins.join(','),OSM_FIXTURE:join(import.meta.dirname,'fixtures/network.json')},stdio:['ignore','pipe','pipe']});
-  let ready='';await new Promise((resolve,reject)=>{child.stdout.on('data',d=>{ready+=d;if(ready.includes('Unix socket'))resolve();});child.on('exit',c=>reject(Error('Server exited '+c)));});
+  child=await startServer({AUTH_MODE:'tailscale',SOCKET_PATH:socket,DATA_DIR:dir,OWNER_LOGIN:logins[0],
+    TAILSCALE_ALLOWED_LOGINS:logins.join(','),
+    OSM_FIXTURE:join(import.meta.dirname,'fixtures/network.json')});
 }
-async function stop(){if(child&&child.exitCode===null){child.kill();await once(child,'exit');}}
+const stop=()=>stopServer(child);
 before(()=>start([OWNER,EDITOR,VIEWER,OTHER]));
 after(async()=>{await stop();rmSync(dir,{recursive:true,force:true});});
 function call(path,login,{method='GET',body,headers={}}={}){return new Promise((resolve,reject)=>{const req=http.request({socketPath:socket,path,method,headers:{...(login?{'Tailscale-User-Login':login}:{}),...(body?{'Content-Type':'application/json'}:{}),...headers}},res=>{let t='';res.on('data',d=>t+=d);res.on('end',()=>resolve({status:res.statusCode,body:t?JSON.parse(t):null}));});req.on('error',reject);if(body)req.write(JSON.stringify(body));req.end();});}
@@ -31,7 +32,7 @@ const A={lat:37.74,lng:-119.57},B={lat:37.75,lng:-119.58},C={lat:37.76,lng:-119.
 const strip=({name,points,routing,checkpoints})=>({name,points,checkpoints,routing:routing&&{anchors:routing.anchors,legs:routing.legs.map(({by:_,...l})=>l)}});
 let grantId;
 
-test('an owner invites a member to edit one route; snapped geometry and anchors/legs round-trip exactly',async()=>{
+test('an invited editor can save a route with its snapped geometry, anchors and legs intact',async()=>{
   assert.equal((await call('/api/routes/ridge',OWNER,{method:'PUT',body:snapped('Ridge',[A,B,C])})).status,200);
   const viewOnly=await call('/api/grants',OWNER,{method:'POST',body:{grantee:VIEWER,scope:{kind:'routes',id:'ridge'}}});
   assert.equal(viewOnly.body.level,'view');
@@ -56,7 +57,7 @@ test('an owner invites a member to edit one route; snapped geometry and anchors/
   assert.notEqual(own.updatedAt,opened.updatedAt);
 });
 
-test('concurrent saves never overwrite each other: the stale one gets 409 with the current version',async()=>{
+test('a stale save returns 409 with the current version',async()=>{
   const base=(await call('/api/collab/'+grantId,EDITOR)).body.updatedAt;
   // The owner saves first, from the same version.
   const ownerEdit=snapped('Owner version',[A,C,D]);
@@ -109,7 +110,7 @@ test('edit grants are single routes only',async()=>{
   assert.equal(items.length,1);assert.equal(items[0].canEdit,true);assert.equal(items[0].grantId,grantId);
 });
 
-test('each leg records who drew it: decided by the server, kept while unchanged, never taken from the client',async()=>{
+test('the server assigns leg authors and preserves them on unchanged legs',async()=>{
   await call('/api/routes/colors',OWNER,{method:'PUT',body:snapped('Colors',[A,B,C])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'colors'},level:'edit'}})).body;
   let cur=(await call('/api/collab/'+g.id,EDITOR)).body;assert.deepEqual(cur.routing.legs.map(l=>l.by),[OWNER,OWNER]);
@@ -122,7 +123,7 @@ test('each leg records who drew it: decided by the server, kept while unchanged,
   assert.equal(again.updatedAt,own.updatedAt);assert.deepEqual(again.routing.legs.map(l=>l.by),[OWNER,OWNER,EDITOR]);
 });
 
-test('own lines: each person changes only their own; the owner may remove any; joined legs keep their author',async()=>{
+test('only the author edits a line and the owner may remove it',async()=>{
   await call('/api/routes/plans',OWNER,{method:'PUT',body:snapped('Plans',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'plans'},level:'edit'}})).body;
   const line=(id,anchors,by)=>({id,by,routing:snapped('x',anchors).routing});
@@ -152,7 +153,7 @@ test('own lines: each person changes only their own; the owner may remove any; j
   own=(await call('/api/routes/plans',OWNER,{method:'PUT',body:{...own,lines:[],baseUpdatedAt:own.updatedAt}})).body;assert.equal(own.lines,undefined);
 });
 
-test('shared lines: lines joined into one keep each stretch its drawer’s; only they change it; it joins the route the same',async()=>{
+test('only the original author can change a stretch after lines are joined',async()=>{
   await call('/api/routes/shared-line',OWNER,{method:'PUT',body:snapped('Shared line',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'shared-line'},level:'edit'}})).body;
   const leg=(a,b)=>snapped('x',[a,b]).routing.legs[0];
@@ -181,7 +182,7 @@ test('shared lines: lines joined into one keep each stretch its drawer’s; only
   assert.equal(cur.lines,undefined);assert.deepEqual(cur.routing.legs.slice(2).map(l=>l.by),[OWNER,EDITOR,EDITOR]);
 });
 
-test('shared lines: no taking someone’s line by moving it into the route, to a new id, or by a made-up copy; turned round is the same stretch',async()=>{
+test('moving, copying or reversing a line cannot take it from its author',async()=>{
   await call('/api/routes/hold',OWNER,{method:'PUT',body:snapped('Hold',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'hold'},level:'edit'}})).body;
   const leg=(a,b)=>snapped('x',[a,b]).routing.legs[0];
@@ -211,7 +212,7 @@ test('shared lines: no taking someone’s line by moving it into the route, to a
   assert.deepEqual(cur.routing.legs.slice(-2).map(l=>l.by),[EDITOR,OWNER]);
 });
 
-test('shared lines: a copy of a route stretch is the copier’s; a route turned round keeps who drew each stretch',async()=>{
+test('copying a route stretch changes its author while reversing the route preserves authorship',async()=>{
   await call('/api/routes/turn',OWNER,{method:'PUT',body:snapped('Turn',[A,B,C])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'turn'},level:'edit'}})).body;
   let cur=(await call('/api/collab/'+g.id,EDITOR)).body;
@@ -226,7 +227,7 @@ test('shared lines: a copy of a route stretch is the copier’s; a route turned 
   assert.deepEqual(cur.routing.legs.map(l=>l.by),[OWNER,OWNER]);
 });
 
-test('joined stretches stay their drawer’s in the route: extend, join, then delete is refused; the route’s own stretches stay editable',async()=>{
+test('joining a stretch protects it from deletion while the original route stays editable',async()=>{
   await call('/api/routes/joined',OWNER,{method:'PUT',body:snapped('Joined',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'joined'},level:'edit'}})).body;
   const leg=(a,b)=>snapped('x',[a,b]).routing.legs[0],pts=r=>r.legs.flatMap((l,i)=>i?l.points.slice(1):l.points);
@@ -249,7 +250,7 @@ test('joined stretches stay their drawer’s in the route: extend, join, then de
   assert.equal((await call('/api/routes/joined',OWNER,{method:'PUT',body:{...own,routing:r1,points:pts(r1),baseUpdatedAt:own.updatedAt}})).status,200);
 });
 
-test('joined stretches: no way round it through a line; only stretches really joined in are marked',async()=>{
+test('only joined stretches carry their author’s protection through another line',async()=>{
   const leg=(a,b)=>snapped('x',[a,b]).routing.legs[0],pts=r=>r.legs.flatMap((l,i)=>i?l.points.slice(1):l.points);
   const setup=async id=>{await call('/api/routes/'+id,OWNER,{method:'PUT',body:snapped('J',[A,B])});
     const e=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id},level:'edit'}})).body;
@@ -278,7 +279,7 @@ test('joined stretches: no way round it through a line; only stretches really jo
   o=(await call('/api/collab/'+go,OTHER)).body;assert.equal((await put(go,OTHER,o,route({anchors:[A,B],legs:[o.routing.legs[0]]}))).status,200);
 });
 
-test('own lines: trail names on someone else’s line are theirs too; a copied line leg is not credited to its author',async()=>{
+test('trail names belong to the line author and copying a leg cannot claim their credit',async()=>{
   await call('/api/routes/meta',OWNER,{method:'PUT',body:snapped('Meta',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'meta'},level:'edit'}})).body;
   let own=(await call('/api/routes/meta',OWNER)).body;
@@ -292,7 +293,7 @@ test('own lines: trail names on someone else’s line are theirs too; a copied l
   assert.equal(cur.routing.legs[2].by,EDITOR);
 });
 
-test('shared lines: a stretch someone drew twice (out and back) is counted twice; one copy never stands in for both',async()=>{
+test('a shared out-and-back must retain both passes of the same stretch',async()=>{
   await call('/api/routes/twice',OWNER,{method:'PUT',body:snapped('Twice',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'twice'},level:'edit'}})).body;
   const leg=(a,b)=>snapped('x',[a,b]).routing.legs[0],back=l=>({...l,points:[...l.points].reverse()});
@@ -312,7 +313,7 @@ test('shared lines: a stretch someone drew twice (out and back) is counted twice
   assert.equal(whole.status,200);assert.deepEqual(whole.body.routing.legs.slice(2).map(l=>l.by),[OWNER,OWNER,EDITOR]);
 });
 
-test('shared lines: your own copy of a stretch never stands in for someone’s, so who drew it cannot be swapped',async()=>{
+test('copying a stretch cannot replace the original author’s version',async()=>{
   await call('/api/routes/swap',OWNER,{method:'PUT',body:snapped('Swap',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'swap'},level:'edit'}})).body;
   const leg=(a,b)=>snapped('x',[a,b]).routing.legs[0];
@@ -340,7 +341,7 @@ test('shared lines: your own copy of a stretch never stands in for someone’s, 
   assert.equal(moved.status,403);assert.match(JSON.stringify(moved.body),/move or remove the line/);
 });
 
-test('shared lines: a line just started (no stretch yet) is its starter’s: others draw on from it, but cannot move or remove it',async()=>{
+test('other editors can extend a new line but cannot move or remove its starting point',async()=>{
   await call('/api/routes/started',OWNER,{method:'PUT',body:snapped('Started',[A,B])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'started'},level:'edit'}})).body;
   const leg=(a,b)=>snapped('x',[a,b]).routing.legs[0];
@@ -374,7 +375,7 @@ test('lines count toward the route’s size limit even on a route with no routin
   assert.equal(r.status,400);
 });
 
-test('each person has a color: automatic and stable, or chosen from the palette; setting it never touches the name',async()=>{
+test('choosing a personal color preserves the display name',async()=>{
   const s=(await call('/api/session',EDITOR)).body;assert.ok(s.palette.includes(s.user.color));
   assert.equal((await call('/api/session',EDITOR)).body.user.color,s.user.color,'stable');
   const other=s.palette.find(c=>c!==s.user.color);
@@ -448,20 +449,9 @@ test('deleting the route ends editing and clears its history',async()=>{
   assert.equal((await call('/api/routes/loop/edits',OWNER)).status,404);
 });
 
-// A live stream, read as events. `next(type)` waits for the next event of that type (or fails after 3 s).
-function stream(path,login){
-  const events=[],waiters=[];let res,buf='',ended=false;
-  const push=e=>{events.push(e);for(const w of [...waiters])if(w.type===e.event){waiters.splice(waiters.indexOf(w),1);clearTimeout(w.t);w.resolve(e.data);}};
-  const ready=new Promise((resolve,reject)=>{const req=http.request({socketPath:socket,path,headers:{'Tailscale-User-Login':login}},r=>{res=r;resolve(r.statusCode);
-    r.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\n\n'))>=0){const chunk=buf.slice(0,i);buf=buf.slice(i+2);const ev=/^event: (.*)$/m.exec(chunk)?.[1],data=/^data: (.*)$/m.exec(chunk)?.[1];if(ev)push({event:ev,data:JSON.parse(data)});}});
-    r.on('end',()=>{ended=true;push({event:'end',data:null});});});req.on('error',reject);req.end();});
-  return {ready,events,get ended(){return ended;},
-    next:type=>{const seen=events.findIndex(e=>e.event===type&&!e.used);if(seen>=0){events[seen].used=true;return Promise.resolve(events[seen].data);}
-      return new Promise((resolve,reject)=>{const w={type,resolve:d=>{const e=events.findLast(x=>x.event===type);if(e)e.used=true;resolve(d);}};w.t=setTimeout(()=>{waiters.splice(waiters.indexOf(w),1);reject(Error(`no ${type} event`));},3000);waiters.push(w);});},
-    close:()=>res?.destroy()};
-}
+const stream=(path,login)=>openStream(socket,path,login);
 
-test('live: everyone with the route open hears of each save at once, and sees who else is there',async()=>{
+test('open editors see each save and everyone else present',async()=>{
   await call('/api/routes/live',OWNER,{method:'PUT',body:snapped('Live',[A,B,C])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'live'},level:'edit'}})).body;
   const mine=stream('/api/routes/live/live?client=owner-tab-1',OWNER);assert.equal(await mine.ready,200);
@@ -493,7 +483,7 @@ test('live: everyone with the route open hears of each save at once, and sees wh
   await call('/api/routes/live',OWNER,{method:'DELETE'});assert.equal((await mine.next('gone')).reason,'deleted');
 });
 
-test('live: renaming a folder tells everyone with one of its routes open the new version',async()=>{
+test('renaming a folder notifies open editors of the new version',async()=>{
   await call('/api/routes/filed',OWNER,{method:'PUT',body:{...snapped('Filed',[A,B]),folder:'Trip'}});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'filed'},level:'edit'}})).body;
   const theirs=stream(`/api/collab/${g.id}/live?client=editor-tab-2`,EDITOR);assert.equal(await theirs.ready,200);await theirs.next('hello');
@@ -505,7 +495,7 @@ test('live: renaming a folder tells everyone with one of its routes open the new
   theirs.close();await call('/api/routes/filed',OWNER,{method:'DELETE'});
 });
 
-test('live: a stream or presence update outside your grant is refused',async()=>{
+test('a grant blocks streams and presence updates outside its scope',async()=>{
   await call('/api/routes/solo',OWNER,{method:'PUT',body:snapped('Solo',[A,B])});
   const view=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:VIEWER,scope:{kind:'routes',id:'solo'}}})).body;
   assert.equal(await stream(`/api/collab/${view.id}/live?client=viewer-tab-1`,VIEWER).ready,404,'view-only cannot join');
@@ -520,7 +510,7 @@ test('live: a stream or presence update outside your grant is refused',async()=>
 });
 
 // ---- Review fixes (Fable 5.2 / Astra 6.2, 2026-11-20) ----
-test('a routed route is stored along its legs: a save cannot drop a bend or store a path its legs do not take',async()=>{
+test('the saved path follows every bend in the route legs',async()=>{
   const r=snapped('Bends',[A,B,C]),bent={...r,points:[A,C]};// the legs' bends left out of points
   const saved=(await call('/api/routes/bends',OWNER,{method:'PUT',body:bent})).body;
   assert.deepEqual(saved.points,r.points,'points follow the legs');assert.ok(saved.distance>0);
@@ -566,18 +556,7 @@ test('with people editing it, an owner save must name the version it started fro
   assert.equal(kept.routing?.anchors.length,2);
 });
 
-test('live: a phone that stops reading is dropped instead of piling up output on the server',async()=>{
-  const {Live}=await import('../lib/live.mjs');const {EventEmitter}=await import('node:events');
-  const live=new Live({heartbeat:1e9});clearInterval(live.timer);
-  const res=Object.assign(new EventEmitter(),{writableLength:0,destroyed:false,writableEnded:false,writeHead(){},end(){this.writableEnded=true;},
-    write(t){this.writableLength+=t.length;},destroy(){this.destroyed=true;this.emit('close');}});
-  const conn=live.join('room',new EventEmitter(),res,{login:'a',name:'A',color:'#1971c2',client:'client-1',check:()=>true,hello:{}});
-  assert.ok(conn);assert.equal(live.size,1);
-  for(let i=0;i<2000&&!res.destroyed;i++)live.broadcast('room','version',{updatedAt:'x'.repeat(200)});
-  assert.ok(res.destroyed,'a stream that never drains is closed');assert.equal(live.size,0);
-});
-
-test('live: the person something is shared with is told at once, in every open tab, and no one else is',async()=>{
+test('only the recipient sees a new share in each open tab',async()=>{
   await call('/api/routes/notice',OWNER,{method:'PUT',body:snapped('Whitney notice',[A,B])});
   const mine=stream('/api/me/live?client=editor-tab-1',EDITOR),other=stream('/api/me/live?client=other-tab-1',OTHER);
   assert.equal(await mine.ready,200);assert.equal(await other.ready,200);await mine.next('hello');
@@ -596,7 +575,7 @@ test('live: the person something is shared with is told at once, in every open t
   mine.close();other.close();
 });
 
-test('suggestions: someone who may only suggest sends their version; the owner sees it, declines or accepts parts, and they get the credit',async()=>{
+test('the owner can accept parts of a suggestion and credit its author',async()=>{
   const first=(await call('/api/routes/suggest',OWNER,{method:'PUT',body:snapped('Suggest',[A,B,C])})).body;
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'suggest'},level:'suggest'}})).body;
   assert.equal(g.level,'suggest');
@@ -658,7 +637,7 @@ test('suggestions: someone who may only suggest sends their version; the owner s
   assert.equal(other.events.some(e=>e.event==='proposal'),false,'an editor never hears of suggestions');
   owner.close();other.close();
 });
-test('suggestions: clearing one that is done with never removes a newer one sent meanwhile',async()=>{
+test('clearing a reviewed suggestion preserves a newer submission',async()=>{
   await call('/api/routes/done-with',OWNER,{method:'PUT',body:snapped('Done with',[A,B,C])});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'done-with'},level:'suggest'}})).body;
   const opened=(await call('/api/collab/'+g.id,EDITOR)).body,send=anchors=>call('/api/collab/'+g.id+'/proposal',EDITOR,{method:'POST',body:{baseUpdatedAt:opened.updatedAt,routing:snapped('x',anchors).routing,checkpoints:[]}});
@@ -673,7 +652,7 @@ test('suggestions: clearing one that is done with never removes a newer one sent
   await send([A,B,D]);assert.equal((await call(path,OWNER,{method:'DELETE'})).body.length,0);
 });
 
-test('activity: the owner hears at once that a suggestion is waiting, and how many changes are still to decide',async()=>{
+test('the owner sees new suggestions and the number of changes awaiting review',async()=>{
   const r=(await call('/api/routes/activity',OWNER,{method:'PUT',body:snapped('Activity',[A,B,C])})).body;
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:EDITOR,scope:{kind:'routes',id:'activity'},level:'suggest'}})).body;
   const tabs=stream('/api/me/live?client=owner-activity-1',OWNER);await tabs.next('hello');
@@ -726,4 +705,3 @@ test('an owner who leaves the server takes their edit grants with them',async()=
   await stop();await start([EDITOR,VIEWER,OTHER]);
   assert.equal((await call('/api/collab/'+g.id,EDITOR)).status,404);
 });
-

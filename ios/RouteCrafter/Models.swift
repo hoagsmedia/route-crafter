@@ -1,6 +1,7 @@
 import Foundation
 import CoreLocation
 import Security
+import WebKit
 import CoreMotion
 
 struct RoutePoint: Codable, Equatable {
@@ -37,7 +38,7 @@ struct RouteDocument: Codable, Identifiable {
     /// An explicit pause survives app relaunch until Resume. Only stored on the active recording.
     var pausedAt: Date?
     var kind: String?
-    /// The Tailscale login that recorded this hike on this phone (never trusted by the server, only used here).
+    /// The library login that recorded this hike on this phone (never trusted by the server, only used here).
     var recordedBy: String?
     /// Paused stretches of a recorded hike (ISO times). Points either side are separate segments: never joined,
     /// measured or played back across (an Apple Watch auto-pause, a drive while paused).
@@ -266,15 +267,6 @@ enum AppError: LocalizedError {
 private struct ServerError: Decodable { var error: String }
 private struct NameSuggestion: Decodable { var name: String }
 private struct IndexEntry: Decodable { var id: String; var updatedAt: String?; var name: String?; var points: Int?; var trimmedAt: String?; var watchTrack: String? }
-struct AuthSession: Decodable {
-    struct User: Decodable { var login: String; var name: String }
-    var ok: Bool
-    var auth: String
-    var user: User?
-    /// The server's canonical address (its first configured public origin).
-    var origin: String?
-}
-
 // Only ENOENT means a new file. Protected or temporarily inaccessible data stays in place.
 func readLocal<T: Decodable>(_ type: T.Type, at url: URL) throws -> T? {
     let data: Data
@@ -287,9 +279,9 @@ func archiveCorrupt(_ url: URL) throws {
     try FileManager.default.moveItem(at: url, to: target)
 }
 
-// A redirect must not forward the phone's APNs address to another server.
-private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
-    static let shared = PushRegistrationDelegate()
+// Neither a public session bearer nor the phone’s APNs address may follow a redirect.
+final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    static let shared = NoRedirectDelegate()
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
@@ -310,48 +302,391 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     @Published var remoteVersions: [String: String]?
     /// Bumped by every upload: an index requested before an upload finished must not overwrite what the upload learned.
     private var uploadGeneration = 0
-    @Published var identity: String?
     @Published private(set) var serverUnreachable = false
     private var connectionGeneration = 0
     /// Why, while `serverUnreachable`: only a phone without Tailscale's tunnel is told to open Tailscale.
     @Published private(set) var reach: Reach = .tailscaleOff
     func setServerUnreachable(_ down: Bool) {
         connectionGeneration += 1
-        if down { noteReach() }
-        if serverUnreachable != down { serverUnreachable = down }
+        if down {
+            noteReach()
+            if usesPublicServer { publicConnected = false } else if !server.isEmpty { tailscaleConnected = false }
+        }
+        if !down && !server.isEmpty {
+            if usesPublicServer && !publicConnected { publicConnected = true }
+            if !usesPublicServer && !tailscaleConnected { tailscaleConnected = true }
+        }
+        if serverUnreachable != down {
+            serverUnreachable = down
+            if down && !server.isEmpty { scheduleSelection() }
+        }
     }
-    func noteReach() { let now = Reach.now(); if reach != now { reach = now } }
-    @Published var connectionStatus = "Checking Tailscale connection…"
-    @Published var server = ""
+    func noteReach() {
+        let observed = Reach.now()
+        let now: Reach = usesPublicServer && observed == .tailscaleOff ? .weakSignal : observed
+        if reach != now { reach = now }
+    }
+    @Published private(set) var tailscaleServer = ""
+    @Published private(set) var server = ""
+    @Published private(set) var tailscaleLogin: String?
+    @Published private(set) var provider = PublicSignIn.Provider(rawValue: UserDefaults.standard.string(forKey: "publicProvider") ?? "") ?? .google
+    @Published private(set) var publicLogin: String?
+    @Published private(set) var publicIdentity: String?
+    @Published private(set) var publicSession = PublicSignIn.storedSession()
+    @Published private(set) var signInError: String?
+    /// After a not-invited sign-in: the signed token to ask the owner for access with.
+    @Published private(set) var joinRequest: PublicSignIn.JoinRequest?
+    @Published private(set) var requestSent = false
+    /// A push about a request to join opens Settings › Members.
+    @Published var openMembers = false
+    @Published private(set) var tailscaleConnected = false
+    @Published private(set) var publicConnected = false
+    private let publicSignIn = SignInController()
+    var usesPublicServer: Bool { server == PublicSignIn.origin }
+    var needsSignIn: Bool { server.isEmpty || (usesPublicServer && publicSession == nil) }
+    /// A Watch recording can start while the phone is on the welcome screen.
+    var recordingServer: String { server.isEmpty ? (UserDefaults.standard.string(forKey: "lastRecordingServer") ?? tailscaleServer) : server }
+    var connectionID: [String] { [server, account ?? ""] }
+    @Published private var ownerConnection: [String]?
+    var isOwner: Bool { !needsSignIn && ownerConnection == connectionID }
+
+    private func updateOwner(_ session: AuthSession?) {
+        let granted = session?.grantsOwnership(to: account, publicServer: usesPublicServer) == true
+        ownerConnection = granted ? connectionID : nil
+    }
+
+    weak var recorder: Recorder?
+    weak var planner: WKWebView?
+    private var handoff: (server: String, account: String, draft: String)?
+    var incomingDraft: String? {
+        guard AccessPath.trusted(server), let handoff, handoff.server != server, handoff.account == account else { return nil }
+        return handoff.draft
+    }
+
+    private func plannerRetryDelay() async -> Int? {
+        guard AccessPath.trusted(server), let account, let web = planner, let url = web.url,
+              Self.origin(of: url) == serverOrigin, ["", "/", "/index.html"].contains(url.path) else { handoff = nil; return nil }
+        let value = try? await web.evaluateJavaScript("window.routeCrafterHandoff?.() ?? null")
+        if let ready = value as? Bool, !ready { return 3 } // drawing or saving
+        if let delay = (value as? [String: Int])?["retryAfter"] { return min(60, max(1, delay)) }
+        handoff = (value as? String).map { (server, account, $0) }
+        return nil
+    }
+
+    private var checkTask: Task<Void, Never>?
+    private var selectionGeneration = 0
+    private var firstSelection = true
+    private var failures = AccessPath.Failures()
+    private var pendingSelection = false
+    private var retryOnConnect = false
+    private var operations = 0
+    func beginOperation() { operations += 1 }
+    func endOperation() {
+        operations -= 1
+        if operations == 0 && pendingSelection {
+            pendingSelection = false
+            scheduleSelection(delay: 0)
+        }
+    }
+
+    func scheduleSelection(delay: Int = 3, retryUploads: Bool = false) {
+        if retryUploads { retryOnConnect = true }
+        checkTask?.cancel()
+        checkTask = Task {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            await selectConnection()
+        }
+    }
+
+    private enum Probe {
+        case connected(AuthSession), denied, unreachable
+        var user: AuthSession.User? { session?.user }
+        var session: AuthSession? {
+            if case .connected(let session) = self { return session }
+            return nil
+        }
+    }
+
+    private func probe(_ address: String, token: String? = nil) async -> Probe {
+        guard let base = URL(string: address), base.scheme == "https", base.host != nil,
+              PublicSignIn.matches(base) == (token != nil) else { return .unreachable }
+        var req = URLRequest(url: base.appendingPathComponent("api/session"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: token == nil ? 3 : 2)
+        req.httpShouldHandleCookies = false
+        if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req, delegate: NoRedirectDelegate.shared)
+            guard let http = response as? HTTPURLResponse, response.url == req.url else { return .unreachable }
+            if http.statusCode == 401 || http.statusCode == 403 { return .denied }
+            guard http.statusCode == 200, let session = try? JSONDecoder().decode(AuthSession.self, from: data),
+                  session.accepts(publicServer: token != nil),
+                  let user = session.user, !user.login.isEmpty else { return .unreachable }
+            return .connected(session)
+        } catch { return .unreachable }
+    }
+
+    private func rememberPublicUser(_ user: AuthSession.User) {
+        publicLogin = user.login.lowercased()
+        let fallback = provider == .apple ? (user.name ?? "") : user.login
+        let identity = user.email ?? fallback
+        publicIdentity = identity.isEmpty || identity.lowercased().hasPrefix("apple:") ? nil : identity
+        UserDefaults.standard.set(publicLogin, forKey: "googleLogin")
+        UserDefaults.standard.set(publicIdentity, forKey: "googleEmail")
+    }
+
+    func selectConnection() async {
+        selectionGeneration += 1
+        let generation = selectionGeneration, address = tailscaleServer, token = publicSession
+        async let privateProbe = probe(address)
+        async let publicProbe = probe(PublicSignIn.origin, token: token)
+        let (tail, google) = await (privateProbe, publicProbe)
+        guard !Task.isCancelled, generation == selectionGeneration, address == tailscaleServer, token == publicSession else { return }
+        // A request or a whole activity upload owns its original path until it finishes.
+        guard operations == 0 else { pendingSelection = true; return }
+        do {
+            let online = NetworkWatch.shared.online
+            tailscaleConnected = online && tail.user != nil
+            if let user = tail.user {
+                tailscaleLogin = user.login.lowercased()
+                UserDefaults.standard.set(tailscaleLogin, forKey: "tailscaleLogin")
+            }
+            publicConnected = online && google.user != nil
+            let denied: Bool
+            if case .denied = google { denied = true } else { denied = false }
+            if failures.rejected(denied) { try clearPublicSession(recheck: false) }
+            if let token = publicSession, PublicSignIn.expiry(token) <= Date().timeIntervalSince1970 {
+                try clearPublicSession(recheck: false)
+            }
+            if publicSession != nil, let user = google.user { rememberPublicUser(user) }
+            let cold = firstSelection && server.isEmpty && (UserDefaults.standard.string(forKey: "lastRecordingServer") ?? "").isEmpty
+            firstSelection = false
+            // A custom host cannot take over a recording by echoing its owner's login.
+            let recording = recorder?.active
+            let configured = AccessPath.configured(server, address: address, hasGoogleSession: publicSession != nil)
+            let allowTail = recording == nil || AccessPath.deployment(address) == deployment
+            let allowGoogle = recording == nil || deployment.isEmpty
+            let candidate = AccessPath.select(tailscale: allowTail ? tail.user?.login.lowercased() : nil,
+                                              google: allowGoogle && publicSession != nil ? google.user?.login.lowercased() : nil,
+                                              recordingOwner: recording?.recordedBy, hasCurrent: configured,
+                                              coldGoogle: cold && allowGoogle && !denied ? publicLogin : nil, online: online)
+            let choice = failures.confirm(candidate, onTailscale: !server.isEmpty && server == address,
+                                          tailConnected: tailscaleConnected)
+            let destination: String
+            let login: String?
+            switch choice {
+            case .tailscale(let owner): destination = address; login = owner
+            case .google(let owner): destination = PublicSignIn.origin; login = owner
+            case .stay: destination = server; login = account
+            case .welcome: destination = ""; login = nil
+            }
+            let changed = destination != server || (login != nil && login != account)
+            if changed {
+                let selectedSession = publicSession
+                let retryDelay = await plannerRetryDelay()
+                guard !Task.isCancelled, generation == selectionGeneration, address == tailscaleServer, selectedSession == publicSession else { return }
+                // Signal can disappear while awaiting WebKit.
+                guard cold || destination.isEmpty || NetworkWatch.shared.online else { setServerUnreachable(true); return }
+                if let retryDelay { scheduleSelection(delay: retryDelay); return }
+                guard recording?.id == recorder?.active?.id, recording?.recordedBy == recorder?.active?.recordedBy else { scheduleSelection(); return }
+                guard operations == 0 else { pendingSelection = true; return }
+                if let login {
+                    do { try openAccount(login, at: destination) }
+                    catch { server = ""; throw error }
+                }
+                uploadGeneration += 1
+                registeredPush = []
+                server = destination
+                if !destination.isEmpty { UserDefaults.standard.set(destination, forKey: "lastRecordingServer") }
+            }
+            let reachable = choice != .stay && !server.isEmpty && (usesPublicServer ? publicConnected : tailscaleConnected)
+            updateOwner(reachable ? (usesPublicServer ? google.session : tail.session) : nil)
+            let recovered = serverUnreachable && reachable
+            setServerUnreachable(!reachable)
+            if choice != candidate || (denied && publicSession != nil) { scheduleSelection() }
+            if reachable {
+                let retry = retryOnConnect
+                retryOnConnect = false
+                if changed || recovered { Task { try? await self.refresh() } }
+                else if retry { retryFinishedUploads() }
+            }
+        } catch { message = error.localizedDescription }
+    }
+
+    @Published var invite: InviteLink? {
+        didSet { if invite != oldValue { signInError = nil; joinRequest = nil; requestSent = false } }
+    }
+
+    func openInvite(_ url: URL) {
+        if let link = InviteLink(url) { invite = link }
+    }
+
+    func signIn(_ provider: PublicSignIn.Provider, invite link: InviteLink? = nil) async {
+        guard invite == link else { return }
+        signInError = nil
+        joinRequest = nil
+        requestSent = false
+        do {
+            let token = try await publicSignIn.authenticate(provider, invite: link)
+            guard let user = await probe(PublicSignIn.origin, token: token).user else { throw PublicSignIn.Failure.failed }
+            guard invite == link else { return }
+            try PublicSignIn.save(token)
+            if usesPublicServer { updateOwner(nil) }
+            self.provider = provider
+            UserDefaults.standard.set(provider.rawValue, forKey: "publicProvider")
+            rememberPublicUser(user)
+            publicSession = token
+            invite = nil
+            _ = failures.rejected(false)
+            await selectConnection()
+        } catch is CancellationError { return }
+        catch let request as PublicSignIn.JoinRequest {
+            guard invite == link else { return }
+            joinRequest = request
+            signInError = (request.provider == .apple ? PublicSignIn.Failure.appleInvitedOnly : .invitedOnly).message
+        }
+        catch {
+            if invite == link { signInError = (error as? PublicSignIn.Failure ?? .failed).message }
+        }
+    }
+
+    /// Asks the owner for access with the token from the last not-invited sign-in.
+    func requestAccess(name: String, note: String) async throws {
+        guard let request = joinRequest else { return }
+        var req = URLRequest(url: URL(string: PublicSignIn.origin + "/auth/request")!)
+        req.httpMethod = "POST"
+        req.httpShouldHandleCookies = false
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(PublicSignIn.requestBody(request, name: name, note: note))
+        let (data, response) = try await URLSession.shared.data(for: req, delegate: NoRedirectDelegate.shared)
+        struct Reply: Decodable { let outcome: String }
+        let outcome = (response as? HTTPURLResponse)?.statusCode == 200 ? (try? JSONDecoder().decode(Reply.self, from: data))?.outcome : nil
+        guard joinRequest == request else { return }
+        switch outcome {
+        case "requested": joinRequest = nil; requestSent = true; signInError = nil
+        case "member": joinRequest = nil; signInError = nil
+        case _ where (response as? HTTPURLResponse)?.statusCode == 429: throw AppError.message(PublicSignIn.Failure.limited.message)
+        default: joinRequest = nil; throw AppError.message("Sign in again to request access.")
+        }
+    }
+
+    func signOut() async throws {
+        if let token = publicSession {
+            var request = URLRequest(url: URL(string: PublicSignIn.origin + "/auth/logout")!)
+            request.httpMethod = "POST"
+            request.httpShouldHandleCookies = false
+            request.timeoutInterval = 5
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            _ = try? await URLSession.shared.data(for: request, delegate: NoRedirectDelegate.shared)
+            guard publicSession == token else { return }
+        }
+        try clearPublicSession()
+    }
+
+    func clearPublicSession(recheck: Bool = true) throws {
+        try PublicSignIn.forget()
+        if usesPublicServer { updateOwner(nil) }
+        publicSession = nil
+        provider = .google
+        UserDefaults.standard.removeObject(forKey: "publicProvider")
+        _ = failures.rejected(false)
+        publicLogin = nil
+        publicIdentity = nil
+        publicConnected = false
+        signInError = nil
+        UserDefaults.standard.removeObject(forKey: "googleLogin")
+        UserDefaults.standard.removeObject(forKey: "googleEmail")
+        _ = PublicSignIn.updateCookie(nil, in: WKWebsiteDataStore.default().httpCookieStore)
+        if recheck { scheduleSelection(delay: 0) }
+    }
+
+    private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        var req = request
+        req.httpShouldHandleCookies = false
+        let google = PublicSignIn.matches(req.url)
+        let token = publicSession
+        if google {
+            guard let token else { throw AppError.message("Sign in again.") }
+            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
+        let result = try await URLSession.shared.data(for: req, delegate: NoRedirectDelegate.shared)
+        if google {
+            guard publicSession == token else { throw CancellationError() }
+            if (result.1 as? HTTPURLResponse)?.statusCode == 401 { scheduleSelection() }
+        }
+        return result
+    }
+
+    private func serverData(for request: URLRequest, allowRetry: Bool = false) async throws -> (Data, URLResponse) {
+        beginOperation()
+        defer { endOperation() }
+        let primary: Result<(Data, URLResponse), Error>
+        do {
+            let response = try await send(request)
+            guard allowRetry, let http = response.1 as? HTTPURLResponse,
+                  [401, 403, 502, 503, 504].contains(http.statusCode) else { return response }
+            primary = .success(response)
+        } catch let error as URLError where allowRetry && error.code != .cancelled {
+            primary = .failure(error)
+        }
+        scheduleSelection()
+        // Retry once without changing concurrent calls. Probe before sending a
+        // body. The original request never contains the bearer added by send().
+        let alternate = usesPublicServer ? tailscaleServer : PublicSignIn.origin
+        guard !Task.isCancelled, AccessPath.trusted(server), AccessPath.trusted(alternate),
+              let url = request.url, var components = URLComponents(string: alternate) else { return try primary.get() }
+        let reply = await probe(alternate, token: usesPublicServer ? nil : publicSession)
+        guard !Task.isCancelled, AccessPath.canRetry(method: request.httpMethod ?? "GET", path: url.path,
+                account: account, alternate: reply.user?.login.lowercased()) else { return try primary.get() }
+        components.percentEncodedPath = url.path(percentEncoded: true)
+        components.percentEncodedQuery = url.query(percentEncoded: true)
+        guard let target = components.url else { return try primary.get() }
+        var retry = request
+        retry.url = target
+        return try await send(retry)
+    }
     private let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("RouteCrafter")
-    /// The Tailscale login this phone last synced as. Each login has its own offline cache file, so an
+    /// The library login this phone last synced as. Each login has its own offline cache file, so an
     /// account switch never shows or uploads another person's routes and hikes.
     @Published private(set) var account: String?
     private var legacyFile: URL { directory.appendingPathComponent("cache.json") }
     private var file: URL {
         guard let account else { return legacyFile }
-        // One name per login: "@" becomes "_" (plain logins keep their old name), anything else outside a-z 0-9 . -
-        // is %-escaped, so alex+walk@ and alex_walk@ never share a cache.
-        let safe = account.lowercased().utf8.map { b -> String in
-            switch b {
-            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "."), UInt8(ascii: "-"): String(UnicodeScalar(b))
-            case UInt8(ascii: "@"): "_"
-            default: String(format: "%%%02X", b)
-            }
-        }.joined()
-        return directory.appendingPathComponent("cache-\(safe).json")
+        return directory.appendingPathComponent(AccessPath.cacheName(login: account, deployment: deployment))
     }
+    private var deployment = ""
     /// The name caches had before, which let two logins collide.
     private var oldFile: URL? {
         account.map { directory.appendingPathComponent("cache-\($0.lowercased().map { $0.isLetter || $0.isNumber || ".-_".contains($0) ? String($0) : "_" }.joined()).json") }
     }
-    struct Cache: Codable { var routes: [RouteDocument]; var hikes: [RouteDocument]; var synced: Set<String>; var healthSaved: Set<String>; var removedHikes: Set<String>?; var watchImports: [String: String]?; var walkedDistanceVersion: Int? }
+    struct Cache: Codable {
+        var routes: [RouteDocument]; var hikes: [RouteDocument]; var synced: Set<String>; var healthSaved: Set<String>
+        var removedHikes: Set<String>?; var watchImports: [String: String]?; var walkedDistanceVersion: Int?
+
+        static func load(at file: URL, login: String?, deployment: String) throws -> Cache? {
+            if let cache = try readLocal(Cache.self, at: file) { return cache }
+            guard !deployment.isEmpty, let login else { return nil }
+            // Before deployments had separate files, even custom uploads waited in the login's cache.
+            // Copy only tracks addressed to this server, leaving the original library intact.
+            let source = file.deletingLastPathComponent().appendingPathComponent(AccessPath.cacheName(login: login, deployment: ""))
+            guard let previous = try readLocal(Cache.self, at: source) else { return nil }
+            let pending = previous.hikes.filter {
+                $0.pendingUploadServer?.lowercased() == deployment && ($0.recordedBy == nil || $0.recordedBy == login)
+            }
+            guard !pending.isEmpty else { return nil }
+            let sessions = Set(pending.compactMap { $0.workoutSessionUUID?.uuidString })
+            let cache = Cache(routes: [], hikes: pending, synced: [], healthSaved: previous.healthSaved.intersection(pending.map(\.id)),
+                              watchImports: previous.watchImports?.filter { sessions.contains($0.key) && $0.value.lowercased() == deployment },
+                              walkedDistanceVersion: previous.walkedDistanceVersion)
+            try JSONEncoder().encode(cache).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return cache
+        }
+    }
     /// Hikes removed from this phone (per account, in its cache); Sync leaves them off.
     private var removedHikes: Set<String> = []
     @Published private(set) var watchImports: [String: String] = [:]
     func queueWatchImport(_ id: UUID) {
         guard !previouslyRemoved(id.uuidString), watchImports[id.uuidString] == nil else { return }
-        watchImports[id.uuidString] = server
+        watchImports[id.uuidString] = recordingServer
         try? persist()
     }
     func releasedWatchBackup(_ id: UUID) {
@@ -367,8 +702,38 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     }
     init() {
         if AppDelegate.testing { cacheReady = true; return }
-        server = UserDefaults.standard.string(forKey: "server") ?? ""
-        account = UserDefaults.standard.string(forKey: "account")
+        let defaults = UserDefaults.standard
+        let previous = defaults.string(forKey: "server") ?? AccessPath.lab
+        let wasGoogle = PublicSignIn.matches(URL(string: previous))
+        tailscaleServer = wasGoogle ? "" : previous
+        account = defaults.string(forKey: "account")
+        tailscaleLogin = defaults.string(forKey: "tailscaleLogin")
+        if !wasGoogle && account != nil && defaults.object(forKey: "lastRecordingServer") == nil {
+            tailscaleLogin = account
+            defaults.set(account, forKey: "tailscaleLogin")
+            defaults.set(previous, forKey: "lastRecordingServer")
+        }
+        if let token = publicSession {
+            publicLogin = defaults.string(forKey: "googleLogin") ?? (wasGoogle ? account : nil)
+            publicIdentity = defaults.string(forKey: "googleEmail") ?? (wasGoogle ? account : nil)
+            if PublicSignIn.expiry(token) <= Date().timeIntervalSince1970 { try? clearPublicSession(recheck: false) }
+        }
+        if wasGoogle {
+            defaults.set("", forKey: "server")
+            defaults.set(publicLogin, forKey: "googleLogin")
+            defaults.set(publicIdentity, forKey: "googleEmail")
+            defaults.set(PublicSignIn.origin, forKey: "lastRecordingServer")
+        }
+        deployment = AccessPath.deployment(defaults.string(forKey: "lastRecordingServer") ?? "")
+        server = AccessPath.restoredServer(last: defaults.string(forKey: "lastRecordingServer"), account: account,
+                                           address: tailscaleServer, tailLogin: tailscaleLogin, googleLogin: publicLogin)
+        serverUnreachable = !server.isEmpty // refresh even when the first probes confirm the restored server
+        for key in ["openAfterUpload", "hikeWeather"] {
+            if let value = defaults.object(forKey: key) {
+                defaults.set(value, forKey: scoped(key))
+                defaults.removeObject(forKey: key)
+            }
+        }
         // One-time removal of this app's obsolete token after upgrading.
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "RouteCrafter", kSecAttrAccount as String: "token"] as CFDictionary)
     }
@@ -377,8 +742,10 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         guard !AppDelegate.testing else { return }
         do {
             try prepareCacheFile()
-            let url = file
-            let cached = try await Task.detached(priority: .userInitiated) { try readLocal(Cache.self, at: url) }.value
+            let url = file, login = account, deployment = self.deployment
+            let cached = try await Task.detached(priority: .userInitiated) {
+                try Cache.load(at: url, login: login, deployment: deployment)
+            }.value
             applyCache(cached)
             cacheReady = true
         } catch {
@@ -395,9 +762,10 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             throw error
         }
     }
-    func acknowledgeCacheNotice() { do { try loadCache(afterNotice: true) } catch { message = error.localizedDescription } }
+    func acknowledgeCacheNotice() { do { try loadCache(afterNotice: true); scheduleSelection(delay: 0) } catch { message = error.localizedDescription } }
     private func prepareCacheFile() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard deployment.isEmpty else { return }
         // Data cached before caches were per person belongs to the first account that signs in on this phone.
         if account != nil, !FileManager.default.fileExists(atPath: file.path), FileManager.default.fileExists(atPath: legacyFile.path), UserDefaults.standard.string(forKey: "legacyCacheOwner") == nil {
             try FileManager.default.moveItem(at: legacyFile, to: file)
@@ -411,9 +779,10 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     private func readCache(afterNotice: Bool) throws {
         try prepareCacheFile()
         let cached: Cache?
-        do { cached = try readLocal(Cache.self, at: file) }
+        do { cached = try Cache.load(at: file, login: account, deployment: deployment) }
         catch is DecodingError where afterNotice {
-            try archiveCorrupt(file)
+            // A failed migration may have read a damaged source. Only archive the active cache.
+            if FileManager.default.fileExists(atPath: file.path) { try archiveCorrupt(file) }
             cached = nil
         }
         applyCache(cached)
@@ -434,7 +803,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             }
             for phone in hikes where phone.source == "ios" && phone.watchRecordsHealth == true && (phone.needsWatchTrack == true || phone.points.count < 2) {
                 guard let id = phone.workoutSessionUUID, RecordingLink.shared.watchHealth(for: id) == .saved else { continue }
-                watchImports[id.uuidString] = phone.pendingUploadServer ?? (synced.contains(phone.id) ? server : nil)
+                watchImports[id.uuidString] = phone.pendingUploadServer ?? (synced.contains(phone.id) ? recordingServer : nil)
             }
         }
     }
@@ -542,7 +911,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     /// Runs in the background, so Upload, Remove and refresh never wait on track downloads.
     private func adoptTrackEdits(_ index: [IndexEntry]) {
         let onServer = Set(index.map(\.id)), merged = Set(index.compactMap(\.watchTrack)).subtracting(onServer)
-        let gone = synced.intersection(hikes.map(\.id)).intersection(merged)
+        let gone = synced.intersection(hikes.filter { $0.pendingUploadServer == nil }.map(\.id)).intersection(merged)
         if !gone.isEmpty { try? remove(gone) }
         let stale = index.filter { entry in synced.contains(entry.id) && entry.trimmedAt != nil && !refreshing.contains(entry.id) && hikes.contains { $0.id == entry.id && $0.pendingUploadServer == nil && $0.trimmedAt != entry.trimmedAt } }
         guard !stale.isEmpty else { return }
@@ -600,6 +969,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     /// After Finish: for each pause, how far the step counter saw you walk while recording was paused (it keeps 7 days).
     /// Asks for Motion & Fitness access the first time; without it, or without a step counter, nothing is added.
     func addWalkedDistances(_ id: String) async {
+        let library = file
         guard CMPedometer.isDistanceAvailable(), let hike = hikes.first(where: { $0.id == id }), let pauses = hike.pauses, !pauses.isEmpty else { return }
         let pedometer = CMPedometer()
         let parse = TrackTime.parse
@@ -614,7 +984,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             }
             walked.append(metres)
         }
-        guard let i = hikes.firstIndex(where: { $0.id == id }), hikes[i].pauses?.count == walked.count else { return }
+        guard library == file, let i = hikes.firstIndex(where: { $0.id == id }), hikes[i].pauses?.count == walked.count else { return }
         for (k, m) in walked.enumerated() where m != nil { hikes[i].pauses?[k].walked = m }
         try? persist()
     }
@@ -622,10 +992,10 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     func uploadAll(_ list: [RouteDocument]) async -> (Int, Error?) {
         // The batch belongs to the account it started under: a Sync that switches accounts midway stops it, so one
         // person's hikes never upload to another's library.
-        let owner = account
+        let owner = account, library = file
         var done = 0, firstError: Error?
         for hike in list {
-            guard account == owner else { return (done, firstError ?? AppError.message("Account changed. Uploaded \(done).")) }
+            guard file == library else { return (done, firstError ?? AppError.message("Account changed. Uploaded \(done).")) }
             guard hikes.contains(where: { $0.id == hike.id }) else { continue }  // removed from this phone meanwhile
             do { try await upload(hike, owner: owner, reviewed: true); done += 1 } catch { if firstError == nil { firstError = error } }
         }
@@ -670,19 +1040,49 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         return out
     }
     /// The weather where each phone-recorded hike started, by hike id (kept on the phone only, for its Health workout).
+    private func scoped(_ key: String) -> String {
+        key + ":" + (deployment.isEmpty ? (account ?? "") : file.lastPathComponent)
+    }
+    var openAfterUpload: [String] {
+        get { (UserDefaults.standard.string(forKey: scoped("openAfterUpload")) ?? "").split(separator: ",").map(String.init) }
+        set { UserDefaults.standard.set(newValue.suffix(20).joined(separator: ","), forKey: scoped("openAfterUpload")) }
+    }
     func weather(for id: String) -> HikeWeather? {
-        (UserDefaults.standard.dictionary(forKey: "hikeWeather")?[id] as? Data).flatMap { try? JSONDecoder().decode(HikeWeather.self, from: $0) }
+        (UserDefaults.standard.dictionary(forKey: scoped("hikeWeather"))?[id] as? Data).flatMap { try? JSONDecoder().decode(HikeWeather.self, from: $0) }
     }
     func setWeather(_ weather: HikeWeather, for id: String) {
-        var all = UserDefaults.standard.dictionary(forKey: "hikeWeather") ?? [:]
+        var all = UserDefaults.standard.dictionary(forKey: scoped("hikeWeather")) ?? [:]
         if all.count > 200 { all.removeAll() }// a handful of hikes wait for Health at most
         all[id] = try? JSONEncoder().encode(weather)
-        UserDefaults.standard.set(all, forKey: "hikeWeather")
+        UserDefaults.standard.set(all, forKey: scoped("hikeWeather"))
     }
 
     func request<T: Decodable>(_ path: String, method: String = "GET", document: RouteDocument? = nil) async throws -> T {
+        let (data, response, current) = try await apiData(path, method: method, body: document.map { try JSONEncoder().encode($0) })
+        let result = try JSONDecoder().decode(T.self, from: data)
+        if let session = result as? AuthSession {
+            guard session.accepts(publicServer: PublicSignIn.matches(response.url)) else {
+                throw AppError.message("Sign-in failed.")
+            }
+            // A retry can answer on the alternate listener. Only the selected one may grant access.
+            if current { updateOwner(session) }
+        }
+        if current { setServerUnreachable(false) }
+        return result
+    }
+
+    func ownerData(_ path: String, method: String = "GET", body: [String: String?]? = nil,
+                   connection: [String]) async throws -> Data {
+        guard isOwner, connection == connectionID else { throw CancellationError() }
+        let encoded = try body.map { try JSONEncoder().encode($0) }
+        let (data, _, current) = try await apiData("owner/" + path, method: method, body: encoded, ownerOnly: true)
+        guard current, isOwner, connection == connectionID else { throw CancellationError() }
+        return data
+    }
+
+    private func apiData(_ path: String, method: String, body: Data?, ownerOnly: Bool = false) async throws -> (Data, URLResponse, current: Bool) {
         guard !AppDelegate.testing else { throw CancellationError() }
-        guard let base = URL(string: server), base.scheme == "https", base.host != nil, base.query == nil, base.user == nil else { throw AppError.message("Enter the HTTPS address from Tailscale Serve.") }
+        guard let base = URL(string: server), base.scheme == "https", base.host != nil, base.query == nil, base.user == nil else { throw AppError.message("Connect in Settings.") }
         let parts = path.split(separator: "?", maxSplits: 1).map(String.init)
         var components = URLComponents(url: base.appendingPathComponent("api/" + parts[0]), resolvingAgainstBaseURL: false)
         if parts.count > 1 { components?.percentEncodedQuery = parts[1] }
@@ -690,33 +1090,32 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         var req = URLRequest(url: url); req.httpMethod = method; req.timeoutInterval = 30
         // The server refuses an account-scoped request if Tailscale has since switched to another login.
         if let account, parts[0] != "session" { req.setValue(account, forHTTPHeaderField: "X-RC-Account") }
-        if let document { req.httpBody = try JSONEncoder().encode(document); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let body { req.httpBody = body; req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if ownerOnly { req.cachePolicy = .reloadIgnoringLocalCacheData }
         let data: Data, response: URLResponse
-        do { (data, response) = try await URLSession.shared.data(for: req) }
+        do { (data, response) = try await serverData(for: req, allowRetry: !ownerOnly) }
         catch let error as URLError {
             switch error.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed: throw AppError.message("You're offline")
             case .timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-                switch Reach.now() {
-                case .tailscaleOff: throw AppError.message("Can't reach your server. Turn on Tailscale on this phone, then retry.")
-                default: throw AppError.message("Weak signal")
-                }
+                throw AppError.message(usesPublicServer ? "Server unreachable." : "Tailscale unreachable.")
             default: throw AppError.message("Network error: \(error.localizedDescription)")
             }
         }
         guard let http = response as? HTTPURLResponse else { throw AppError.message("Unexpected response from your server.") }
         guard (200..<300).contains(http.statusCode) else {
+            if (ownerOnly || path == "session"), [401, 403].contains(http.statusCode),
+               server == base.absoluteString, response.url == url { updateOwner(nil) }
+            if [401, 403, 409].contains(http.statusCode) { scheduleSelection() }
             // Show the server's own explanation (e.g. a validation error) instead of blaming Tailscale.
             let detail = (try? JSONDecoder().decode(ServerError.self, from: data))?.error
             switch http.statusCode {
-            case 401, 403: throw AppError.message(detail ?? "This Tailscale account isn't allowed")
+            case 401, 403: throw AppError.message(detail ?? "Account not invited.")
             case 500...: throw AppError.message("Server not responding. Try again shortly.")
             default: throw AppError.message(detail ?? "The server rejected the request (\(http.statusCode)).")
             }
         }
-        let result = try JSONDecoder().decode(T.self, from: data)
-        if server == base.absoluteString, response.url == url { setServerUnreachable(false) }
-        return result
+        return (data, response, server == base.absoluteString && response.url == url)
     }
     /// A small JSON POST for live groups: the HTTP status, or nil when the server could not be reached. Never retried.
     /// The live group's small requests: the status and body of an answer from the server's own API, or nil otherwise.
@@ -732,12 +1131,11 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         /// Sent, but no usable answer came back (timeout, lost connection, a page that is not the API): it may have arrived.
         case unconfirmed
     }
-    /// The live group's small requests: a GET (body nil) or a JSON POST. Never retried here. `origin` is the server the
-    /// request was prepared for (membership is bound to it): if Settings now name another server, nothing is sent.
+    /// A live group is bound to its original deployment and login. Never replay commands.
     /// `account` likewise: the login the request was prepared as. If Tailscale's account changed since, nothing is sent.
     func groupCall(_ path: String, body: [String: Any]? = nil, origin: String, account captured: String?) async -> GroupReply {
         guard let base = URL(string: server), base.scheme == "https", base.host != nil, base.query == nil, base.user == nil,
-              Self.origin(of: base) == origin, captured == account else { return .notSent }
+              matchesDeployment(origin), captured == account else { return .notSent }
         var req = URLRequest(url: base.appendingPathComponent("api/" + path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         if let account { req.setValue(account, forHTTPHeaderField: "X-RC-Account") }
         if let body {
@@ -745,7 +1143,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             req.httpMethod = "POST"; req.httpBody = data; req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         do {
-            let (data, response) = try await URLSession.shared.data(for: req, delegate: path == "push-token" ? PushRegistrationDelegate.shared : nil)
+            let (data, response) = try await serverData(for: req)
             guard let http = response as? HTTPURLResponse, Self.origin(of: http.url) == Self.origin(of: base),
                   (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("json") else { return .unconfirmed }
             return .reply(status: http.statusCode, data: data)
@@ -800,6 +1198,12 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         return "\(scheme)://\(host):\(url.port ?? (scheme == "http" ? 80 : 443))"
     }
     var serverOrigin: String? { Self.origin(of: URL(string: server)) }
+    func matchesDeployment(_ origin: String) -> Bool {
+        if origin == serverOrigin { return true }
+        return AccessPath.trusted(server) && [AccessPath.lab, AccessPath.direct, AccessPath.publicServer].contains {
+            Self.origin(of: URL(string: $0)) == origin
+        }
+    }
     /// An uncached, identity-free probe also works when WebKit serves the planner from its offline cache.
     func checkServer() async -> Bool {
         guard let base = URL(string: server), base.scheme == "https", base.host != nil else { return false }
@@ -807,7 +1211,7 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         let generation = connectionGeneration, url = base.appendingPathComponent("healthz")
         func answers() async -> Bool {
             do {
-                let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5))
+                let (data, response) = try await serverData(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5))
                 let http = response as? HTTPURLResponse
                 struct Health: Decodable { var ok: Bool?; var error: String? }
                 let health = try? JSONDecoder().decode(Health.self, from: data)
@@ -823,32 +1227,32 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             reachable = await answers()
         }
         guard current() else { return false }
-        if !reachable { noteReach() }
-        serverUnreachable = !reachable
+        setServerUnreachable(!reachable)
         return reachable
+    }
+    private func openAccount(_ login: String, at destination: String) throws {
+        let next = AccessPath.deployment(destination)
+        guard login != account || next != deployment else { return }
+        if cacheReady { try persist() }
+        applyCache(nil)
+        uploadedFinish = nil
+        deployment = next
+        account = login
+        UserDefaults.standard.set(login, forKey: "account")
+        UserDefaults.standard.set(destination, forKey: "lastRecordingServer")
+        try loadCache()
     }
     func refresh() async throws {
         let requestedServer = server
         let session: AuthSession = try await request("session")
         guard server == requestedServer else { throw CancellationError() }
-        setServerUnreachable(false)
-        guard session.auth == "tailscale" || session.auth == "development" else { throw AppError.message("This server needs the token-free Tailscale update.") }
-        identity = session.user.map { "\($0.name) · \($0.login)" }
-        // Follow the server's canonical address (e.g. after a move) when it is a plain HTTPS origin on the tailnet or one of the app's own hosts.
-        if let origin = session.origin, origin != server, let url = URL(string: origin), url.scheme == "https", url.path.isEmpty, (url.host?.hasSuffix(".ts.net") == true || isAppBound(origin)) {
-            server = origin; UserDefaults.standard.set(origin, forKey: "server")
-        }
-        if let login = session.user?.login.lowercased(), login != account {
-            // A different person is signed in to Tailscale: keep the previous cache intact and open this person's.
-            if cacheReady { try persist() }
-            routes = []; hikes = []; synced = []; removedHikes = []; watchImports = [:]; healthSaved = []; remoteVersions = nil
-            account = login; UserDefaults.standard.set(login, forKey: "account")
-            try loadCache()
+        guard session.user?.login.lowercased() == account else {
+            scheduleSelection(delay: 0)
+            throw AppError.message("Account changed. Sync again.")
         }
         Task { await registerPushIfNeeded() }
         try requireCache()
         let owner = account, askedServer = server
-        connectionStatus = "Connected"
         let loaded: [RouteDocument] = try await request("routes")
         // Routes others shared with you are cached too, so you can follow them offline. They stay read-only.
         let shared: [RouteDocument]
@@ -904,13 +1308,20 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     func previouslyRemoved(_ id: String) -> Bool { removedHikes.contains(id) }
 
     @Published var uploadedFinish: String?
-    private var finishing = Set<String>()
+    private var finishing = Set<[String]>()
     /// How long a partial phone track waits for the Watch's full one before it uploads as it is (never stuck for good).
     private static let watchTrackWait: TimeInterval = 2 * 3600
     private func waitingForWatchTrack(_ hike: RouteDocument) -> Bool {
         guard hike.needsWatchTrack == true, let session = hike.workoutSessionUUID else { return false }
         if let ended = hike.endedAt.flatMap({ TrackTime.parse($0) }), Date().timeIntervalSince(ended) > Self.watchTrackWait { return false }
         return RecordingLink.shared.watchHealth(for: session) != .released
+    }
+    func canResume(_ hike: RouteDocument) -> Bool {
+        guard let pending = hike.pendingUploadServer, !server.isEmpty, hike.recordedBy == nil || hike.recordedBy == account else { return false }
+        if pending == server { return true }
+        // Pending tracks live in this login's cache. Only the known entrances
+        // to this deployment are interchangeable, never a newly entered host.
+        return account != nil && AccessPath.trusted(pending) && AccessPath.trusted(server)
     }
     func finished(_ hike: RouteDocument, announce: Bool = true) {
         if waitingForWatchTrack(hike) {
@@ -923,23 +1334,21 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
             return
         }
         if announce {
-            let defaults = UserDefaults.standard
-            var ids = (defaults.string(forKey: "openAfterUpload") ?? "").split(separator: ",").map(String.init)
-            ids.removeAll { $0 == hike.id }; ids.append(hike.id)
-            defaults.set(ids.suffix(20).joined(separator: ","), forKey: "openAfterUpload")
+            openAfterUpload = openAfterUpload.filter { $0 != hike.id } + [hike.id]
         }
-        guard hike.pendingUploadServer == server, hike.recordedBy == nil || hike.recordedBy == account else {
+        guard canResume(hike) else {
             if announce { inform("Hike saved. Uploads when connected.") }
             return
         }
-        guard finishing.insert(hike.id).inserted else { return }
+        let key = [account ?? "", hike.id]
+        guard finishing.insert(key).inserted else { return }
         let destination = server, owner = account
         Task {
-            defer { finishing.remove(hike.id) }
+            defer { finishing.remove(key) }
             await addWalkedDistances(hike.id)
             do {
                 guard server == destination, account == owner,
-                      let current = hikes.first(where: { $0.id == hike.id }), current.pendingUploadServer == destination else { throw CancellationError() }
+                      let current = hikes.first(where: { $0.id == hike.id }), canResume(current) else { throw CancellationError() }
                 try await upload(current, owner: .some(owner))
                 guard server == destination, account == owner else { throw CancellationError() }
                 uploadedFinish = hike.id
@@ -950,12 +1359,14 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
     }
 
     func retryFinishedUploads() {
-        for hike in hikes where hike.pendingUploadServer == server && hike.points.count >= 2 {
+        for hike in hikes where canResume(hike) && hike.points.count >= 2 {
             finished(hike, announce: false)
         }
     }
 
     func upload(_ given: RouteDocument, owner: String?? = nil, reviewed: Bool = false) async throws {
+        beginOperation()
+        defer { endOperation() }
         if waitingForWatchTrack(given) { throw AppError.message("Waiting for Watch track") }
         guard given.endedAt != nil else { throw AppError.message("Finish this hike before uploading.") }
         let destination = server, originalOwner = account
@@ -964,7 +1375,8 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         let signedIn = session.user?.login.lowercased()
         // owner: the account a batch started under (it must still be the one signed in).
         guard signedIn == account, owner.map({ $0 == signedIn }) ?? true, given.recordedBy == nil || given.recordedBy == signedIn else {
-            throw AppError.message("Tailscale is signed in as \(signedIn ?? "another account"), but this hike belongs to \(given.recordedBy ?? account ?? "another account"). Switch Tailscale back to that account, open Saved routes and tap Sync, then upload. Nothing was uploaded.")
+            scheduleSelection()
+            throw AppError.message("Different account. Hike kept on iPhone.")
         }
         // Recorded offline: name it now (after the account check: the track goes only to its own homelab account).
         let checkedAccount = account, checkedServer = server
@@ -1009,14 +1421,22 @@ private final class PushRegistrationDelegate: NSObject, URLSessionTaskDelegate {
         remoteVersions?[hike.id] = saved.updatedAt ?? ""
         synced.insert(hike.id); try persist()
     }
-    func saveConnection(server: String) throws {
-        let normalized = server.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: normalized), url.scheme == "https", url.host != nil, url.user == nil, url.query == nil, url.path.isEmpty else { throw AppError.message("Use an HTTPS server address without a path.") }
-        if self.server != normalized {
-            identity = nil
-            // Changing server must never automatically send old private tracks to the new host.
-            routes = []; synced = []; remoteVersions = nil; uploadGeneration += 1
+    func saveConnection(server: String) async throws {
+        let address = server.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if !address.isEmpty {
+            guard let url = URL(string: address), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
+                  url.query == nil, url.fragment == nil, url.path.isEmpty, !PublicSignIn.matches(url) else {
+                throw AppError.message("Enter a Tailscale HTTPS address.")
+            }
         }
-        self.server = normalized; UserDefaults.standard.set(normalized, forKey: "server"); try persist()
+        if tailscaleServer != address {
+            failures = AccessPath.Failures()
+            tailscaleServer = address
+            tailscaleLogin = nil
+            tailscaleConnected = false
+            UserDefaults.standard.removeObject(forKey: "tailscaleLogin")
+            UserDefaults.standard.set(address, forKey: "server")
+        }
+        await selectConnection()
     }
 }

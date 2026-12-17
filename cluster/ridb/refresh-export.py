@@ -18,6 +18,9 @@ REQUIRED = {name + "_API_v1.json" for name in (
     "Campsites CampsiteAttributes Tours TourAttributes Activities EntityActivities "
     "Links Media Organizations FacilityAddresses RecAreaAddresses PermittedEquipment"
 ).split()}
+# Only these tables are kept on the server's disk (the app reads them, lib/ridb-live.mjs); the 0.5 GB download and its
+# full unpacking live in the staging directory, which the job puts in memory, so the Pi's SD card sees ~40 MB a night.
+KEEP = {name + "_API_v1.json" for name in ("PermitEntrances", "PermitEntranceAttributes", "PermitEntranceZones", "Facilities")}
 MIN_ROWS = {"PermitEntrances": 501, "PermitEntranceAttributes": 1, "Facilities": 10001, "RecAreas": 1001}
 
 
@@ -57,19 +60,31 @@ def publish_raw(new, live):
         raise OSError(ctypes.get_errno(), "Cannot atomically exchange RIDB directories")
 
 
-def refresh(root, url=URL):
+def settle(src, root, name):
+    """Copy a finished file from staging (which may be another filesystem) next to its target, then swap it in."""
+    tmp = root / f".{name}.new"
+    shutil.copyfile(src, tmp)
+    with tmp.open("rb") as f:
+        os.fsync(f.fileno())
+    os.replace(tmp, root / name)
+
+
+def refresh(root, url=URL, scratch=None):
     with (root / ".export.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         # A pod killed during download or build can leave only private staging data here.
-        stage = root / ".export-staging"
+        stage = Path(scratch or os.environ.get("RIDB_SCRATCH") or root) / ".export-staging"
         if stage.exists():
             shutil.rmtree(stage)
-        stage.mkdir()
+        for leftover in (root / ".export-staging", root / ".raw-new"):
+            if leftover.exists():
+                shutil.rmtree(leftover)
+        stage.mkdir(parents=True)
         try:
             archive = stage / ARCHIVE
             marker = root / "export-checked.json"
             conditional = {}
-            if marker.is_file() and (root / ARCHIVE).is_file() and (root / "trails.geojson").is_file() and all((root / "raw" / f).is_file() for f in REQUIRED):
+            if marker.is_file() and all((root / name).is_file() for name in ("trails.geojson", "water.geojson")) and all((root / "raw" / f).is_file() for f in KEEP):
                 try:
                     previous = json.loads(marker.read_text())
                 except (ValueError, OSError):
@@ -91,12 +106,21 @@ def refresh(root, url=URL):
             raw.mkdir()
             unpack(archive, raw)
             subprocess.run([sys.executable, Path(__file__).with_name("build-trails.py"), raw], check=True)
-            publish_raw(raw, root / "raw")
-            os.replace(stage / "trails.geojson", root / "trails.geojson")
-            os.replace(archive, root / ARCHIVE)
+            subprocess.run([sys.executable, Path(__file__).with_name("build-water.py"), raw], check=True)
+            # Only the tables the app reads go to disk, swapped in whole (same filesystem as raw/).
+            kept = root / ".raw-new"
+            kept.mkdir()
+            for name in KEEP:
+                shutil.copyfile(raw / name, kept / name)
+            publish_raw(kept, root / "raw")
+            if kept.exists():
+                shutil.rmtree(kept)  # the previous generation, exchanged out
+            settle(stage / "trails.geojson", root, "trails.geojson")
+            settle(stage / "water.geojson", root, "water.geojson")
+            (root / ARCHIVE).unlink(missing_ok=True)  # no longer kept: the ETag is enough to skip an unchanged export
             check = stage / marker.name
             check.write_text(json.dumps({"url": url, "etag": etag}))
-            os.replace(check, marker)
+            settle(check, root, marker.name)
         finally:
             shutil.rmtree(stage)
 

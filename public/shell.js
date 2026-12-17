@@ -1,5 +1,6 @@
 import {listDate} from './content-list.js';
 import {renderPoi} from './poi-info.js';
+import {renderWhatsNew} from './whats-new.js';
 import {routeLines,routeStyle,routeTheme} from './route-display.js';
 import {say,sayPage} from './device.js';
 import {crossingsOf,crossingsOfSegments,underPaths,drawUnder,deckPaths,throughPassages,coverBridges,coveredUnder} from '/crossings.js';
@@ -22,6 +23,7 @@ import {installKeys} from '/keys.js';
 import {tipsOn,setTips} from '/tips.js';
 import {describeTrack} from '/routing.js';
 import {forgottenResumes,gpsBlips,assumedLines} from '/bridge.js';
+import {waterName,waterSources,waterSymbol,gaugeReading,longestDryStretch} from '/water.js';
 import {composeName,hasAutomaticName,destinationOf,pathLength,routeShape,routingFromTrail,flatten,unshare} from '/route-edit.js';
 // A computer (wide screen, mouse or trackpad): no hike recording there, unless one from this browser awaits recovery.
 const noRecording=()=>matchMedia('(min-width:700px) and (hover:hover) and (pointer:fine)').matches&&!document.body.matches('.recording,.pending-recording');
@@ -236,7 +238,8 @@ export function installShell(ctx){
     // In the iPhone app, Record opens the app's own Record screen: the start pane (a nearby route or a free hike, then
     // Start), or the hike already recording there or on the Watch. The browser's Record page is only for the browser.
     const app=/RouteCrafterApp\//.test(navigator.userAgent)&&window.webkit?.messageHandlers?.routecrafter;
-    if(app&&name==='activities'){try{app.postMessage({type:'tab',tab:'record'});}catch{}return;}
+    // Track on a route's page (opts.track): that route goes with it, chosen and ready to Start.
+    if(app&&name==='activities'){const id=opts.track&&!document.body.classList.contains('recording')?nativeRouteId(ctx.recordingRoute()):null;try{app.postMessage({type:'tab',tab:'record',...(id?{routeId:id}:{})});}catch{}return;}
     const generation=navigateAway(),apply=()=>{if(generation===navigation)openNow(name,opts);};
     if(!desktop.matches&&document.startViewTransition&&!stillMotion.matches&&(page==='detail')!==(name==='detail')&&barPages.includes(name)&&barPages.includes(page)){
       document.documentElement.dataset.vt=name==='detail'?'in':'out';// the page slides in from the right, and back out to the left
@@ -283,6 +286,13 @@ export function installShell(ctx){
   window.addEventListener('close-detail',()=>{if(page==='detail')close();});
   window.addEventListener('open-detail',e=>{if(page==='plan'){e.stopImmediatePropagation();toast('Close the planner with × first.');return;}// editing ends only with ×
     const {item,activity,fit}=e.detail;open('detail',{from:page,size:'half',present:()=>{if(!desktop.matches)setState('half');renderDetail(item,activity,fit);}});});
+  // What's new: recent changes and the history of every update, as a page that ← takes back to Settings.
+  function openWhatsNew(){
+    if(page==='plan'){toast('Close the planner with × first.');return;}
+    open('detail',{from:'settings',size:'full',present:()=>{clearProfileDot();clearPreview();sheet.dataset.detail='';
+      detailItem={item:{name:"What's new"},activity:'whatsnew',back:()=>open('settings'),restore:openWhatsNew};
+      title.textContent="What's new";$('detail-chip').hidden=true;renderWhatsNew($('detail-body'));}});}
+  $('whats-new-open').onclick=openWhatsNew;
   function openPoi({poi,data,forecast,control},back){
     if(page==='plan'||ctx.getDoc()?._editing){
       control?.abort();toast('Close the planner with × first.');return;
@@ -733,7 +743,7 @@ export function installShell(ctx){
   document.querySelectorAll('[data-units]').forEach(b=>b.onclick=()=>{setUnits(b.dataset.units);syncUnits();});
   if(embedded)document.querySelectorAll('[data-units="device"]').forEach(b=>{b.textContent='iPhone';b.title='Same as this iPhone';});
   syncUnits();window.addEventListener('unitschoicechange',syncUnits);
-  window.addEventListener('unitschange',()=>{if(page==='detail'&&detailItem){if(detailItem.activity==='poi')detailItem.draw();else if(detailItem.activity==='markups')renderWaypoint(detailItem.item);else renderDetail(detailItem.item,detailItem.activity,false);}updateNav();});
+  window.addEventListener('unitschange',()=>{if(page==='detail'&&detailItem&&detailItem.activity!=='whatsnew'){if(detailItem.activity==='poi')detailItem.draw();else if(detailItem.activity==='markups')renderWaypoint(detailItem.item);else renderDetail(detailItem.item,detailItem.activity,false);}updateNav();});
   // Suggestions came or were decided while one of your routes' pages is open: its note follows.
   // Only when that route's own activity changed (the page keeps its scroll otherwise).
   let shownActivity='';window.addEventListener('activitychange',()=>{if(page==='detail'&&detailItem)paintChip(detailItem.item,detailItem.activity);if(page!=='detail'||!detailItem||detailItem.activity||detailItem.item.sharedBy)return;
@@ -996,7 +1006,7 @@ export function installShell(ctx){
     const list=[];const add=(label,icon,fn,o={})=>list.push({label,icon,fn,...o});
     const pointReason=()=>item.points.length<2?'Add two route points first.':'';
     const trackReason=()=>pointReason()||recordingLockReason();
-    const navigate=copy=>async()=>{if(trackReason())return;if(await ctx.openItem(copy?ownCopy(item):item,false)){ctx.setFreeHike(false);open('activities');setFollow(true);}};
+    const navigate=copy=>async()=>{if(trackReason())return;if(await ctx.openItem(copy?ownCopy(item):item,false)){ctx.setFreeHike(false);open('activities',{track:true});setFollow(true);}};
     // On a computer there is no hike to record: a route's main action shows it on the map instead.
     const desk=noRecording();
     if(activity){add('Map','map',()=>ctx.openItem(item,true),{primary:true});if(playable(item.points))add('Play','play',()=>{window.dispatchEvent(new CustomEvent('need-2d'));startPlayback(item);});
@@ -1038,11 +1048,62 @@ export function installShell(ctx){
     if(paused)target.append(el('p',{className:'helper',textContent:`Elapsed ${elapsed(item,false)}, including ${duration(pausedMs(item))} paused in ${item.pauses.length} pause${item.pauses.length===1?'':'s'}.`}));
     if(activity&&item.source)target.append(el('p',{className:'helper',textContent:`Recorded with ${{healthkit:'Apple Health',ios:'the iPhone app',browser:'a browser',import:'a GPX import'}[item.source]||item.source}.`}));
     target.append(actions);
-    if(!activity&&item.points?.length>1)showPermits(item,permitsOpen);
+    if(!activity&&item.points?.length>1){showPermits(item,permitsOpen);showWater(item);}
     loadProfile(item);showPreview(item,activity,fit);if(!shared)showGrants(item,activity);if(!activity&&!draft)showEdited(item);
     if(activity&&!shared&&hasAutomaticName(item.name))suggestHikeName(item);
     if(activity){showAssumed(item,shared);if(!shared)showWatchTwin(item);}
     if(activity&&Date.now()-Date.parse(item.endedAt)<6*3600000)finishWeather(item);
+  }
+  let waterRequest=0,lastWater;
+  window.addEventListener('waterchoices',()=>{
+    if(page==='detail'&&detailItem&&!detailItem.activity&&detailItem.item.points?.length>1)showWater(detailItem.item);
+  });
+  async function showWater(item,retry=true){
+    const request=++waterRequest;
+    $('detail-water')?.remove();
+    if(!$('water-toggle')?.checked)return;
+    const sources=waterSources([...document.querySelectorAll('[data-water-source]:checked')].map(p=>p.dataset.waterSource));
+    if(!sources.length)return;
+    const key=geometryKey(item.points)+'@'+sources.join(',');
+    let r;
+    try{
+      if(lastWater?.key!==key||lastWater.until<=Date.now()){
+        const points=item.points.map(({lat,lng})=>({lat,lng}));
+        lastWater={key,until:Date.now()+15*60000,result:ctx.api('water-along','POST',{points,sources:sources.join(',')})};
+      }
+      r=await lastWater.result;
+      if(r.partial||sources.includes('flow')){if(lastWater?.key===key)lastWater=null;}
+    }catch{if(lastWater?.key===key)lastWater=null;}
+    if(detailItem?.item!==item||page!=='detail'||request!==waterRequest)return;
+    if(retry&&r?.flowPending)setTimeout(()=>{
+      if(request===waterRequest&&detailItem?.item===item&&page==='detail')showWater(item,false);
+    },4100);
+    const box=el('div',{id:'detail-water',className:'detail-water'},el('h3',{className:'group-title',textContent:'Water on this route'}));
+    if(!r||r.tooLarge){
+      box.append(el('p',{className:'helper',textContent:r?.tooLarge?'This route is too large to check the selected water sources.':'Water lookup unavailable.'}));
+    }else{
+      if(sources.some(s=>s!=='flow')){
+        const gap=longestDryStretch(r.total??distance(item.points),r.sources);
+        box.append(el('p',{className:'water-stretch',textContent:gap===null?'No sure water on this route. Carry all you need.':
+          'Longest stretch without sure water: '+formatDistance(gap)}));
+      }
+      if(r.partial)box.append(el('p',{className:'helper',textContent:'Some areas could not be checked.'}));
+      const rows=[...r.sources].sort((a,b)=>a.along-b.along);
+      if(rows.length){
+        const list=el('ul',{className:'water-along'});
+        for(const w of rows.slice(0,20)){
+          const icon=el('span',{className:'water-route-icon',ariaHidden:'true'});
+          icon.innerHTML=waterSymbol(w);
+          const detail=w.kind==='gauge'?' · gauge':w.sure?' · sure water':w.seasonal?' · seasonal':' · may be dry';
+          list.append(el('li',{},icon,el('button',{type:'button',className:'linkish',textContent:w.kind==='gauge'?gaugeReading(w):waterName(w),
+            onclick:()=>ctx.fit([w],{animate:true,scene:scene3D()})}),el('small',{textContent:formatDistance(w.along)+' in'+detail})));
+        }
+        box.append(list);
+        if(rows.some(w=>w.kind!=='gauge'))box.append(el('p',{className:'helper',textContent:'May be dry or off. Check before relying on it.'}));
+        if(rows.some(w=>w.kind==='gauge'))box.append(el('p',{className:'helper',textContent:'Live reading. Creeks can still be unsafe to cross.'}));
+      }
+    }
+    const actions=$('detail-body').querySelector('.detail-actions');actions?actions.before(box):$('detail-body').append(box);
   }
   // The route's permits (public/permits.js): the same accordion as in the editor. On a route you can change, the trip
   // length, entry date and entrance are set here too, saved at once (with the version check renames use).
@@ -1873,7 +1934,7 @@ export function installShell(ctx){
     const rows=routes.map(({r,away})=>{const b=el('button',{type:'button',className:'pick-row'+(r.id===current?.id?' current':'')},
       el('i',{className:'nav-swatch'}),el('span',{},el('b',{textContent:r.name}),el('small',{textContent:`${formatDistance(r.distance||distance(r.points))} · ${away<100?(at.gps?'you are on it':'here'):formatDistance(away)+' away'}`})));
       b.querySelector('.nav-swatch').style.background=r.color||'';b.querySelector('.nav-swatch').setAttribute('aria-hidden','true');
-      b.onclick=async()=>{shut();if(trackLocked())return;if(await ctx.openItem(r,false)){ctx.setFreeHike(false);open('activities');setFollow(true);}};return b;});
+      b.onclick=async()=>{shut();if(trackLocked())return;if(await ctx.openItem(r,false)){ctx.setFreeHike(false);open('activities',{track:true});setFollow(true);}};return b;});
     rows.unshift(el('button',{type:'button',className:'pick-row',textContent:'Free hike',onclick:()=>{shut();if(trackLocked())return;ctx.setFreeHike(true);navLast=null;updateNav();}}));
     const close=el('button',{type:'button',className:'icon-button share-close',textContent:'×',onclick:shut});close.setAttribute('aria-label','Close');
     pane.append(el('div',{className:'share-grip'}),el('div',{className:'share-head'},el('h3',{textContent:'Choose a hike'}),el('small',{className:'pick-where',textContent:at.gps?'Closest to you first':'Closest to the map’s centre first'}),close),el('div',{className:'pick-list'},...rows));

@@ -55,6 +55,7 @@ enum Reach: Equatable {
 /// Whether the phone has any usable network path, kept current by the system.
 final class NetworkWatch: @unchecked Sendable {
     static let shared = NetworkWatch()
+    static let changed = Notification.Name("RouteCrafterNetworkChanged")
     static let reconnected = Notification.Name("RouteCrafterNetworkReconnected")
     private let monitor = NWPathMonitor()
     private let lock = NSLock()
@@ -67,6 +68,8 @@ final class NetworkWatch: @unchecked Sendable {
             let wasOnline = self.satisfied
             self.satisfied = path.status == .satisfied
             self.lock.unlock()
+            // VPN changes can leave the underlying Wi-Fi or cellular path satisfied.
+            DispatchQueue.main.async { NotificationCenter.default.post(name: Self.changed, object: nil) }
             if !wasOnline, path.status == .satisfied {
                 DispatchQueue.main.async { NotificationCenter.default.post(name: Self.reconnected, object: nil) }
             }

@@ -32,7 +32,7 @@ test('matching uses 50% of the shorter duration, spatial segments, and nearby st
   assert.equal(together(a,hike({startedAt:'2026-11-01T10:45:00Z',endedAt:'2026-11-01T11:15:00Z'})),true,'50% of the shorter duration, not the longer');
 });
 
-test('spatial matching: the shorter hike by distance must run along the other, so turning back early still matches',()=>{
+test('the shorter hike must follow the longer one even when a member turns back early',()=>{
   const line=n=>Array.from({length:n},(_,i)=>({lat:37,lng:-119+i*.01}));
   const a=hike({points:line(11)}),early=hike({points:line(5)});
   assert.equal(together(a,early),true);assert.equal(together(early,a),true);

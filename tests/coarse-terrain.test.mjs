@@ -64,7 +64,7 @@ test('a pitched view warms its whole footprint, nearest first, sixteen at most',
 });
 
 test('a request made just after a download was dropped starts its own, not joining the abort',async()=>{
-  let calls=0;const get=async(url,signal,sent)=>{calls++;sent();await new Promise((resolve,reject)=>{signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});setTimeout(resolve,20);});return new Response('x');};
+  let calls=0;const get=async(url,signal,sent)=>{calls++;sent();await new Promise((resolve,reject)=>{signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});setImmediate(resolve);});return new Response('x');};
   const a=new AbortController(),first=sharedTile('/t/race',a.signal,get);a.abort();
   const second=sharedTile('/t/race',undefined,get);
   await assert.rejects(first.done,e=>e.name==='AbortError');

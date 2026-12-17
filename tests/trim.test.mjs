@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {trimActivity} from '../public/trim.js';
+import {trimActivity,trimRange} from '../public/trim.js';
 import {distance} from '../public/geo.js';
 
 const t0=Date.parse('2026-11-14T08:00:00Z');
@@ -25,4 +25,14 @@ test('untimed points keep the original start and end times',()=>{
 
 test('a trim must keep at least two points inside the track',()=>{
   for(const [a,b] of [[3,3],[5,2],[-1,4],[0,10],[0.5,4]])assert.throws(()=>trimActivity(activity,a,b),/at least two points/);
+});
+
+test('trim previews and writes use the same recorded endpoints',()=>{
+  const item={points:Array.from({length:8},(_,i)=>({lat:i,lng:0})),assumed:[{from:1,to:5}]};
+  assert.match(trimRange(item,0,7).reason,/Move an endpoint/);
+  assert.throws(()=>trimActivity(item,0,7),/Move an endpoint/);
+  assert.deepEqual(trimRange(item,2,7),{from:5,to:7,reason:''});
+  assert.deepEqual(trimActivity(item,2,7).points,item.points.slice(5));
+  assert.match(trimRange(item,2,4).reason,/two recorded points/);
+  assert.throws(()=>trimActivity(item,2,4),/two recorded points/);
 });

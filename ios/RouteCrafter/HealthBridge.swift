@@ -13,6 +13,8 @@ import CoreLocation
         try await health.requestAuthorization(toShare: [HKObjectType.workoutType(), routeType, HKQuantityType(.distanceWalkingRunning)], read: [HKObjectType.workoutType(), routeType])
     }
     func save(_ hike: RouteDocument, store: Store) async throws {
+        store.beginOperation()
+        defer { store.endOperation() }
         guard !store.healthSaved.contains(hike.id), hike.source == "ios" else { return }
         guard saving.insert(hike.id).inserted else { throw AppError.message("Save in progress") }
         defer { saving.remove(hike.id) }
@@ -244,12 +246,12 @@ import CoreLocation
                 RecordingLink.shared.confirmHealthSave(session)
                 hike.workoutSessionUUID = session
                 hike.recordedBy = owner
-                hike.pendingUploadServer = store.watchImports[lookupID] ?? server
+                hike.pendingUploadServer = store.watchImports[lookupID] ?? store.recordingServer
             }
             if let phone = incompletePhone(session, alias: alias ?? workoutSession, start: start, end: end) {
                 hike = phone.completingTrack(with: hike)
                 // Only send an older phone copy back to its original destination.
-                hike.pendingUploadServer = phone.pendingUploadServer ?? (store.synced.contains(phone.id) ? server : store.watchImports[lookupID])
+                hike.pendingUploadServer = phone.pendingUploadServer ?? (store.synced.contains(phone.id) ? store.recordingServer : store.watchImports[lookupID])
                 try store.add(hike)
                 store.finished(hike, announce: false)
                 imported(id); store.completedWatchImport(lookupID); count += 1

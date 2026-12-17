@@ -40,6 +40,24 @@ Compose reads substitutions from the shell or a local `.env`. Run `docker compos
 | `PERMIT_AVAILABILITY` | Off | `on` reads Inyo and Mt. Whitney availability from Recreation.gov’s undocumented website feed. | No live quota counts or opening alerts. |
 | `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | Unset | Sends permit-opening alerts to registered devices for your own app build. | No push delivery. Live availability can still be read if enabled. |
 | `TERRAIN_RAM_MB`, `TERRAIN_CACHE_GB` | 256, 4 in Compose | Memory and disk budgets for elevation tiles. | The bare server defaults to 1024 MiB and 16 GiB. |
+| `TERRAIN_WORKERS`, `TERRAIN_DECODED_MB` | 2, 128 | Elevation PNG workers (1–4) and decoded-tile memory in MiB (0 turns that cache off). | Defaults apply. |
+| `LIVE_MAX_STREAMS` | 2000 | Live update and group-hike streams per server (100–10,000). Each login can hold 20. | Defaults apply. |
+| `RIDB_WATER`, `USGS_SPRINGS` | `/ridb/water.geojson`, `/ridb/springs.geojson` | Water sources and springs built by the optional jobs in [cluster/ridb](../cluster/ridb/README.md). | Those water points are not shown. Live creek flow still works. |
+
+## Optional Google and Apple sign-in
+
+A Tailscale-mode server can also open a second, public listener for invited Google accounts and Sign in with Apple. It is off unless `PUBLIC_PORT` and the Google settings are all set. Put it behind your own HTTPS tunnel or proxy that keeps the public host name, and register `<PUBLIC_GOOGLE_ORIGIN>/auth/google/callback` as the redirect URI of a Google web OAuth client.
+
+| Variable | What it does |
+| --- | --- |
+| `PUBLIC_PORT` | Port of the public listener. Requires `AUTH_MODE=tailscale`. Bind it to loopback and reach it only through your tunnel. |
+| `PUBLIC_GOOGLE_ORIGIN` | Exact public HTTPS origin, for example `https://trails.example.com`. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Your Google OAuth web client. Keep the secret in a mode-600 env file, never in the repository. |
+| `SESSION_SECRET` | At least 32 random characters that sign public sessions. Changing it signs everyone out. |
+| `GOOGLE_ALLOWED_EMAILS` | Comma-separated invited emails. Empty admits nobody until the owner adds members in the iPhone app's Settings › Members. |
+| `GOOGLE_LINKS` | Comma-separated `email=login` pairs that open a Tailscale member's library instead of a separate one. |
+| `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID` | Your Apple team ID and iPhone bundle ID, for Sign in with Apple and invite links that open the app. Defaults are placeholders. |
+| `ASC_KEY_PATH`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_BETA_GROUP_ID` | Optional App Store Connect API key (role App Manager) that invites approved members to your own TestFlight group. Without all of them, approvals say to add testers by hand. |
 
 ## Backups
 

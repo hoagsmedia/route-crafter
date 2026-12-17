@@ -15,7 +15,7 @@ test('every category has a label and an icon',()=>{
   assert.deepEqual(Object.keys(CATEGORIES).sort(),['campground','coordinates','national-park','other','park','peak','place','ranger','trail','trailhead','water','wilderness']);
 });
 
-test('query validation: 2 to 100 characters, and a centre is both coordinates or none',()=>{
+test('search requires 2 to 100 characters and both coordinates or neither',()=>{
   assert.throws(()=>suggestQuery(P('q=a')),/2 to 100/);
   assert.throws(()=>suggestQuery(P('q=%20%20x%20')),/2 to 100/);
   assert.throws(()=>suggestQuery(P('q='+'x'.repeat(101))),/2 to 100/);
@@ -26,7 +26,7 @@ test('query validation: 2 to 100 characters, and a centre is both coordinates or
   assert.deepEqual(suggestQuery(P('q=Half&lat=37.7&lng=-119.5')),{q:'Half',center:{lat:37.7,lng:-119.5}});
 });
 
-test('categories: Open-Meteo feature codes, Recreation.gov records, map tile kinds, and names that say more',()=>{
+test('suggestions use provider codes, map features and names to infer categories',()=>{
   assert.equal(geonamesCategory('PK','Half Dome'),'peak');
   assert.equal(geonamesCategory('MT','Mount Whitney'),'peak');
   assert.equal(geonamesCategory('LK','Tenaya Lake'),'water');
@@ -54,7 +54,7 @@ test('categories: Open-Meteo feature codes, Recreation.gov records, map tile kin
   assert.equal(tileCategory('pois',{kind:'protected_area',name:'Hoover Wilderness'}),'wilderness');
 });
 
-test('match quality: whole name, leading, word start, every word, inside',()=>{
+test('whole names outrank prefixes, word matches and substrings',()=>{
   const m=(name,q)=>matchScore(normalize(name),normalize(q));
   assert.equal(m('Half Dome','half dome'),0);
   assert.equal(m('Half Dome','Half'),1);
@@ -66,7 +66,7 @@ test('match quality: whole name, leading, word start, every word, inside',()=>{
   assert.equal(normalize('Réservoir'),'reservoir');
 });
 
-test('ranking: better matches first, then nearer; near-identical names within 1 km merge',()=>{
+test('results rank by match then distance and combine similar names within a kilometre',()=>{
   const center={lat:37.75,lng:-119.55};
   const items=[
     {name:'Domeland Wilderness',lat:35.9,lng:-118.2,category:'wilderness'},// leading match, far
@@ -89,7 +89,7 @@ test('ranking: better matches first, then nearer; near-identical names within 1 
   assert.equal(rankSuggestions([{name:'X',lat:0,lng:0,category:'<img>'}],'x',null)[0].category,'other');
 });
 
-test('rows by height: about 40% of the visible height less the box, 3 to 8, never more than fit',()=>{
+test('suggestions fit the visible space below the search box',()=>{
   assert.equal(suggestRows({height:1000,top:76,row:52}),6);// desktop
   assert.equal(suggestRows({height:1600,top:76,row:52}),8);// tall screen: at most 8
   assert.equal(suggestRows({height:750,top:110,row:58}),4);// phone, keyboard down
@@ -99,7 +99,7 @@ test('rows by height: about 40% of the visible height less the box, 3 to 8, neve
   assert.equal(suggestRows({height:0}),3);
 });
 
-test('map tile names: filtered by the query, capped, one per name and category, nearest piece kept',()=>{
+test('tile suggestions keep the nearest matching piece per name and category',()=>{
   const calls=[];const feats={
     pois:[{properties:{kind:'peak',name:'Half Dome'},geometry:{type:'Point',coordinates:[-119.53,37.746]}}],
     trails:[{properties:{name:'Half Dome Trail'},geometry:{type:'LineString',coordinates:[[-119.6,37.7],[-119.59,37.71],[-119.58,37.72]]}},
@@ -187,7 +187,7 @@ test('coordinates typed into search, in common formats', async () => {
   assert.deepEqual(p('95, 10'),{error:'Those coordinates are off the map.'});
 });
 
-test('lakes: "lake" lists every lake nearest the selected trail first; named lakes still match by name', async () => {
+test('lake searches show nearby lakes first and also match specific names', async () => {
   const {isLakeQuery,nearLine,nearestFirst,rankSuggestions}=await import('../public/search-suggest.js');
   assert.ok(isLakeQuery('Lakes')&&isLakeQuery(' lake ')&&isLakeQuery('ponds'));assert.ok(!isLakeQuery('Lion Lake')&&!isLakeQuery('lakeview'));
   const trail=[{lat:36.55,lng:-118.75},{lat:36.55,lng:-118.65},{lat:36.55,lng:-118.55}],far=nearLine(trail);
@@ -201,7 +201,7 @@ test('lakes: "lake" lists every lake nearest the selected trail first; named lak
   assert.equal(named[0].lat,36.552);
 });
 
-test('lakes endpoint input: a point or an area, never a huge one', async () => {
+test('lake lookups require a point or a bounded area', async () => {
   const {lakesQuery,boxTiles,isLake}=await import('../lib/lakes.mjs');
   assert.ok(isLake({kind:'water',name:'Lion Lake'})&&isLake({kind:'mud',name:'Silurian Lake'}),'open water and dry lakes');
   assert.ok(!isLake({kind:'mud',name:'Devils Flat'})&&!isLake({kind:'information',name:'Lake View Center'})&&!isLake({kind:'water'}));

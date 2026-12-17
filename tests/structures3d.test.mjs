@@ -43,7 +43,7 @@ test('a route along a bridge is drawn on its deck; one passing under it is not',
   const {features}=structures([{properties:{is_bridge:true,kind:'major_road'},geometry:{type:'LineString',coordinates:line}}],ground,{paths:[along,under]});
   const strips=features.filter(f=>f.properties.part==='path');assert.ok(strips.length>10);assert.ok(strips.every(f=>f.properties.color==='#f00'));
 });
-test('close-up roads: basemap road lines stop at zoom 15 (bridges at 13.5) and asphalt layers take over',()=>{
+test('asphalt layers replace basemap roads and bridges at their respective zoom levels',()=>{
   const out=roadLayers([{id:'roads_highway',type:'line'},{id:'roads_bridges_major',type:'line'},{id:'roads_rail',type:'line'},{id:'places',type:'symbol'}],{dark:true,lat:33});
   assert.equal(out.find(l=>l.id==='roads_highway').maxzoom,15);assert.equal(out.find(l=>l.id==='roads_bridges_major').maxzoom,13.5);
   assert.equal(out.find(l=>l.id==='roads_rail').maxzoom,undefined);
@@ -82,19 +82,19 @@ test('a one-way carriageway deck gets two dashed lane lines, each one shape with
 import {distinctStructures} from '../public/structures3d.js';
 import {carvedTerrain} from '../public/carve.js';
 const road=(coords,props={})=>({properties:{is_bridge:true,kind:'highway',oneway:'yes',...props},geometry:{type:'LineString',coordinates:coords}});
-test('review fixes: a bridge cut at a tile edge is joined; twin carriageways 9 m apart and a footbridge beside a road stay',()=>{
+test('a bridge cut at a tile edge is joined; twin carriageways 9 m apart and a footbridge beside a road stay',()=>{
   const joined=distinctStructures([road([[-117,32.9],[-116.9993,32.9]]),road([[-116.9995,32.9],[-116.9989,32.9]])]);
   assert.equal(joined.length,1);assert.ok(Math.abs(joined[0].total-103)<3,String(joined[0].total));
   assert.equal(distinctStructures([road([[-117,32.9],[-116.999,32.9]]),road([[-117,32.90008],[-116.999,32.90008]])]).length,2);
   assert.equal(distinctStructures([road([[-117,32.9],[-116.999,32.9]],{kind:'major_road',oneway:undefined}),road([[-117,32.90005],[-116.999,32.90005]],{kind:'path',oneway:undefined})]).length,2);
 });
-test('review fixes: a bridge along a hillside is not cut down to the ground downhill of it',()=>{
+test('a bridge along a hillside is not cut down to the ground downhill of it',()=>{
   const z=17,n=2**z,lng=-117.05,lat=32.95,x=Math.floor((lng+180)/360*n),R=Math.PI/180,y=Math.floor((1-Math.log(Math.tan(Math.PI/4+lat*R/2))/Math.PI)/2*n);
   const lngOf=px=>(x*256+px)/(256*n)*360-180,latOf=py=>Math.atan(Math.sinh(Math.PI*(1-2*(y*256+py)/(256*n))))/R,data=new Uint8ClampedArray(256*256*4);
   for(let py=0;py<256;py++)for(let px=0;px<256;px++){const v=100+(128-py)*.5+32768,j=py*256+px;data[j*4]=Math.floor(v/256);data[j*4+1]=Math.floor(v)%256;data[j*4+3]=255;}// a slope rising north
   assert.equal(carve(data,z,x,y,[{line:[[lngOf(98),latOf(128)],[lngOf(158),latOf(128)]],half:2}]),false);
 });
-test('review fixes: the same bridge from another tile is not new, and bridges in view are never forgotten',()=>{
+test('the same bridge from another tile is not new, and bridges in view are never forgotten',()=>{
   const fake={addProtocol(){}},t=carvedTerrain(fake),span=(key,coords,total=100)=>({key,line:coords,half:8,total});
   assert.equal(t.addSpans([span('a',[[-117,32.9],[-116.9989,32.9]])]),true);
   assert.equal(t.addSpans([span('b',[[-117.00001,32.90001],[-116.99891,32.90001]],99)]),false);
@@ -162,7 +162,7 @@ test('the ground beside a bridge at a tile edge is read from the next tile, and 
   assert.ok(Math.abs(get(110,3)-get(128,3))<.2&&Math.abs(get(146,3)-get(128,3))<.2);// a flat floor nearly the bridge's length: steep end walls
   assert.ok(Math.abs(get(100,3)-108)<.1);// and the ends stay on the bank
 });
-test('dirt roads: service roads and tracks get an earth-coloured surface with no lines',()=>{
+test('dirt tracks and service roads have an earth-colored surface without lane markings',()=>{
   const out=roadLayers([{id:'places',type:'symbol'}],{dark:false,lat:33}),dirt=out.find(l=>l.id==='roads-3d-dirt'),f=JSON.stringify(dirt.filter);
   assert.ok(f.includes('"service"')&&f.includes('"track"'));assert.notEqual(dirt.paint['line-color'],out.find(l=>l.id==='roads-3d-minor').paint['line-color']);
   assert.ok(dirt.paint['line-width'][4]<out.find(l=>l.id==='roads-3d-minor').paint['line-width'][4]);// narrower

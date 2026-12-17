@@ -175,6 +175,11 @@ class Display(unittest.TestCase):
 
 
 class Service(unittest.TestCase):
+    def test_standalone_taps_are_kept_in_region_extracts(self):
+        import trails
+        self.assertTrue(trails.keep_node({"amenity": "water_point"}))
+        self.assertTrue(trails.keep_node({"man_made": "water_tap"}))
+
     """trails.py: the layer is added to a region file built without it, and /trails and /outline serve it."""
     def test_layer_added_to_an_older_file_and_served(self):
         import shutil, sqlite3, tempfile

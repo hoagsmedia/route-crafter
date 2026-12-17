@@ -1,10 +1,11 @@
-# Recreation.gov mirror
+# Recreation.gov and USGS mirrors
 
-Both CronJobs write as UID 1000 to the existing `/srv/route-crafter/ridb` directory. Compose mounts it read-only at `/ridb`. The app keeps its six-hour live lookup cache in its own writable map cache.
+Both CronJobs write as UID 1000 to the existing `/srv/route-crafter/ridb` directory. Compose mounts it read-only at `/ridb`. The app keeps its six-hour permit lookup cache in its own writable map cache. Live creek flow uses a separate 15-minute in-memory cache.
 
 | Pacific time | Job | Published data |
 | --- | --- | --- |
-| 04:15 daily | `ridb-export` | Full public ZIP (about 575 MB), all extracted files in `raw/`, and `trails.geojson`. |
+| 04:15 daily | `ridb-export` | Full public ZIP (about 575 MB), all extracted files in `raw/`, `trails.geojson` and `water.geojson`. |
+| 02:30 on the first of each month | `springs` | USGS NHD spring points in `springs.geojson`. |
 | 23:10 nightly | `ridb-demand` | `demand.sqlite` with daily facility aggregates and import state. |
 
 The export job revalidates a complete mirror with its ETag, then checks the expected datasets on a new download and every member’s CRC. It requires at least 501 permit entrances, one permit entrance attribute, 10,001 facilities and 1,001 recreation areas before it builds the map layer in staging. It exchanges the complete `raw/` directory on the app server’s Linux filesystem and replaces the ZIP and map file individually. Allow space for two complete copies of the ZIP, expanded export and derived layer during refresh. To measure the current copy on the app server, run `du -sh ~/route-crafter/ridb/{raw,*.zip,trails.geojson,demand.sqlite}`. The manual export fallback is `scripts/refresh-ridb.sh` from the checkout. It uses the same publisher and lock.
@@ -19,10 +20,10 @@ Set `K3S_HOST` to the SSH name of your control-plane node. Set the manifest’s 
 
 ```sh
 ssh "$K3S_HOST" 'mkdir -p ~/route-crafter/cluster/ridb ~/route-crafter/ridb'
-scp cluster/ridb/{build-trails.py,refresh-export.py,seed-demand.py,demand.mjs,k8s.yaml} "${K3S_HOST}":route-crafter/cluster/ridb/
+scp cluster/ridb/{build-trails.py,build-water.py,build-springs.py,refresh-export.py,seed-demand.py,demand.mjs,k8s.yaml} "${K3S_HOST}":route-crafter/cluster/ridb/
 ```
 
-On the app server, set `RIDB_API_KEY` in your `~/route-crafter/.env` (mode 600) for Compose. Keep the key and its source file outside `~/route-crafter/ridb/`, which is mounted into the app and both pods. Recreate the app container after changing its environment or mounts.
+On the app server, set `RIDB_API_KEY` in your `~/route-crafter/.env` (mode 600) for Compose. Keep the key and its source file outside `~/route-crafter/ridb/`, which is mounted into the app and the job pods. Recreate the app container after changing its environment or mounts.
 
 The jobs load their scripts from the `ridb-code` ConfigMap. k3s pulls `node:24-alpine` for demand and `python:3.12-slim-bookworm` for export when absent. The Python image supplies glibc’s `renameat2` for atomic directory exchange. Pin both tags to tested linux/arm64-compatible digests for reproducible deployment. Jobs have deadlines of 2 hours for export and 12 hours for demand.
 
@@ -32,10 +33,10 @@ Create the demand job’s Secret on the app server from a mode-600 file containi
 cd ~/route-crafter/cluster/ridb
 k() { sudo k3s kubectl -n route-crafter "$@"; }
 k create secret generic ridb-api --from-file=apikey="$HOME/.config/route-crafter/ridb-apikey"
-k create configmap ridb-code --from-file=refresh-export.py --from-file=build-trails.py \
-  --from-file=seed-demand.py --from-file=demand.mjs --dry-run=client -o yaml | k apply -f -
+k create configmap ridb-code --from-file=refresh-export.py --from-file=build-trails.py --from-file=build-water.py \
+  --from-file=build-springs.py --from-file=seed-demand.py --from-file=demand.mjs --dry-run=client -o yaml | k apply -f -
 k apply -f k8s.yaml
-k get cronjobs ridb-export ridb-demand
+k get cronjobs ridb-export ridb-demand springs
 ```
 
 To start the first refresh immediately, run the following on the app server while the scheduled jobs are idle. Repeat the ConfigMap and manifest apply commands after job code changes.
@@ -58,6 +59,24 @@ with sqlite3.connect(file.as_uri() + "?mode=ro", uri=True) as db:
     print(db.execute("SELECT probedOn,latestWithData,lastPulled FROM demand_state").fetchone())
 PY
 ```
+
+## USGS springs
+
+After applying the ConfigMap and manifest above, run the monthly job immediately on the control-plane node.
+
+```sh
+sudo k3s kubectl -n route-crafter create job "springs-$(date +%s)" --from=cronjob/springs
+```
+
+Or run the same publisher on the host from the checkout.
+
+```sh
+python3 cluster/ridb/build-springs.py ~/route-crafter/ridb
+```
+
+The default boxes cover California, Nevada, Arizona, Utah, Oregon, Washington, Colorado, Idaho, Montana, Wyoming and New Mexico. To replace the coverage, set `SPRING_BOXES` to a JSON array of envelopes, for example `[[-120,37,-119,38],[-112,40,-111,41]]` (west, south, east, north). Set it in the CronJob container environment or on the host command. A successful run publishes only the selected coverage.
+
+The job requests NHD spring points one page at a time in tiles up to one degree wide and high. It retries failed requests with backoff and logs failed tiles. Failed tiles and unexpectedly empty tiles retain previous points and log a warning. After ten consecutive failures the job stops with the previous file intact. These warnings exit successfully when a mirror is available. Empty publications and counts below 90% of the previous count fail and leave the previous file in place. The host and pod share a lock and replace the output atomically. The app reloads it when its modification time changes.
 
 ## Planner API
 

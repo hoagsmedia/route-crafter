@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {Terrain,routeBoxes} from '../lib/terrain.mjs';
 
-test('the want-list carries bounding boxes only: no names, owners, ids, points or times',()=>{
+test('lidar requests contain only bounding boxes and exclude identifying details',()=>{
   const whitney={id:'secret-id',name:'Private summit plan',owner:'alex@example.com',notes:'meet at 4am',startTime:'2026-11-23T12:00:00.000Z',
     points:[{lat:36.5786,lng:-118.2923,time:'2026-11-01T10:00:00Z',altitude:4421},{lat:36.5869,lng:-118.24}],checkpoints:[{lat:36.58,lng:-118.26,name:'Trail Camp'}]};
   const boxes=routeBoxes([whitney,{...whitney,id:'copy'},{points:[]},{points:[{lat:95,lng:0}]},null,{points:[{lat:10,lng:-120},{lat:20,lng:-100}]}]);
@@ -30,11 +30,10 @@ test('every lidar pod is sent the whole want-list; the seeded regions are valid 
   assert.ok(regions.length>=2);for(const {box:[w,s,e,n]} of regions)assert.ok(w<e&&s<n&&e-w<=3&&n-s<=3);
 });
 
-// The pod's own helpers are Python (cluster/lidar/night.py, no GDAL): run there when python3 is to hand.
+// The pod's own helpers are Python (cluster/lidar/night.py, no GDAL): run them with the same interpreter as the trails tests.
 const python=(code)=>spawnSync('python3',['-c',`import sys,json\nsys.path.insert(0,'cluster/lidar')\nimport night\nfrom datetime import datetime,timezone\n${code}`],{encoding:'utf8',cwd:new URL('..',import.meta.url)});
-const has=spawnSync('python3',['--version']).status===0;
 
-test('the pod works only at night in Los Angeles, shards as the app does, and never offers a wanted source for eviction',{skip:!has},()=>{
+test('the pod works only at night in Los Angeles, shards as the app does, and never offers a wanted source for eviction',()=>{
   const r=python(`
 at=lambda s: night.in_window(datetime.fromisoformat(s).replace(tzinfo=timezone.utc))
 print(json.dumps({
@@ -59,7 +58,7 @@ print(json.dumps({
   assert.deepEqual(v.order,[[5,'b.tif'],[20,'a.tif'],[30,'c.tif']]);assert.deepEqual(v.none,[]);
 });
 
-test('the source cache stays under its cap and leaves the node room: least recently used go first, never a wanted one',{skip:!has},()=>{
+test('cache eviction keeps requested sources and frees the least recently used files first',()=>{
   const r=python(`
 G=2**30
 print(json.dumps({
@@ -74,7 +73,7 @@ print(json.dumps({
   assert.deepEqual(v.fits,[]);assert.deepEqual(v.wantedOnly,[]);
 });
 
-test('overnight, each area is cut down to zoom 17, and its zoom 10-12 tiles go to the pods they shard to',{skip:!has},()=>{
+test('overnight, each area is cut down to zoom 17, and its zoom 10-12 tiles go to the pods they shard to',()=>{
   const r=python(`
 a=night.area_tiles(1404,3210)
 box=[[-118.6,36.2,-118.0,36.9]]
@@ -93,7 +92,7 @@ print(json.dumps({
   assert.deepEqual(v.parent_zooms,[10,11,12]);assert.ok(v.owned&&v.split,'each zoom 10-12 tile is cut once, by the pod that serves it');
 });
 
-test('Mapterhorn PMTiles: tile ids follow the spec, directories parse, lookups find tiles, runs and leaves',{skip:!has},()=>{
+test('Mapterhorn resolves tile ids, regional archives, directory runs and leaves',()=>{
   const r=spawnSync('python3',['-c',`import sys,json
 sys.path.insert(0,'cluster/lidar')
 import mapterhorn as m
@@ -110,7 +109,8 @@ print(json.dumps({'ids':[m.tile_id(*t) for t in [(0,0,0),(1,0,0),(1,0,1),(1,1,1)
  'archive':m.archive(16,11240,25602),'dir':e,
  'find':[m.find(e,t) for t in (4,5,6,7,8,9,10)],'range':[m.fetch(12,0,0),m.fetch(17,0,0)]}))`],{encoding:'utf8',cwd:new URL('..',import.meta.url)});
   assert.equal(r.status,0,r.stderr);const v=JSON.parse(r.stdout);
-  assert.deepEqual(v.ids,[0,1,2,3,4,5,84]);// zoom 3: 21 lower tiles, then position 63 on the curveassert.equal(v.archive,'6-10-25');
+  assert.deepEqual(v.ids,[0,1,2,3,4,5,84]);// zoom 3: 21 lower tiles, then position 63 on the curve
+  assert.equal(v.archive,'6-10-25');
   assert.deepEqual(v.dir,[[5,2,100,0],[8,1,50,100],[9,0,40,150]]);
   assert.deepEqual(v.find,[null,[5,2,100,0],[5,2,100,0],null,[8,1,50,100],[9,0,40,150],[9,0,40,150]]);
   assert.deepEqual(v.range,[null,null],'zooms outside 13-16 are never asked for');

@@ -1,21 +1,20 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {startServer,stopServer} from './support/server.mjs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {once} from 'node:events';
-import {distance} from '../lib/geo.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {PNG} from 'pngjs';
 const dir=mkdtempSync(join(tmpdir(),'route-crafter-test-'));
 const token='test-only-access-token-0123456789';
 const port=23000+Math.floor(Math.random()*10000),base=`http://127.0.0.1:${port}`;
 let server;
-async function start(){server=spawn(process.execPath,['server.mjs'],{cwd:join(import.meta.dirname,'..'),env:{...process.env,AUTH_MODE:'token',PORT:String(port),DATA_DIR:dir,ACCESS_TOKEN:token,
-  RIDB_DIR:join(import.meta.dirname,'fixtures/ridb'),RIDB_TRAILS:join(dir,'trails.geojson'),WILDERNESS_FILE:join(dir,'wilderness.geojson'),OSM_FIXTURE:join(import.meta.dirname,'fixtures/network.json')},stdio:['ignore','pipe','pipe']});await Promise.race([once(server.stdout,'data'),once(server,'exit').then(([c])=>{throw Error('Server exited '+c);})]);}
+async function start(){server=await startServer({AUTH_MODE:'token',PORT:String(port),DATA_DIR:dir,ACCESS_TOKEN:token,
+  RIDB_DIR:join(import.meta.dirname,'fixtures/ridb'),RIDB_TRAILS:join(dir,'trails.geojson'),WILDERNESS_FILE:join(dir,'wilderness.geojson'),
+    OSM_FIXTURE:join(import.meta.dirname,'fixtures/network.json')});}
 before(start);
-after(async()=>{server.kill();await once(server,'exit');rmSync(dir,{recursive:true,force:true});});
+after(async()=>{await stopServer(server);rmSync(dir,{recursive:true,force:true});});
 const request=(path,method='GET',body,headers={})=>fetch(base+'/api/'+path,{method,headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})});
 const login=(value,origin=base)=>fetch(base+'/api/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({token:value})});
 const route={name:'Test ridge',points:[{lat:37.74,lng:-119.57},{lat:37.75,lng:-119.58}],checkpoints:[{lat:37.745,lng:-119.575,name:'Water'}]};
@@ -50,7 +49,7 @@ test('token login requires POST and limits the body to 4096 bytes',async()=>{
   assert.equal((await login('x'.repeat(4097-JSON.stringify({token:''}).length))).status,413);
 });
 test('login and Bearer failures share a lockout while an existing cookie keeps working',async t=>{
-  t.after(async()=>{server.kill();await once(server,'exit');await start();});
+  t.after(async()=>{await stopServer(server);await start();});
   const res=await login(token);
   assert.equal(res.status,200);
   const cookie=res.headers.get('set-cookie').split(';')[0];
@@ -73,7 +72,7 @@ test('route edits persist through a server restart, and recorded tracks stay sep
   assert.equal((await request('activities/stable-ios-id','PUT',activity)).status,200);
   assert.equal((await (await request('activities')).json()).length,1);
   const original=await (await request('activities/stable-ios-id')).json();
-  server.kill();await once(server,'exit');
+  await stopServer(server);
   const legacy=new DatabaseSync(join(dir,'routes.sqlite'));
   legacy.exec("UPDATE documents SET body=json_set(body,'$.distance',42) WHERE id='stable-ios-id'; PRAGMA user_version=0");
   legacy.exec("DROP INDEX documents_activity_times; DROP INDEX documents_folder");
@@ -104,9 +103,8 @@ test('invalid coordinates, metadata, and activity times cannot enter storage',as
   assert.equal((await request('activities','POST',{name:'Empty hike',points:[],checkpoints:[],startedAt:'2026-01-01T00:00:00Z',endedAt:'2026-01-01T01:00:00Z'})).status,400);
   assert.equal((await request('activities','POST',{...route,startedAt:'bad',endedAt:'bad'})).status,400);
 });
-test('static assets serve locally and distance handles the date line',async()=>{
+test('the server serves the planner and Leaflet assets locally',async()=>{
   for(const path of ['/','/app.js','/geo.js','/vendor/leaflet.js','/vendor/leaflet.css'])assert.equal((await fetch(base+path)).status,200);
-  assert.ok(distance([{lat:0,lng:179.99},{lat:0,lng:-179.99}])<2300);
 });
 test('snapped geometry and editable anchors persist through the HTTP API',async()=>{
   const a={lat:37,lng:-119},b={lat:37,lng:-118.999},result=await request('snap','POST',{start:a,end:b});assert.equal(result.status,200);const snapped=await result.json();assert.equal(snapped.points.length,4);

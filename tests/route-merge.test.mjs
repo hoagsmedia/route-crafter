@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {diff,mergeRouting,mergeRoute,joinLine,MERGED} from '../public/route-merge.js';
+import {diff,mergeRouting,mergeRoute,joinLine,MERGED,
+  proposalSections,sectionStatus,applySection,waypointSuggestions,waypointStatus,applyWaypoint} from '../public/route-merge.js';
 import {flatten,calculate} from '../public/route-edit.js';
 
 // A route whose legs are "snapped": several points each, tagged by who made them, so we can see which leg survived.
@@ -38,7 +39,7 @@ test('neighbouring edits keep both points and calculate only the leg between the
   assert.deepEqual(tags(r.routing),['mine','new','theirs']);assert.deepEqual(r.resnap,[1]);assert.equal(r.overlaps,0);
 });
 
-test('a deleted point next to an inserted one: both happen, the joining leg is calculated',()=>{
+test('adjacent deletions and insertions both survive with a recalculated joining leg',()=>{
   const base=route([P(0),P(1),P(2),P(3)]);
   const mine=route([P(0),P(2),P(3)]);mine.legs[1]=base.legs[2];mine.legs[0]=leg(P(0),P(2),'mine');
   const theirs=structuredClone(base);theirs.anchors.splice(3,0,P(7));theirs.legs.splice(2,1,leg(P(2),P(7),'theirs'),leg(P(7),P(3),'theirs'));
@@ -46,7 +47,7 @@ test('a deleted point next to an inserted one: both happen, the joining leg is c
   assert.deepEqual(r.routing.anchors,[P(0),P(2),P(7),P(3)]);assert.deepEqual(tags(r.routing),['mine','theirs','theirs']);assert.equal(r.overlaps,0);
 });
 
-test('the same point changed by both: the later save (mine) wins and the clash is counted',()=>{
+test('the later save wins a point conflict and records the clash',()=>{
   const base=route([P(0),P(1),P(2)]);
   const mine=structuredClone(base);mine.anchors[1]=P(11);mine.legs=[leg(P(0),P(11),'mine'),leg(P(11),P(2),'mine')];
   const theirs=structuredClone(base);theirs.anchors[1]=P(21);theirs.legs=[leg(P(0),P(21),'theirs'),leg(P(21),P(2),'theirs')];
@@ -58,7 +59,7 @@ test('the same point changed by both: the later save (mine) wins and the clash i
   const r2=mergeRouting(base,m2,t2);valid(r2.routing);assert.deepEqual(r2.routing.anchors,[P(0),P(1),P(2),P(3)]);assert.equal(r2.overlaps,1);
 });
 
-test('a leg rerouted by one side without moving points is kept; rerouted by both, mine wins',()=>{
+test('a rerouted leg survives unless both sides reroute it and the later save wins',()=>{
   const base=route([P(0),P(1),P(2)]);
   const mine=structuredClone(base);mine.legs[0]=leg(P(0),P(1),'mine');
   const theirs=structuredClone(base);theirs.legs[1]=leg(P(1),P(2),'theirs');
@@ -75,7 +76,7 @@ test('loops (start and finish at the same place) and unchanged sides merge clean
   assert.deepEqual(mergeRouting(base,theirs,base).routing,theirs);
 });
 
-test('whole route: name, notes and waypoints merge field by field; points follow the merged legs',()=>{
+test('route fields merge independently and geometry follows the merged legs',()=>{
   const g=route([P(0),P(1),P(2)]);
   const base={name:'Ridge',notes:'',checkpoints:[],routing:g,points:flatten(g)};
   const mine={...structuredClone(base),name:'Ridge loop'};
@@ -85,7 +86,7 @@ test('whole route: name, notes and waypoints merge field by field; points follow
   assert.equal(r.doc.updatedAt,'v2');assert.deepEqual(r.doc.points,flatten(r.doc.routing));assert.equal(r.overlaps,0);
 });
 
-test('a calculated join is snapped like any edit: a trail line, never silently straight',async()=>{
+test('a calculated join must snap to a trail or report failure',async()=>{
   const base=route([P(0),P(1),P(2),P(3)]);
   const mine=structuredClone(base);mine.anchors[1]=P(11);mine.legs[0]=leg(P(0),P(11),'mine');mine.legs[1]=leg(P(11),P(2),'mine');
   const theirs=structuredClone(base);theirs.anchors[2]=P(12);theirs.legs[1]=leg(P(1),P(12),'theirs');theirs.legs[2]=leg(P(12),P(3),'theirs');
@@ -99,7 +100,7 @@ test('the same change made by both is not a clash',()=>{
   const r=mergeRouting(base,structuredClone(same),structuredClone(same));assert.equal(r.overlaps,0);assert.deepEqual(r.routing,same);
 });
 
-test('legs compare by line only: trail names and off-trail marks the server reshapes are no change',()=>{
+test('leg comparisons ignore changes to trail names and off-trail marks',()=>{
   const base=route([P(0),P(1),P(2)]),mine=structuredClone(base);mine.legs[0].trails=[{name:'Ridge',m:120.4}];mine.legs[0].offTrail=[[0,1]];
   const theirs=structuredClone(base);theirs.legs[0]=leg(P(0),P(1),'theirs');
   const r=mergeRouting(base,mine,theirs);assert.deepEqual(tags(r.routing),['theirs','base']);assert.equal(r.overlaps,0);
@@ -113,7 +114,7 @@ test('a rerouted leg whose end the other person moved is reported, never dropped
   assert.ok(mergeRouting(base,theirs,mine).overlaps>=1,'the other way round, mine replaced theirs');
 });
 
-test('waypoints merge one by one: two people adding different waypoints keep both',()=>{
+test('concurrent additions preserve both waypoints',()=>{
   const g=route([P(0),P(1)]),w=(i,name)=>({...P(i),name});
   const base={name:'R',checkpoints:[w(0,'Start')],routing:g,points:flatten(g)};
   const mine={...structuredClone(base),checkpoints:[w(0,'Start'),w(1,'Spring')]};
@@ -123,7 +124,7 @@ test('waypoints merge one by one: two people adding different waypoints keep bot
   const removed=mergeRoute(base,{...structuredClone(base),checkpoints:[]},theirs);assert.deepEqual(removed.doc.checkpoints.map(c=>c.name),['Trailhead','Camp']);
 });
 
-test('own lines merge by id: a line started on each side keeps both; one removed and left alone elsewhere is gone',()=>{
+test('merging by line id preserves independent additions and uncontested removals',()=>{
   const g=route([P(0),P(1)]),mk=(id,anchors,tag)=>({id,routing:route(anchors,tag)});
   const base={name:'R',checkpoints:[],routing:g,points:flatten(g),lines:[mk('a',[P(5),P(6)])]};
   const mine={...structuredClone(base),lines:[mk('a',[P(5),P(6),P(7)],'mine'),mk('m',[P(8),P(9)],'mine')]};
@@ -134,7 +135,7 @@ test('own lines merge by id: a line started on each side keeps both; one removed
   const kept=mergeRoute(base,{...structuredClone(base),lines:[]},mine);assert.ok(kept.doc.lines.some(l=>l.id==='a'),'removed here but changed there: the change is kept');assert.equal(kept.lost,1);
 });
 
-test('joining a line onto the route: nearest ends, turned round if needed, one path, the gap listed for snapping',()=>{
+test('a line joins at the nearest ends and queues the gap for snapping',()=>{
   const R=route([P(0),P(1),P(2)],'route');
   // The line starts right where the route ends: one shared point, no gap.
   const on=joinLine(R,route([P(2),P(3),P(4)],'line'));valid(on.routing);
@@ -256,4 +257,94 @@ test('a merged out & back too long to double becomes one way, and says so',()=>{
   const r=mergeRoute(oab(),mine,oab({notes:'n'}));
   assert.equal(r.oneWay,true);assert.equal(r.doc.outAndBack,undefined);assert.equal(r.doc.points.length,n+2,'the way out only, never over the limit');
   assert.equal(mergeRoute(oab(),oab({name:'y'}),oab()).oneWay,false);
+});
+
+// Suggested changes: what someone who may only suggest changed, section by section, and accepting one at a time.
+const proposalPoint=i=>({lat:37+i/100,lng:-119});
+// Each leg carries a tag in its middle point, so we can see whose leg is where.
+const proposalLeg=(a,b,tag)=>({mode:'snap',points:[a,{lat:(a.lat+b.lat)/2,lng:a.lng+({base:0,prop:1,owner:2}[tag]??3)*1e-4},b]});
+const proposalRoute=(ids,tag='base')=>({anchors:ids.map(proposalPoint),legs:ids.slice(1).map((b,i)=>proposalLeg(proposalPoint(ids[i]),proposalPoint(b),tag))});
+const tagOf=l=>Math.round((l.points[1].lng+119)*1e4);
+
+test('suggestions split at shared points and accepting one section preserves every other leg',()=>{
+  const base=proposalRoute([0,1,2,3,4,5]);
+  // Suggested: a new point between 1 and 2, and a rerouted leg 4→5 (points unchanged).
+  const prop=structuredClone(base);prop.anchors.splice(2,0,proposalPoint(1.5));prop.legs.splice(1,1,proposalLeg(proposalPoint(1),proposalPoint(1.5),'prop'),proposalLeg(proposalPoint(1.5),proposalPoint(2),'prop'));prop.legs[5]=proposalLeg(proposalPoint(4),proposalPoint(5),'prop');
+  const secs=proposalSections(base,prop);
+  assert.deepEqual(secs.map(s=>[s.base,s.prop]),[[[1,2],[1,3]],[[4,5],[5,6]]]);
+  assert.notEqual(secs[0].key,secs[1].key);
+  // Nothing changed: no sections.
+  assert.deepEqual(proposalSections(base,structuredClone(base)),[]);
+  const [first,second]=secs;
+  let cur=base;const s=sectionStatus(base,cur,prop,first);assert.equal(s.status,'pending');
+  cur=applySection(cur,prop,first,s.at);valid(cur);
+  assert.deepEqual(cur.anchors,[proposalPoint(0),proposalPoint(1),proposalPoint(1.5),proposalPoint(2),proposalPoint(3),proposalPoint(4),proposalPoint(5)]);assert.deepEqual(cur.legs.map(tagOf),[0,1,1,0,0,0]);
+  // That one now reads as accepted; the other is still pending, at its new place.
+  assert.equal(sectionStatus(base,cur,prop,first).status,'accepted');
+  const s2=sectionStatus(base,cur,prop,second);assert.equal(s2.status,'pending');assert.deepEqual(s2.at,[5,6]);
+  cur=applySection(cur,prop,second,s2.at);valid(cur);assert.deepEqual(cur,prop,'all accepted: the suggestion itself');
+});
+
+test('a suggestion at either end, or a whole new route, applies too',()=>{
+  const base=proposalRoute([0,1,2]);
+  const longer=structuredClone(base);longer.anchors.push(proposalPoint(3));longer.legs.push(proposalLeg(proposalPoint(2),proposalPoint(3),'prop'));
+  const [end]=proposalSections(base,longer);assert.deepEqual(end.base,[2,3]);
+  let cur=applySection(base,longer,end,sectionStatus(base,base,longer,end).at);valid(cur);assert.deepEqual(cur,longer);
+  const start=structuredClone(base);start.anchors[0]=proposalPoint(-1);start.legs[0]=proposalLeg(proposalPoint(-1),proposalPoint(1),'prop');
+  const [s]=proposalSections(base,start);assert.deepEqual(s.base,[-1,1]);
+  cur=applySection(base,start,s,sectionStatus(base,base,start,s).at);valid(cur);assert.deepEqual(cur,start);
+  const other=proposalRoute([7,8,9],'prop'),[all]=proposalSections(base,other);
+  cur=applySection(base,other,all,sectionStatus(base,base,other,all).at);valid(cur);assert.deepEqual(cur,other);
+});
+
+test('owner edits block stale suggestions only on the affected stretch',()=>{
+  const base=proposalRoute([0,1,2,3,4]),prop=structuredClone(base);
+  prop.legs[0]=proposalLeg(proposalPoint(0),proposalPoint(1),'prop');prop.legs[3]=proposalLeg(proposalPoint(3),proposalPoint(4),'prop');
+  const [a,b]=proposalSections(base,prop);
+  // The owner rerouted 0→1 and added a point at the start meanwhile.
+  const cur=structuredClone(base);cur.legs[0]=proposalLeg(proposalPoint(0),proposalPoint(1),'owner');cur.anchors.unshift(proposalPoint(-1));cur.legs.unshift(proposalLeg(proposalPoint(-1),proposalPoint(0),'owner'));
+  assert.equal(sectionStatus(base,cur,prop,a).status,'stale');
+  const sb=sectionStatus(base,cur,prop,b);assert.equal(sb.status,'pending');assert.deepEqual(sb.at,[4,5]);
+  const out=applySection(cur,prop,b,sb.at);valid(out);assert.deepEqual(out.legs.map(tagOf),[2,2,0,0,1]);
+});
+
+test('owners can accept waypoint additions, edits and removals separately',()=>{
+  const camp={id:'w1',lat:37,lng:-119,name:'Camp'},water={id:'w2',lat:37.1,lng:-119,name:'Water'},old={lat:37.2,lng:-119,name:'Old'};
+  const base=[camp,old],prop=[{...camp,name:'Lake camp'},water];
+  const s=waypointSuggestions(base,prop);
+  assert.deepEqual(s.map(x=>x.kind).sort(),['add','change','remove']);
+  let cur=structuredClone(base);for(const x of s){assert.equal(waypointStatus(cur,x),'pending');cur=applyWaypoint(cur,x);assert.equal(waypointStatus(cur,x),'accepted');}
+  assert.deepEqual(cur.map(w=>w.name).sort(),['Lake camp','Water']);
+  // The owner renamed it meanwhile: the suggested rename is stale.
+  const change=s.find(x=>x.kind==='change');assert.equal(waypointStatus([{...camp,name:'High camp'}],change),'stale');
+});
+
+test('two identical proposed waypoints without ids can be accepted separately',()=>{
+  const w={lat:37,lng:-119,name:'Spring'},s=waypointSuggestions([],[w,{...w}]);
+  assert.equal(s.length,2);assert.notEqual(s[0].key,s[1].key);
+  let cur=applyWaypoint([],s[0]);assert.equal(waypointStatus(cur,s[0]),'accepted');assert.equal(waypointStatus(cur,s[1]),'pending');
+  cur=applyWaypoint(cur,s[1]);assert.equal(cur.length,2);assert.equal(waypointStatus(cur,s[1]),'accepted');
+});
+
+test('an accepted waypoint suggestion stays accepted when the owner later takes its route point away',()=>{
+  const add={lat:37,lng:-119,name:'Spring'},[a]=waypointSuggestions([],[add]);
+  const kept=applyWaypoint([],a);kept[0].guide=false;assert.equal(waypointStatus(kept,a),'accepted');
+  const base=[{id:'w1',lat:37,lng:-119,name:'Camp'}],[c]=waypointSuggestions(base,[{...base[0],name:'Creek camp'}]);
+  const renamed=applyWaypoint(base,c);renamed[0].guide=false;assert.equal(waypointStatus(renamed,c),'accepted');
+  // Only whether a waypoint guides the route differs: nothing to suggest.
+  assert.deepEqual(waypointSuggestions(base,[{...base[0],guide:false}]),[]);
+});
+
+test('section comparisons reuse results until the route changes',()=>{
+  const n=500,at=(i,o=0)=>({lat:37+i*1e-4+o,lng:-119}),make=o=>{const anchors=Array.from({length:n},(_,i)=>at(i,i%2?o:0));return {anchors,legs:anchors.slice(1).map((b,i)=>({mode:'point',points:[anchors[i],b]}))};};
+  const base=make(0),prop=make(1e-5),secs=proposalSections(base,prop);assert.equal(secs.length,250);
+  // One comparison of two 500-point versions, timed; every section together must cost nowhere near 250 of them.
+  const timed=fn=>{const t=performance.now();fn();return performance.now()-t;};
+  const one=Math.min(...Array.from({length:5},(_,k)=>timed(()=>sectionStatus(base,make(k*1e-6+2e-5),prop,secs[0]))));
+  const cur=structuredClone(base),all=timed(()=>{for(const s of secs)assert.equal(sectionStatus(base,cur,prop,s).status,'pending');});
+  assert.ok(all<40*one+20,`250 sections took ${all.toFixed(0)} ms; one comparison takes ${one.toFixed(1)} ms`);
+  // The same objects, changed in place (as Reverse does): never answered from the comparison remembered before.
+  const [first]=secs,[cf,ct]=sectionStatus(base,cur,prop,first).at;
+  cur.anchors.splice(cf+1,ct-cf-1,...prop.anchors.slice(first.prop[0]+1,first.prop[1]));cur.legs.splice(cf,ct-cf,...prop.legs.slice(first.prop[0],first.prop[1]));
+  assert.equal(sectionStatus(base,cur,prop,first).status,'accepted');
 });

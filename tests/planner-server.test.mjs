@@ -42,7 +42,9 @@ test('real handler reuses network gzip, negotiates shell encoding and invalidate
   assert.equal((await request('/app.js',null,{'if-none-match':br.headers.ETag})).status,304);
   const points=[{lat:37,lng:-119},{lat:37.001,lng:-119}];
   const net={plain:true,nodeTags:true,elements:JSON.parse(readFileSync(process.env.OSM_FIXTURE)).elements,structures:[],padding:'x'.repeat(1500)};
-  db.prepare('INSERT INTO networks VALUES (?,?,?)').run('36.98,-119.02,37.02,-118.98',JSON.stringify(net),Date.now());
+  // Map areas are cached in map-cache.sqlite, not the library.
+  const cache=new DatabaseSync(join(dir,'map-cache.sqlite'));t.after(()=>cache.close());
+  cache.prepare('INSERT INTO networks VALUES (?,?,?)').run('36.98,-119.02,37.02,-118.98',JSON.stringify(net),Date.now());
   const stringify=t.mock.method(JSON,'stringify'),gz=()=>request('/api/network',{points},{'accept-encoding':'gzip'});
   const r=await gz();assert.ok(JSON.parse(gunzipSync(r.bytes)).nodeTags);
   assert.deepEqual((await gz()).bytes,r.bytes);assert.equal(stringify.mock.calls.filter(c=>c.arguments[0]?.padding).length,1);stringify.mock.restore();

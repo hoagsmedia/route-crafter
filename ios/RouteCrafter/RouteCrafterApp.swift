@@ -26,7 +26,9 @@ func isAppBound(_ server: String) -> Bool {
         guard !Self.testing else { return true }
         NetworkWatch.start()
         Task {
+            store.recorder = recorder
             await store.openInitialLibrary()
+            await store.selectConnection()
             // Terrain messages can launch the companion before a SwiftUI scene exists.
             recorder.attach(store)
             WatchSync.shared.activate(); WatchSync.shared.send(store.routes, store: store)
@@ -65,7 +67,13 @@ func isAppBound(_ server: String) -> Bool {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     var body: some Scene { WindowGroup {
         if AppDelegate.testing { Color.clear }
-        else { LibraryScene(appDelegate: appDelegate) }
+        else {
+            LibraryScene(appDelegate: appDelegate)
+                .onOpenURL { appDelegate.store.openInvite($0) }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL { appDelegate.store.openInvite(url) }
+                }
+        }
     } }
 }
 private struct LibraryScene: View {
@@ -95,6 +103,7 @@ struct ContentView: View {
     @State private var mapStyle = 0
     @State private var camera: MapCameraPosition = .automatic
     @State private var working = false
+    @State private var showingMembers = false
     @State private var discardID: String?
     @State private var confirmFinishGroup = false
     /// Opened while the Watch records: its state reaches the phone a moment after launch. Record opens then too.
@@ -108,6 +117,8 @@ private struct LateHikeOpensRecord: ViewModifier {
 }
 /// Stop and the manual Turn around ask first: one stray tap would end the hike, or fold its route for good.
     @State private var confirmStop = false
+    /// Start was tapped: three, two, one (a tap skips it), then the hike starts.
+    @State private var countingDown = false
     @State private var confirmTurn = false
     /// Back from the background (or just launched): only then does a hike in progress open Record.
     @State private var fromBackground = true
@@ -170,11 +181,10 @@ private struct LateHikeOpensRecord: ViewModifier {
     /// Hikes waiting for the replace confirmation: some of them are already on the homelab and were changed there.
     @State private var pendingUpload: [RouteDocument]?
     /// A finished hike that could not upload straight away: opened on its page once a later upload succeeds.
-    @AppStorage("openAfterUpload") private var openAfterUploadList = ""
     /// Hikes finished offline, waiting to open on their page once uploaded (kept across app restarts).
     private var openAfterUpload: [String] {
-        get { openAfterUploadList.split(separator: ",").map(String.init) }
-        nonmutating set { openAfterUploadList = newValue.suffix(20).joined(separator: ",") }
+        get { store.openAfterUpload }
+        nonmutating set { store.openAfterUpload = newValue }
     }
     /// Record: the hike panel folded down to one row (time, distance, pace and the buttons) so the map gets the screen.
     /// Units (Settings here or in the planner): nil until chosen, then the planner adopts it.
@@ -245,7 +255,7 @@ private struct LateHikeOpensRecord: ViewModifier {
     /// Activities lists only what still needs doing: hikes not on the server (or not known to be), and iPhone recordings
     /// not yet saved to Apple Health. A hike already on the server, even a version that differs there, is left out.
     private func needsAction(_ hike: RouteDocument) -> Bool {
-        if hike.pendingUploadServer == store.server { return true }
+        if store.canResume(hike) { return true }
         if hike.endedAt == nil || (hike.source == "ios" && !store.healthSaved.contains(hike.id)) { return true }
         return phoneOnly(hike)
     }
@@ -468,6 +478,7 @@ private struct LateHikeOpensRecord: ViewModifier {
                 openRoute(store.routes.first { $0.id == id })
             })) {
                 Text("Free hike").tag("")
+                if nearbyRoutes.isEmpty { Text("No saved routes within a mile") }
                 // Nearest first, with how far each is from here (as known), so a close hike is the first to pick.
                 ForEach(nearbyRoutes, id: \.route.id) { item in
                     Text(item.away.map { "\(item.route.name) · \(HikeUnits.distanceText($0))" } ?? item.route.name).tag(item.route.id)
@@ -475,7 +486,7 @@ private struct LateHikeOpensRecord: ViewModifier {
             }
         } label: {
             HStack {
-                Label(selected?.name ?? "Choose route", systemImage: "map").lineLimit(1)
+                Label(selected?.name ?? "Free hike", systemImage: "map").lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.footnote)
             }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
         }
@@ -484,9 +495,12 @@ private struct LateHikeOpensRecord: ViewModifier {
     }
 
     /// Saved routes by distance from here (the phone's last known fix); in saved order without one.
+    /// Saved routes within a mile of here (the phone's last known fix), nearest first; the chosen route always stays
+    /// (Track on a route's page picks it from anywhere). Without a fix only the chosen one shows.
     private var nearbyRoutes: [(route: RouteDocument, away: Double?)] {
-        guard let fix = recorder.currentLocation, fix.horizontalAccuracy >= 0, abs(fix.timestamp.timeIntervalSinceNow) < 1800 else { return store.routes.map { ($0, nil) } }
-        return store.routes.map { ($0, RouteLine($0.points.map(\.coordinate))?.nearest(fix.coordinate).distance) }
+        let fix = recorder.currentLocation.flatMap { $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSinceNow) < 1800 ? $0 : nil }
+        return store.routes.map { route in (route, fix.flatMap { RouteLine(route.points.map(\.coordinate))?.nearest($0.coordinate).distance }) }
+            .filter { $0.route.id == selected?.id || ($0.away ?? .infinity) <= 1609.344 }
             .sorted { ($0.away ?? .infinity) < ($1.away ?? .infinity) }
     }
     private func chooseRoute(_ route: RouteDocument?) {
@@ -504,20 +518,20 @@ private struct LateHikeOpensRecord: ViewModifier {
     }
     private var plannerTab: some View {
         Group {
-            if store.server.isEmpty { ContentUnavailableView("Connect to your server", systemImage: "mountain.2", description: Text("Turn on Tailscale, then connect to your server in Settings.")) }
-            else { PlannerView(server: store.server, onMessage: handlePlanner, page: $plannerPage, recording: recorder.active != nil, watch: paired.remote, returnLeg: .init(hike: recorder.active, watch: paired.remote), night: night, appearance: plannerAppearance, units: units, recorder: recorder).id(plannerRevision).ignoresSafeArea()
+            if store.server.isEmpty { WelcomeView(working: working, run: run) }
+            else { PlannerView(server: store.server, publicSession: store.usesPublicServer ? store.publicSession : nil, onMessage: handlePlanner, page: $plannerPage, recording: recorder.active != nil, watch: paired.remote, returnLeg: .init(hike: recorder.active, watch: paired.remote), night: night, appearance: plannerAppearance, units: units, recorder: recorder).id(plannerRevision).ignoresSafeArea()
                 .task(id: plannerShown && scenePhase == .active) {
                     guard plannerShown, scenePhase == .active else { return }
                     // Give the network a moment to come up on launch or after switching back from Tailscale.
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
                     await checkPlannerConnection()
                 }
-                .id(store.server)
+                .id(store.connectionID)
             }
         }
         .overlay(alignment: .top) {
             if plannerShown && store.serverUnreachable {
-                PlannerConnectionBanner(reach: store.reach) {
+                PlannerConnectionBanner(reach: store.reach, path: store.usesPublicServer ? store.provider.title : "Tailscale") {
                     // Reload only a page that failed to load. A loaded planner (perhaps mid-edit) keeps
                     // its state and reconnects by itself once the server answers.
                     if plannerFailed { plannerFailed = false; plannerRevision += 1 }
@@ -531,7 +545,7 @@ private struct LateHikeOpensRecord: ViewModifier {
                 }
             }
         }
-        .onChange(of: store.server) { plannerShown = false; plannerFailed = false; coverStart = Date(); coverReady = nil }
+        .onChange(of: store.connectionID) { plannerShown = false; plannerFailed = false; coverStart = Date(); coverReady = nil }
         // Only during a hike: its live time and distance, back to Record. Otherwise the planner's own tab bar has Record.
         .overlay(alignment: .bottom) {
             if isAppBound(store.server), plannerShown, mapClear, recorder.active != nil || paired.remote != nil {
@@ -597,11 +611,11 @@ private struct LateHikeOpensRecord: ViewModifier {
                 } footer: {
                     if !canChooseRoute && !store.routes.isEmpty { Text("Finish recording to change route.") }
                 }
-            }.scrollContentBackground(.hidden).background(Color.paper).navigationTitle("Saved routes").backToMap().toolbar { Button { run { try await store.refresh(); store.inform("Routes synced") } } label: { Image(systemName: "arrow.triangle.2.circlepath") }.accessibilityLabel("Sync").disabled(working) }
+            }.scrollContentBackground(.hidden).background(Color.paper).navigationTitle("Saved routes").backToMap().toolbar { Button { run { try await store.refresh() } } label: { Image(systemName: "arrow.triangle.2.circlepath") }.accessibilityLabel("Sync").disabled(working) }
         }
     }
 
-    var body: some View {
+    private var libraryTabs: some View {
         TabView(selection: $tab) {
             plannerTab
                 .toolbar(isAppBound(store.server) ? .hidden : .visible, for: .tabBar)
@@ -633,7 +647,7 @@ private struct LateHikeOpensRecord: ViewModifier {
                     VStack(spacing: 12) {
                     // Only a route being followed gets a title; a free hike needs none.
                     let title = recorder.active.flatMap { $0.guideId != nil ? $0.name : nil } ?? (paired.remote != nil ? paired.remote?.routeName : selected?.name)
-                    if canChooseRoute && !store.routes.isEmpty { recordRoutePicker }
+                    if canChooseRoute { recordRoutePicker }
                     else if paired.remote != nil || title != nil {
                         HStack(spacing: 6) {
                             if paired.remote != nil { Image(systemName: "applewatch").accessibilityLabel(recorder.active == nil ? "Recording on Apple Watch" : "Both devices recording") }
@@ -654,6 +668,7 @@ private struct LateHikeOpensRecord: ViewModifier {
                 }.navigationTitle("Record").backToMap().navigationBarTitleDisplayMode(.inline)
                 .modifier(FinishGroupQuestion(isPresented: $confirmFinishGroup, finish: finishHike))
                 .modifier(HikeQuestions(stop: $confirmStop, turn: $confirmTurn, save: saveHike, turnAround: { recorder.turnAround() }))
+                .overlay { if countingDown { StartCountdown(start: launchHike).transition(.opacity) } }
                 .confirmationDialog(farRoute ? "This route is over 5 km away" : "Record on iPhone too?", isPresented: $confirmStart, titleVisibility: .visible) {
                     if farRoute {
                         Button("Free hike") { chooseRoute(nil); startConfirmed() }
@@ -786,6 +801,13 @@ private struct LateHikeOpensRecord: ViewModifier {
             }.tabItem { Label("Activities", systemImage: "figure.hiking") }.tag(3)
             SettingsView(working: working, run: run).tabItem { Label("Settings", systemImage: "gear") }.tag(4)
         }
+    }
+
+    var body: some View {
+        Group {
+            if store.needsSignIn && recorder.active == nil { WelcomeView(working: working, run: run) }
+            else { libraryTabs }
+        }
         #if DEBUG
         // Simulator checks: `-demoActivity YES` (with `-demoPick <metres>` for the chart's readout) shows the detail of a
         // sample hike over everything, so it can be seen without opening anyone's real hikes.
@@ -798,6 +820,11 @@ private struct LateHikeOpensRecord: ViewModifier {
         // The web planner's dock is the app's one main navigation (it opens these native screens); each native screen gets a
         // way back to the map instead of a second tab bar. Another server address has no bridge, so the tab bar stays there.
         .environment(\.backToMap, isAppBound(store.server) ? { tab = 0 } : nil)
+        .onReceive(NotificationCenter.default.publisher(for: MembersView.open)) { _ in
+            guard store.isOwner else { return }
+            tab = 4
+            store.openMembers = true
+        }
         .alert("Route Crafter", isPresented: Binding(get: { store.cacheNotice != nil || recorder.recoveryNotice != nil || store.message != nil || recorder.error != nil }, set: { _ in }),
                presenting: (account: store.account, cache: store.cacheNotice, recovery: recorder.recoveryNotice, message: store.message ?? recorder.error)) { shown in
             Button("OK") {
@@ -826,8 +853,6 @@ private struct LateHikeOpensRecord: ViewModifier {
             if UserDefaults.standard.object(forKey: "initialTab") != nil { tab = UserDefaults.standard.integer(forKey: "initialTab") }
             // `-startHike YES` starts a recording on the Record tab, so its screen can be checked in the Simulator.
             if UserDefaults.standard.bool(forKey: "startHike") { tab = 2; startHike() }
-            do { try await store.refresh() }
-            catch { store.connectionStatus = Reach.now() == .tailscaleOff ? "Turn on Tailscale to connect" : "Not connected" }
         }
         // Back in the app: terrain that failed to load (no connection) is tried again for the Watch.
         .onChange(of: scenePhase, initial: true) { _, phase in
@@ -835,8 +860,8 @@ private struct LateHikeOpensRecord: ViewModifier {
             // Opened during a hike (on this phone or the Watch): straight to its recording. Only from the background:
             // Control Center, a call banner or a permission alert only make the app inactive for a moment.
             if phase == .background { fromBackground = true }
-            if phase == .active, fromBackground { fromBackground = false; activatedAt = Date(); if recorder.active != nil || paired.remote != nil { tab = 2 } }
-            if phase == .active { store.retryFinishedUploads(); recorder.becameActive(); RecordingLink.shared.connected(); WatchSync.shared.send(store.routes, store: store) }
+            if phase == .active, fromBackground { store.scheduleSelection(delay: 0, retryUploads: true); fromBackground = false; activatedAt = Date(); if recorder.active != nil || paired.remote != nil { tab = 2 } }
+            if phase == .active { recorder.becameActive(); RecordingLink.shared.connected(); WatchSync.shared.send(store.routes, store: store) }
             else { recorder.flush() }
         }
         .task(id: scenePhase == .active ? store.watchImports : [:]) {
@@ -853,23 +878,10 @@ private struct LateHikeOpensRecord: ViewModifier {
         .onChange(of: store.uploadedFinish, initial: true) { _, id in
             if let id { openFinished(id); store.uploadedFinish = nil }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NetworkWatch.reconnected)) { _ in
-            store.retryFinishedUploads()
-            UIApplication.shared.registerForRemoteNotifications()
-        }
-        .onChange(of: store.serverUnreachable) { _, down in
-            guard !down else { return }
-            store.retryFinishedUploads()
-            // Anything that reaches the server clears the banner (and its retry loop): the failed planner page loads again too.
-            if plannerFailed { plannerFailed = false; plannerRevision += 1 }
-        }
-        .onChange(of: store.server) { lastRemoval = nil }
-        .onChange(of: store.account) { lastRemoval = nil; RecordingLink.shared.reconcileCurrent() }
+        .modifier(ConnectionLifecycle(serverChanged: serverChanged, accountChanged: accountChanged, recovered: recovered))
         .onReceive(store.$routes) { routes in reconcileSelectedRoute(in: routes) }
-        // The Watch follows the same routes: its list is refreshed whenever the library changes.
-        .onReceive(store.$routes.dropFirst().debounce(for: .seconds(2), scheduler: RunLoop.main)) { WatchSync.shared.send($0, store: store) }
         // Night mode ends with the hike.
-        .onChange(of: recorder.active == nil) { _, ended in if ended { night = false; reconcileSelectedRoute(in: store.routes) } }
+        .onChange(of: recorder.active == nil) { _, ended in if ended { night = false; reconcileSelectedRoute(in: store.routes); store.scheduleSelection() } }
         .onChange(of: units) { recorder.unitsChanged(); WatchSync.shared.sendSettings() }
         .modifier(LateHikeOpensRecord(hiking: recorder.active != nil || paired.remote != nil, tab: $tab, activatedAt: activatedAt))
         .onChange(of: tab) { old, now in
@@ -893,7 +905,7 @@ private struct LateHikeOpensRecord: ViewModifier {
         .overlay(alignment: .top) { if working { ProgressView().padding(12).background(.regularMaterial,in:Capsule()) } }
         .modifier(GroupHikeOverlay(group: group, recording: recorder.active != nil, start: startConfirmed,
                                    openGroup: { tab = 0; NotificationCenter.default.post(name: PlannerView.openGroup, object: nil) }))
-        .overlay { if tab == 0 && !plannerShown && !store.server.isEmpty { PlannerLoading(night: night, start: coverStart, ready: coverReady, still: reduceMotion)
+        .overlay { if tab == 0 && !plannerShown && !store.server.isEmpty && !store.needsSignIn { PlannerLoading(night: night, start: coverStart, ready: coverReady, still: reduceMotion)
             // The fill begins a second after the launch screen first showed (the app's start), or as soon as this
             // cover is drawn if that is later: never a jump from empty.
             .onAppear { if coverReady == nil { coverStart = max(PlannerLoading.launched, Date().addingTimeInterval(-PlannerLoading.delay)) } }
@@ -901,6 +913,36 @@ private struct LateHikeOpensRecord: ViewModifier {
             .transition(.opacity) } }
         // Outermost, so the spinner, group/SOS banners and the loading cover sit below the notice, never over it.
         .modifier(NoticeBanner(reduceMotion: reduceMotion))
+        .sheet(isPresented: $showingMembers) {
+            NavigationStack {
+                MembersView(connection: store.connectionID).id(store.connectionID)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMembers = false } }
+                    }
+            }
+        }
+        // Keep the current planner and recording mounted underneath an incoming invitation.
+        .fullScreenCover(item: $store.invite) { link in
+            WelcomeView(working: working, run: run, invite: link)
+                .overlay(alignment: .top) { if working { ProgressView().padding() } }
+        }
+    }
+    private func serverChanged() {
+        lastRemoval = nil
+        if store.server.isEmpty { tab = recorder.active == nil ? 0 : 2 }
+    }
+    private func accountChanged() {
+        lastRemoval = nil
+        pendingUpload = nil
+        pendingRemoval = nil
+        hikeSelection = []
+        handoff = nil
+        plannerPage = nil
+        chooseRoute(nil)
+        RecordingLink.shared.reconcileCurrent()
+    }
+    private func recovered() {
+        if plannerFailed { plannerFailed = false; plannerRevision += 1 }
     }
     /// The map is ready: the mountain glides to full, holds a second, then the map fades in.
     private func revealPlanner() {
@@ -922,6 +964,14 @@ private struct LateHikeOpensRecord: ViewModifier {
     /// Messages from the web planner (window.webkit.messageHandlers.routecrafter).
     private func handlePlanner(_ message: [String: Any]) {
         switch message["type"] as? String {
+        case "members": if store.isOwner { showingMembers = true }
+        case "accountChanged": store.scheduleSelection(delay: 0)
+        case "googleSignOut":
+            guard store.usesPublicServer else { return }
+            Task { do { try await store.signOut() } catch { store.message = error.localizedDescription } }
+        case "googleSessionEnded":
+            guard store.usesPublicServer, store.publicSession != nil else { return }
+            store.scheduleSelection(delay: 0) // confirm rejection with the native session probe
         case "plannerFailed":
             plannerFailed = true
             if plannerShown { Task { await checkPlannerConnection() } }
@@ -1001,6 +1051,11 @@ private struct LateHikeOpensRecord: ViewModifier {
         if paired.remote != nil || confirmWatch || farRoute { confirmStart = true } else { startConfirmed() }
     }
     private func startConfirmed() {
+        guard recorder.active == nil, handoff == nil else { return }
+        countingDown = true
+    }
+    private func launchHike() {
+        countingDown = false
         guard recorder.active == nil, handoff == nil else { return }
         guard paired.remote != nil || reconcileSelectedRoute(in: store.routes) else { return }
         routeSelectionNotice = nil
@@ -1091,6 +1146,41 @@ private struct HikeQuestions: ViewModifier {
             } message: { Text("To go counts the way back to the start.") }
     }
 }
+
+/// Three, two, one before a hike starts (as Apple Fitness counts down): a ring fills each second; a tap starts at once.
+struct StartCountdown: View {
+    let start: () -> Void
+    @State private var left = 3
+    @State private var fill = 0.0
+    @State private var started = false
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.82).ignoresSafeArea()
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.18), lineWidth: 10)
+                Circle().trim(from: 0, to: fill).stroke(Color.green, style: StrokeStyle(lineWidth: 10, lineCap: .round)).rotationEffect(.degrees(-90))
+                Text("\(left)").font(.system(size: 72, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(.white).contentTransition(.numericText(countsDown: true))
+            }
+            .frame(width: 200, height: 200)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { go() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Starting in \(left)")
+        .accessibilityHint("Tap to start now")
+        .accessibilityAddTraits(.isButton)
+        .task {
+            for n in stride(from: 3, through: 1, by: -1) {
+                guard !started else { return }
+                withAnimation(.snappy) { left = n }
+                fill = 0; withAnimation(.linear(duration: 1)) { fill = 1 }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            go()
+        }
+    }
+    private func go() { guard !started else { return }; started = true; start() }
+}
 private struct RecordButton: View {
     let title: String, symbol: String, tint: Color, action: () -> Void
     @Environment(\.isEnabled) private var enabled
@@ -1135,34 +1225,183 @@ private extension View {
         if enabled { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered).disabled(true) }
     }
 }
+private struct ConnectionLifecycle: ViewModifier {
+    @EnvironmentObject var store: Store
+    @Environment(\.scenePhase) private var phase
+    let serverChanged: () -> Void
+    let accountChanged: () -> Void
+    let recovered: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: NetworkWatch.changed)) { _ in store.scheduleSelection(retryUploads: true) }
+            .onReceive(NotificationCenter.default.publisher(for: NetworkWatch.reconnected)) { _ in
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+            .onChange(of: store.serverUnreachable) { _, down in
+                if !down { store.retryFinishedUploads(); recovered() }
+            }
+            .onChange(of: store.server) {
+                serverChanged()
+                if !store.server.isEmpty { WatchSync.shared.send(store.routes, store: store) }
+            }
+            .onChange(of: store.account, accountChanged)
+            .onReceive(store.$routes.dropFirst().debounce(for: .seconds(2), scheduler: RunLoop.main)) { routes in
+                WatchSync.shared.send(routes, store: store)
+            }
+            // A VPN can return without changing the default Wi-Fi path. Retry while its
+            // interface is up, including when the welcome screen has no planner to poll.
+            .task(id: phase) {
+                while phase == .active {
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    if !store.tailscaleServer.isEmpty, !store.tailscaleConnected, Reach.tailscaleTunnelUp() {
+                        store.scheduleSelection(delay: 0)
+                    }
+                }
+            }
+    }
+}
+
+private struct WelcomeView: View {
+    let working: Bool
+    let run: (@escaping () async throws -> Void) -> Void
+    var invite: InviteLink?
+    @EnvironmentObject private var store: Store
+    @Environment(\.colorScheme) private var scheme
+    @State private var showingSettings = false
+    @State private var requesting: PublicSignIn.JoinRequest?
+
+    var body: some View {
+        if showingSettings {
+            SettingsView(working: working, run: run, close: { showingSettings = false })
+                .environment(\.backToMap, nil)
+        } else {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Image("LaunchMountain").renderingMode(.template).resizable().scaledToFit()
+                        .foregroundStyle(Color(red: 222/255, green: 240/255, blue: 132/255))
+                        .frame(width: 84, height: 84).background(Color.pine, in: RoundedRectangle(cornerRadius: 19))
+                        .accessibilityHidden(true)
+                    Text("Route Crafter").font(.largeTitle.bold()).padding(.top, 20)
+                    Text(invite == nil ? "Plan, record and share hikes." : "You're invited.").foregroundStyle(.secondary).padding(.top, 6)
+                    AppleButton(dark: scheme == .dark) { run { await store.signIn(.apple, invite: invite) } }
+                        .id(scheme).frame(height: 50).disabled(working).padding(.top, 32)
+                    Button {
+                        run { await store.signIn(.google, invite: invite) }
+                    } label: {
+                        Text("Sign in with Google").font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    .controlSize(.large).disabled(working).padding(.top, 12)
+                    if let error = store.signInError {
+                        Text(error).font(.subheadline).foregroundStyle(.red).padding(.top, 12)
+                            .onAppear { UIAccessibility.post(notification: .announcement, argument: error) }
+                    }
+                    if let request = store.joinRequest {
+                        Button("Request access") { requesting = request }
+                            .font(.headline).frame(minHeight: 44).disabled(working).padding(.top, 8)
+                    } else if store.requestSent {
+                        Text("Request sent.").font(.subheadline).foregroundStyle(.secondary).padding(.top, 12)
+                    }
+                    if invite == nil, !store.tailscaleServer.isEmpty {
+                        Text("Or turn on Tailscale").font(.footnote).foregroundStyle(.secondary).padding(.top, 12)
+                    }
+                    Button(invite == nil ? "Settings" : "Cancel") {
+                        if invite == nil { showingSettings = true }
+                        else { store.invite = nil }
+                    }
+                        .font(.subheadline).frame(minHeight: 44).disabled(working).padding(.top, 12)
+                }
+                .multilineTextAlignment(.center).frame(maxWidth: 340).padding(24).frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.center).background(Color.paper)
+            .sheet(item: $requesting) { request in RequestAccessView(request: request) }
+        }
+    }
+}
+
+extension PublicSignIn.JoinRequest: Identifiable { var id: String { token } }
+
+/// Ask the owner to join: a name (prefilled from the provider) and an optional note.
+private struct RequestAccessView: View {
+    let request: PublicSignIn.JoinRequest
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var note = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $name).textContentType(.name)
+                    .onChange(of: name) { _, value in if value.count > 60 { name = String(value.prefix(60)) } }
+                TextField("Note (optional)", text: $note, axis: .vertical).lineLimit(3...6)
+                    .onChange(of: note) { _, value in if value.count > 280 { note = String(value.prefix(280)) } }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .navigationTitle("Request access").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") {
+                        busy = true
+                        Task {
+                            defer { busy = false }
+                            do { try await store.requestAccess(name: name, note: note); dismiss() }
+                            catch { self.error = (error as? AppError)?.errorDescription ?? "Couldn’t send the request." }
+                        }
+                    }
+                    .disabled(busy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .disabled(busy)
+        }
+        .onAppear { if name.isEmpty { name = request.name ?? "" } }
+        .interactiveDismissDisabled(busy)
+    }
+}
+
 struct SettingsView: View {
     let working: Bool
     let run: (@escaping () async throws -> Void) -> Void
+    var close: (() -> Void)? = nil
     @EnvironmentObject var store: Store
+    @Environment(\.colorScheme) private var scheme
     @State private var address = ""
     @AppStorage(UnitsChoice.key) private var units = "device"
     @AppStorage("removeWithoutAsking") private var removeWithoutAsking = false
+    @State private var showingMembers = false
     var body: some View {
         NavigationStack { Form {
-            Section("Tailscale connection") {
-                TextField("https://server.your-tailnet.ts.net:8443", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                if !address.isEmpty && !isAppBound(address) { Text("Not your app's server: offline maps and Record from the map won't work.").font(.caption).foregroundStyle(.orange) }
+            Section("Account") {
+                accountRow("Tailscale", store.tailscaleLogin, configured: !store.tailscaleServer.isEmpty, connected: store.tailscaleConnected)
+                if store.publicSession != nil {
+                    accountRow(store.provider.title, store.publicIdentity, configured: true, connected: store.publicConnected)
+                    if let login = store.publicLogin, login != store.publicIdentity, !login.hasPrefix("apple:") {
+                        LabeledContent("Library", value: login)
+                    }
+                    Button("Sign out of \(store.provider.title)") { run { try await store.signOut() } }.disabled(working)
+                } else {
+                    AppleButton(dark: scheme == .dark) { run { await store.signIn(.apple) } }
+                        .id(scheme).frame(height: 50).disabled(working)
+                    Button("Sign in with Google") { run { await store.signIn(.google) } }.disabled(working)
+                    if let error = store.signInError { Text(error).font(.footnote).foregroundStyle(.red) }
+                }
+                LabeledContent("Tailscale server") {
+                    TextField("", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .keyboardType(.URL).multilineTextAlignment(.trailing).accessibilityLabel("Tailscale server")
+                }
                 Button("Save and test connection") {
                     let server = address
-                    run {
-                        try store.saveConnection(server: server)
-                        store.connectionStatus = "Checking connection…"
-                        do { try await store.refresh() }
-                        catch {
-                            if store.connectionStatus == "Checking connection…" { store.connectionStatus = "Not connected" }
-                            throw error
-                        }
-                    }
+                    run { try await store.saveConnection(server: server) }
                 }.disabled(working)
             }
-            Section {
-                LabeledContent("Status", value: store.serverUnreachable ? store.reach.short : store.connectionStatus)
-                if let identity = store.identity { LabeledContent("Account", value: identity) }
+            if store.isOwner {
+                NavigationLink {
+                    MembersView(connection: store.connectionID).id(store.connectionID)
+                } label: { Label("Members", systemImage: "person.2") }
             }
             Section("Preferences") {
                 Picker("Units", selection: $units) {
@@ -1174,14 +1413,33 @@ struct SettingsView: View {
             }
             NavigationLink("About & privacy") {
                 List {
-                    Text("Tailscale signs you in to your server.")
+                    if store.usesPublicServer {
+                        Text("\(store.provider.title) shares your name and email with your server when available.")
+                    } else { Text("Tailscale signs you in to your server.") }
                     Text("Recordings save as you go. Finishing uploads your hike to your server. Keep the app running while recording.")
                     Text("With Motion & Fitness access, your hike includes distance walked while paused.")
                     Text("Apple MapKit draws the Record map. Your server looks up trails and summits through its OpenStreetMap trail service or the public Overpass API.")
                 }
                 .navigationTitle("About & privacy").navigationBarTitleDisplayMode(.inline)
             }
-        }.scrollContentBackground(.hidden).background(Color.paper).navigationTitle("Settings").backToMap() }.onAppear { address = store.server }
+        }.scrollContentBackground(.hidden).background(Color.paper).navigationTitle("Settings").backToMap()
+            .navigationDestination(isPresented: $showingMembers) {
+                MembersView(connection: store.connectionID).id(store.connectionID)
+            }
+            // A request-to-join notification opens Members (owner only).
+            .onChange(of: store.openMembers, initial: true) { _, open in
+                guard open else { return }
+                store.openMembers = false
+                if store.isOwner { showingMembers = true }
+            }
+            .toolbar {
+                if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
+            }
+        }.onAppear { address = store.tailscaleServer }
+    }
+
+    private func accountRow(_ name: String, _ login: String?, configured: Bool, connected: Bool) -> some View {
+        LabeledContent(login.map { name + ": " + $0 } ?? name, value: !configured ? "Signed out" : connected ? "Connected" : "Unreachable")
     }
 }
 /// Shown over the planner while it loads from the server (a few seconds over Tailscale), instead of a black screen.
@@ -1274,6 +1532,7 @@ private struct PlannerConnectionBanner: View {
     /// Only a phone without Tailscale's tunnel is sent to Tailscale: with one bar of signal there is nothing to fix there.
     /// A one-line pill below the map's top buttons (search, tools: 52 pt from 12 pt down), so it never covers them.
     var reach: Reach
+    var path: String
     var retry: () -> Void
     /// The app's own Settings (the server address): the planner's Settings page cannot open while the server is down.
     var settings: () -> Void = {}
@@ -1281,7 +1540,7 @@ private struct PlannerConnectionBanner: View {
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 6))
         layout {
-            Label(reach.short, systemImage: reach == .tailscaleOff ? "network.slash" : "antenna.radiowaves.left.and.right.slash")
+            Label(reach == .tailscaleOff ? reach.short : "\(path) · \(reach == .noSignal ? "Offline" : "Unreachable")", systemImage: reach == .tailscaleOff ? "network.slash" : "antenna.radiowaves.left.and.right.slash")
                 .font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 .fixedSize(horizontal: false, vertical: true).padding(.leading, 6)
                 .accessibilityLabel(reach.message)
@@ -1307,7 +1566,9 @@ private struct PlannerConnectionBanner: View {
 }
 
 struct PlannerView: UIViewRepresentable {
+    @EnvironmentObject private var store: Store
     let server: String
+    var publicSession: String?
     var onMessage: ([String: Any]) -> Void = { _ in }
     @Binding var page: String?
     /// A hike is recording in the app; the planner offers night mode only then.
@@ -1332,15 +1593,19 @@ struct PlannerView: UIViewRepresentable {
         }
     }
     private func configureBoot(_ coordinator: Coordinator, _ controller: WKUserContentController) {
+        coordinator.owner = store.isOwner
         coordinator.returnLeg = returnLeg
         coordinator.recording = recording; coordinator.watch = watch; coordinator.night = night; coordinator.units = units
         guard isAppBound(server) else { return }
         struct Boot: Encodable {
+            let account: String?, googleEmail: String?, draft: String?
             let server: String, recording: Bool, night: Bool, appearance: String, watch: RecordingState?, returnLeg: ReturnLeg?, units: String?, deviceUnits: String
             /// This phone, the same across reinstalls of the app and server addresses (one entry under Devices).
             let deviceId: String?
         }
-        let boot = Boot(server: server, recording: recording, night: night, appearance: appearance, watch: watch, returnLeg: returnLeg, units: units, deviceUnits: UnitsChoice.device,
+        // Only Google accounts can migrate the planner’s legacy email-keyed drafts.
+        let email = store.usesPublicServer && store.provider == .google && store.account == store.publicLogin ? store.publicIdentity : nil
+        let boot = Boot(account: store.account, googleEmail: email, draft: store.incomingDraft, server: server, recording: recording, night: night, appearance: appearance, watch: watch, returnLeg: returnLeg, units: units, deviceUnits: UnitsChoice.device,
                         deviceId: UIDevice.current.identifierForVendor.map { $0.uuidString.replacingOccurrences(of: "-", with: "").lowercased() })
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -1351,7 +1616,7 @@ struct PlannerView: UIViewRepresentable {
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
-    func makeCoordinator() -> Coordinator { Coordinator(server: server, onMessage: onMessage) }
+    func makeCoordinator() -> Coordinator { Coordinator(server: server, publicSession: publicSession, onMessage: onMessage) }
     /// The native Record screen's group button: the planner opens its group pane ('open-group').
     static let openGroup = Notification.Name("RouteCrafterOpenGroup")
     /// Back on the map during a hike: the planner centres on you, so the live track is in view.
@@ -1367,6 +1632,7 @@ struct PlannerView: UIViewRepresentable {
         if isAppBound(server) { config.limitsNavigationsToAppBoundDomains = true }
         configureBoot(context.coordinator, config.userContentController)
         let web = WKWebView(frame: .zero, configuration: config)
+        store.planner = web
         web.uiDelegate = context.coordinator
         web.navigationDelegate = context.coordinator
         web.scrollView.bounces = false
@@ -1382,6 +1648,12 @@ struct PlannerView: UIViewRepresentable {
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onMessage = onMessage; context.coordinator.recorder = recorder
+        // Renew the same library in place. Reloading would discard a route being drawn.
+        if let publicSession, publicSession != context.coordinator.publicSession,
+           store.usesPublicServer, store.publicLogin == store.account {
+            context.coordinator.publicSession = publicSession
+            _ = PublicSignIn.updateCookie(publicSession, in: uiView.configuration.websiteDataStore.httpCookieStore)
+        }
         configureBoot(context.coordinator, uiView.configuration.userContentController)
         context.coordinator.sendState(uiView)
         if let page {
@@ -1410,7 +1682,9 @@ struct PlannerView: UIViewRepresentable {
         /// Removed with the coordinator: every planner reload makes a new one.
         nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
         deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-        init(server: String, onMessage: @escaping ([String: Any]) -> Void) {
+        var publicSession: String?
+        init(server: String, publicSession: String?, onMessage: @escaping ([String: Any]) -> Void) {
+            self.publicSession = publicSession
             self.server = server; self.onMessage = onMessage; super.init()
             // "Same as iPhone": a measurement system change in iOS Settings reaches the planner without a reload.
             observers.append(NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1456,7 +1730,16 @@ struct PlannerView: UIViewRepresentable {
             }
             guard var parts = URLComponents(string: server), parts.scheme == "https" else { return }
             if let page { parts.fragment = page }
-            if let url = parts.url { web.load(URLRequest(url: url)) }
+            guard let url = parts.url else { return }
+            if PublicSignIn.matches(url) {
+                guard let publicSession else { return }
+                let update = PublicSignIn.updateCookie(publicSession, in: web.configuration.websiteDataStore.httpCookieStore)
+                Task { @MainActor [weak web] in
+                    await update.value
+                    guard PublicSignIn.storedSession() == publicSession else { return }
+                    web?.load(URLRequest(url: url))
+                }
+            } else { web.load(URLRequest(url: url)) }
         }
         private var offlineNavigation: WKNavigation?
         private var committedNavigation: WKNavigation?
@@ -1493,6 +1776,7 @@ struct PlannerView: UIViewRepresentable {
         private var sentWatch: RecordingState?
         var returnLeg: ReturnLeg?
         private var sentReturnLeg: ReturnLeg?
+        var owner = false
         private var sentRecording: Bool?, sentNight: Bool?, sentUnits: String?, sentSettings: String?
         func sendState(_ web: WKWebView) {
             guard !web.isLoading, sameOrigin(web.url) else { return }
@@ -1510,8 +1794,26 @@ struct PlannerView: UIViewRepresentable {
             let choice = units.flatMap { UnitsChoice.choices.contains($0) ? "'\($0)'" : nil } ?? "null", unitsState = choice + "/" + UnitsChoice.device
             // The app's own settings, shown on the planner's Settings page.
             let defaults = UserDefaults.standard
-            let settings = "{watchTheme:'\(defaults.string(forKey: Wireframe.Palette.key) ?? "auto")',watchSaver:\(defaults.object(forKey: WatchPreferences.saverKey) as? Bool ?? true),askBeforeRemoving:\(!defaults.bool(forKey: "removeWithoutAsking"))}"
-            if sentSettings != settings { sentSettings = settings; web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('appsettings',{detail:\(settings)}))") }
+            let settings = "{owner:\(owner),watchTheme:'\(defaults.string(forKey: Wireframe.Palette.key) ?? "auto")',watchSaver:\(defaults.object(forKey: WatchPreferences.saverKey) as? Bool ?? true),askBeforeRemoving:\(!defaults.bool(forKey: "removeWithoutAsking"))}"
+            if sentSettings != settings {
+                sentSettings = settings
+                // The app-bound planner owns the visible Settings page when the map is online.
+                web.evaluateJavaScript("""
+                (() => {
+                    const settings = \(settings);
+                    window.dispatchEvent(new CustomEvent('appsettings',{detail:settings}));
+                    const row = document.getElementById('ios-members');
+                    if (!settings.owner) { row?.remove(); return; }
+                    const group = document.querySelector('#app-section .set-group');
+                    if (!group || row) return;
+                    const button = document.createElement('button');
+                    button.id = 'ios-members'; button.type = 'button'; button.className = 'set-row';
+                    button.innerHTML = '<span class="set-label">Members</span><span class="set-chev" aria-hidden="true">›</span>';
+                    button.onclick = () => window.webkit.messageHandlers.routecrafter.postMessage({type:'members'});
+                    group.append(button);
+                })()
+                """)
+            }
             if sentUnits != unitsState { sentUnits = unitsState; web.evaluateJavaScript("window.dispatchEvent(new CustomEvent('appunits',{detail:{choice:\(choice),device:'\(UnitsChoice.device)'}}))") }
             MainActor.assumeIsolated { sendRecording(web, heartbeat: false) }
         }
@@ -1584,7 +1886,7 @@ struct PlannerView: UIViewRepresentable {
             guard let body = message.body as? [String: Any] else { return }
             // Group control and the camera only for the server's own page, never a frame inside it.
             if ["loading", "plannerFailed"].contains(body["type"] as? String ?? "") { return }
-            if ["ready", "permitWatch", "appearance", "night", "serverStatus", "groupCommand", "groupInterval", "groupSOS", "groupSOSCancel", "groupJoined", "groupLeft", "groupSignal", "scanQR"].contains(body["type"] as? String ?? "") {
+            if ["members", "accountChanged", "googleSignOut", "googleSessionEnded", "ready", "permitWatch", "appearance", "night", "serverStatus", "groupCommand", "groupInterval", "groupSOS", "groupSOSCancel", "groupJoined", "groupLeft", "groupSignal", "scanQR"].contains(body["type"] as? String ?? "") {
                 let origin = message.frameInfo.securityOrigin
                 var parts = URLComponents(); parts.scheme = origin.protocol; parts.host = origin.host; if origin.port != 0 { parts.port = origin.port }
                 guard message.frameInfo.isMainFrame, sameOrigin(parts.url) else { return }
@@ -1621,6 +1923,10 @@ struct PlannerView: UIViewRepresentable {
 
         // GPX/KML/GeoJSON exports are blob downloads: save to a temporary file, then offer the share sheet.
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+            if navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url,
+               PublicSignIn.matches(url), sameOrigin(url), ["/welcome", "/auth/google/start"].contains(url.path) {
+                onMessage(["type": "googleSessionEnded"]); decisionHandler(.cancel, preferences); return
+            }
             if navigationAction.shouldPerformDownload { decisionHandler(.download, preferences); return }
             // The planner's main frame stays on the server's own origin (scheme, host and port); other pages open in Safari.
             if navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url, url.host != nil, !sameOrigin(url), ["http", "https"].contains(url.scheme ?? "") {
@@ -1629,6 +1935,11 @@ struct PlannerView: UIViewRepresentable {
             decisionHandler(.allow, preferences)
         }
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            if let response = navigationResponse.response as? HTTPURLResponse,
+               response.statusCode == 401 || (navigationResponse.isForMainFrame && response.url?.path == "/welcome"),
+               PublicSignIn.matches(response.url), sameOrigin(response.url) {
+                onMessage(["type": "googleSessionEnded"]); decisionHandler(.cancel); return
+            }
             // A proxy's error page (502 while the server restarts) is a failed load: reloaded once the server answers.
             if navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse, http.statusCode >= 500 { onMessage(["type": "plannerFailed"]) }
             decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)

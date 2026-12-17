@@ -1,11 +1,12 @@
-import {test,before,after} from 'node:test';
+import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
+import {openStream} from './support/stream.mjs';
+import {startServer,stopServer} from './support/server.mjs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {once,EventEmitter} from 'node:events';
+import {EventEmitter} from 'node:events';
 import {DatabaseSync} from 'node:sqlite';
 import {LiveGroups} from '../lib/live-group.mjs';
 // Every event and answer is stamped with the server start; most tests compare the rest.
@@ -17,27 +18,19 @@ const dir=mkdtempSync(join(tmpdir(),'rc-live-group-')),socket=join(dir,'http.soc
 const LEAD='lead@example.com',A='a@example.com',B='b@example.com',C='c@example.com',OUTSIDER='outsider@example.com';
 const CROWD=Array.from({length:30},(_,i)=>`m${i}@example.com`);
 async function start(logins){
-  child=spawn(process.execPath,['server.mjs'],{cwd:join(import.meta.dirname,'..'),env:{...process.env,AUTH_MODE:'tailscale',SOCKET_PATH:socket,DATA_DIR:dir,OWNER_LOGIN:logins[0],TAILSCALE_ALLOWED_LOGINS:logins.join(','),PROXY_PORT:''},stdio:['ignore','pipe','pipe']});
-  let ready='';await new Promise((resolve,reject)=>{child.stdout.on('data',d=>{ready+=d;if(ready.includes('Unix socket'))resolve();});child.on('exit',c=>reject(Error('Server exited '+c)));});
+  child=await startServer({AUTH_MODE:'tailscale',SOCKET_PATH:socket,DATA_DIR:dir,OWNER_LOGIN:logins[0],
+    TAILSCALE_ALLOWED_LOGINS:logins.join(','),PROXY_PORT:''});
 }
-async function stop(){if(child&&child.exitCode===null){child.kill();await once(child,'exit');}}
-before(()=>start([LEAD,A,B,C,...CROWD]));
+const stop=()=>stopServer(child);
+// Pure clock and privacy tests need no listener.
+let startup;
 after(async()=>{await stop();rmSync(dir,{recursive:true,force:true});});
-function call(path,login,{method,body}={}){method??=body?'POST':'GET';return new Promise((resolve,reject)=>{const req=http.request({socketPath:socket,path,method,headers:{...(login?{'Tailscale-User-Login':login}:{}),...(body?{'Content-Type':'application/json'}:{})}},res=>{let t='';res.on('data',d=>t+=d);res.on('end',()=>resolve({status:res.statusCode,body:t?JSON.parse(t):null}));});req.on('error',reject);if(body)req.write(JSON.stringify(body));req.end();});}
-// A live stream, read as events. `next(type)` waits for the next unread event of that type (or fails after 3 s).
-function stream(path,login){
-  const events=[],waiters=[];let res,buf='',ended=false;
-  const push=e=>{events.push(e);for(const w of [...waiters])if(w.type===e.event){waiters.splice(waiters.indexOf(w),1);clearTimeout(w.t);e.used=true;w.resolve(e.data);break;}};
-  const ready=new Promise((resolve,reject)=>{const req=http.request({socketPath:socket,path,headers:login?{'Tailscale-User-Login':login}:{}},r=>{res=r;resolve(r.statusCode);
-    r.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\n\n'))>=0){const chunk=buf.slice(0,i);buf=buf.slice(i+2);const ev=/^event: (.*)$/m.exec(chunk)?.[1],data=/^data: (.*)$/m.exec(chunk)?.[1];if(ev)push({event:ev,...unstamp(JSON.parse(data))});}});
-    r.on('end',()=>{ended=true;push({event:'end',data:null});});});req.on('error',reject);req.end();});
-  return {ready,events,get ended(){return ended;},
-    next:type=>{const seen=events.find(e=>e.event===type&&!e.used);if(seen){seen.used=true;return Promise.resolve(seen.data);}
-      return new Promise((resolve,reject)=>{const w={type,resolve};w.t=setTimeout(()=>{waiters.splice(waiters.indexOf(w),1);reject(Error(`no ${type} event`));},3000);waiters.push(w);});},
-    close:()=>res?.destroy()};
-}
+async function call(path,login,{method,body}={}){
+  await (startup??=start([LEAD,A,B,C,...CROWD]));
+  method??=body?'POST':'GET';return new Promise((resolve,reject)=>{const req=http.request({socketPath:socket,path,method,headers:{...(login?{'Tailscale-User-Login':login}:{}),...(body?{'Content-Type':'application/json'}:{})}},res=>{let t='';res.on('data',d=>t+=d);res.on('end',()=>resolve({status:res.statusCode,body:t?JSON.parse(t):null}));});req.on('error',reject);if(body)req.write(JSON.stringify(body));req.end();});}
+const stream=(path,login)=>openStream(socket,path,login||null,unstamp);
+
 const G='/api/live-groups';
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function group(lead,members=[],control){
   const g=(await call(G,lead,{body:{name:'Ridge walk',...(control?{control}:{})}})).body;
   for(const m of members){assert.equal((await call(`${G}/${g.id}/invites`,lead,{body:{login:m}})).status,200);assert.equal((await call(`${G}/${g.id}/accept`,m,{method:'POST'})).status,200);}
@@ -45,7 +38,7 @@ async function group(lead,members=[],control){
 }
 const end=async(id,lead)=>assert.equal((await call(`${G}/${id}/end`,lead,{method:'POST'})).status,200);
 
-test('create, invite, accept, decline; invitations only for server members; one group at a time',async()=>{
+test('server members can accept or decline invitations and join only one group at a time',async()=>{
   const created=await call(G,LEAD,{body:{name:'Ridge walk'}});
   assert.equal(created.status,200);const id=created.body.id;
   assert.equal(created.body.lead,LEAD);assert.equal(created.body.control,'lead');assert.equal(created.body.hike.state,'idle');assert.equal(created.body.hike.seq,0);
@@ -74,7 +67,7 @@ test('create, invite, accept, decline; invitations only for server members; one 
   assert.equal((await call(`${G}/${id}/leave`,A,{method:'POST'})).status,410);
 });
 
-test('QR join: valid, already a member, revoked, refused for a non-member and after the group ends',async()=>{
+test('a valid QR code admits members once and stops working on revocation or group end',async()=>{
   const g=await group(LEAD);
   assert.equal((await call(`${G}/${g.id}/join-tokens`,A,{method:'POST'})).status,404,'not in the group');
   const t=(await call(`${G}/${g.id}/join-tokens`,LEAD,{method:'POST'})).body;
@@ -93,7 +86,7 @@ test('QR join: valid, already a member, revoked, refused for a non-member and af
   assert.equal((await call(`${G}/join`,B,{body:{token:t2.token}})).status,404,'ended group');
 });
 
-test('QR join: an expired code is refused (clock)',()=>{
+test('expired QR codes are refused and purged',()=>{
   let now=1_000_000;const db=new DatabaseSync(':memory:'),members=new Set([LEAD,A]);
   const lg=new LiveGroups(db,{isMember:l=>members.has(l),now:()=>now,sweep:1e9,heartbeat:1e9});
   try{
@@ -107,7 +100,7 @@ test('QR join: an expired code is refused (clock)',()=>{
   }finally{lg.close();}
 });
 
-test('control mode: lead only, or anyone; only the lead changes it',async()=>{
+test('only the lead can give everyone control',async()=>{
   const g=await group(LEAD,[A]);
   assert.equal((await call(`${G}/${g.id}/command`,A,{body:{type:'start'}})).status,403);
   assert.equal((await call(`${G}/${g.id}/control`,A,{method:'PUT',body:{control:'anyone'}})).status,403);
@@ -122,8 +115,8 @@ test('control mode: lead only, or anyone; only the lead changes it',async()=>{
   await end(g.id,LEAD);
 });
 
-test('start, pause and resume reach everyone over SSE in seq order with server time; duplicates are not sent again',async()=>{
-  const g=await group(LEAD,[A],'anyone');
+test('the live stream delivers start, pause and resume once in server order',async()=>{
+  const g=await group(LEAD,[A,B],'anyone');
   const s=stream(`${G}/${g.id}/live?client=a-tab-0001`,A);assert.equal(await s.ready,200);
   const hello=await s.next('hello');assert.equal(hello.id,g.id);assert.equal(hello.hike.seq,0);assert.ok(hello.serverTime>0);
   const before=Date.now();
@@ -136,11 +129,11 @@ test('start, pause and resume reach everyone over SSE in seq order with server t
   const paused=(await call(`${G}/${g.id}/command`,A,{body:{type:'pause',commandId:'a-1'}})).body;assert.equal(paused.seq,2);
   const dup=(await call(`${G}/${g.id}/command`,LEAD,{body:{type:'pause',commandId:'lead-2'}})).body;assert.deepEqual(bare(dup),{seq:2,type:'pause',state:'paused',duplicate:true});assert.ok(dup.serverTime>0&&dup.epoch>0);
   assert.deepEqual(bare((await call(`${G}/${g.id}/command`,LEAD,{body:{type:'start'}})).body),{seq:2,type:'start',state:'paused',duplicate:true},'start while paused is a no-op, answered as itself');
-  await wait(2000);// one new command per member every 2 s
-  const resumed=(await call(`${G}/${g.id}/command`,LEAD,{body:{type:'resume'}})).body;assert.equal(resumed.seq,3);
+  // Each member has a separate two-second limit. The clock test checks the boundary.
+  const resumed=(await call(`${G}/${g.id}/command`,B,{body:{type:'resume'}})).body;assert.equal(resumed.seq,3);
   const ev2=await s.next('command'),ev3=await s.next('command');
   assert.deepEqual([ev2.seq,ev2.type,ev3.seq,ev3.type],[2,'pause',3,'resume']);assert.ok(ev2.at<=ev3.at);
-  await wait(100);assert.equal(s.events.filter(e=>e.event==='command').length,3,'no duplicate was re-emitted');
+  assert.equal(ev3.by,B);
   const snap=(await call(`${G}/${g.id}`,A)).body;assert.deepEqual(snap.hike.events.map(e=>[e.seq,e.type]),[[1,'start'],[2,'pause'],[3,'resume']]);
   assert.equal(snap.hike.events[0].commandId,undefined,'command ids stay on the server');
   assert.equal((await call(`${G}/${g.id}/command`,LEAD,{body:{type:'resume'}})).body.duplicate,true);
@@ -148,6 +141,7 @@ test('start, pause and resume reach everyone over SSE in seq order with server t
   await end(g.id,LEAD);
   const ended=await s.next('ended');assert.equal(ended.by,LEAD);assert.ok(ended.at>=resumed.at);
   assert.equal((await s.next('gone')).reason,'ended');await s.next('end');
+  assert.equal(s.events.filter(e=>e.event==='command').length,3,'no duplicate was re-emitted');
 });
 
 test('a command before the start is refused', async()=>{
@@ -157,7 +151,7 @@ test('a command before the start is refused', async()=>{
   await end(g.id,LEAD);
 });
 
-test('positions reach the group only; vitals only from members who opted in; one position per 5 s',async()=>{
+test('only group members see positions and vitals require consent',async()=>{
   const g=await group(LEAD,[A,B]);
   const lead=stream(`${G}/${g.id}/live?client=lead-tab-01`,LEAD);assert.equal(await lead.ready,200);await lead.next('hello');
   assert.equal(await stream(`${G}/${g.id}/live?client=c-tab-0001`,C).ready,404,'a server member outside the group cannot listen');
@@ -193,7 +187,7 @@ test('positions reach the group only; vitals only from members who opted in; one
   assert.equal((await call(`${G}/${g.id}`,A)).body.members.every(m=>m.position===null&&m.vitals===null),true,'an ended group keeps no positions');
 });
 
-test('a member who leaves stops hearing the group; a leaving lead hands over to the earliest-joined member',async()=>{
+test('leaving stops updates and transfers leadership to the earliest remaining member',async()=>{
   const g=await group(LEAD,[A,B]);const t=(await call(`${G}/${g.id}/join-tokens`,LEAD,{method:'POST'})).body;
   await call(`${G}/${g.id}/invites`,LEAD,{body:{login:C}});
   const sb=stream(`${G}/${g.id}/live?client=b-tab-0001`,B);await sb.ready;await sb.next('hello');
@@ -280,7 +274,7 @@ test('someone removed from the server mid-hike is cut off at once and never sent
   }finally{lg.close();}
 });
 
-test('stale after 2 minutes without an update; ended groups are removed after the grace period',()=>{
+test('positions go stale after two minutes and ended groups expire after the grace period',()=>{
   const db=new DatabaseSync(':memory:'),members=new Set([LEAD,A]);let now=1_000_000;
   const lg=new LiveGroups(db,{isMember:l=>members.has(l),now:()=>now,grace:60000,sweep:1e9,heartbeat:1e9});
   try{
@@ -300,28 +294,7 @@ test('stale after 2 minutes without an update; ended groups are removed after th
   }finally{lg.close();}
 });
 
-test('a restart mid-hike keeps the group, its control mode, hike state and seq, but no positions',async()=>{
-  const g=await group(LEAD,[A],'anyone');
-  await call(`${G}/${g.id}/invites`,LEAD,{body:{login:B}});
-  await call(`${G}/${g.id}/vitals`,A,{method:'PUT',body:{share:true}});
-  await call(`${G}/${g.id}/command`,LEAD,{body:{type:'start'}});await call(`${G}/${g.id}/command`,A,{body:{type:'pause'}});
-  await call(`${G}/${g.id}/position`,A,{body:{lat:37.7,lng:-119.5,vitals:{heartRate:100}}});
-  const db=new DatabaseSync(join(dir,'routes.sqlite'));
-  try{assert.ok(!db.prepare('SELECT body FROM live_groups WHERE id=?').get(g.id).body.includes('37.7'),'positions are never stored');}finally{db.close();}
-  await stop();await start([LEAD,A,B,C,...CROWD]);
-  const snap=(await call(`${G}/${g.id}`,A)).body;
-  assert.equal(snap.control,'anyone');assert.equal(snap.hike.state,'paused');assert.equal(snap.hike.seq,2);assert.equal(snap.lead,LEAD);
-  assert.deepEqual(snap.invites.map(i=>i.login),[B]);assert.equal(snap.members.find(m=>m.login===A).sharesVitals,true);
-  assert.ok(snap.members.every(m=>m.position===null&&m.vitals===null));
-  assert.equal((await call(`${G}/${g.id}/command`,A,{body:{type:'resume'}})).body.seq,3,'seq carries on');
-  // Removed from the server across a restart: they leave their group.
-  await stop();await start([LEAD,B,C,...CROWD]);
-  assert.deepEqual((await call(`${G}/${g.id}`,LEAD)).body.members.map(m=>m.login),[LEAD]);
-  await end(g.id,LEAD);
-  await stop();await start([LEAD,A,B,C,...CROWD]);
-});
-
-test('the lead removes a member: cut off at once, and no way back in by code until invited again',async()=>{
+test('removal cuts off updates and blocks rejoining by code until invited again',async()=>{
   const g=await group(LEAD,[A,B]);const t=(await call(`${G}/${g.id}/join-tokens`,LEAD,{method:'POST'})).body;
   const sa=stream(`${G}/${g.id}/live?client=a-tab-0002`,A);await sa.ready;await sa.next('hello');
   const sb=stream(`${G}/${g.id}/live?client=b-tab-0002`,B);await sb.ready;await sb.next('hello');
@@ -361,7 +334,10 @@ test('commands are rate-limited per member, and many pauses never lock the hike'
     assert.throws(()=>lg.command(A,g.id,{type:'pause'}),e=>e.status===429);
     assert.equal(lg.command(A,g.id,{type:'start'}).duplicate,true,'a no-op is answered, not limited');
     lg.command(LEAD,g.id,{type:'pause'});
-    for(let i=0;i<700;i++){now+=2000;lg.command(A,g.id,{type:i%2?'pause':'resume'});}
+    now+=1899; // 1,999 ms since A started the hike
+    assert.throws(()=>lg.command(A,g.id,{type:'resume'}),e=>e.status===429);
+    now+=101;
+    for(let i=0;i<700;i++){if(i)now+=2000;lg.command(A,g.id,{type:i%2?'pause':'resume'});}
     const snap=lg.get(LEAD,g.id);
     assert.equal(snap.hike.seq,702);assert.equal(snap.hike.events.length,500);assert.equal(snap.hike.events.at(-1).seq,702);
     assert.equal(snap.hike.state,'paused');assert.equal(snap.hike.startedAt,1_000_000);assert.equal(snap.hike.pausedMs,350*2000);
@@ -414,7 +390,7 @@ const sig=s=>events(s).filter(e=>e.event==='signal').map(e=>e.data);
 function spy(lg){const sent=[],orig=lg.streams.broadcast.bind(lg.streams);lg.streams.broadcast=(room,event,data,only)=>{sent.push({event,data});return orig(room,event,data,only);};return sent;}
 const endedOf=sent=>sent.find(e=>e.event==='ended')?.data;
 
-test('inactivity while idle: 5 h without a member request ends the group (reason inactive), purged after the grace period',()=>{
+test('idle groups end after five hours of inactivity and are purged after the grace period',()=>{
   const t=bus();const {lg,db,id}=t,sent=spy(lg),raw=()=>lg.groups.get(id);
   try{
     t.tick(4*3600000);lg.position(B,id,{lat:37,lng:-119});// activity resets the clock
@@ -428,7 +404,7 @@ test('inactivity while idle: 5 h without a member request ends the group (reason
   }finally{lg.close();}
 });
 
-test('inactivity once started: running or paused, the group lasts 24 h without activity, not 5 h',()=>{
+test('running and paused groups last 24 hours without activity',()=>{
   for(const paused of [false,true]){
     const t=bus();const {lg,id}=t,sent=spy(lg),raw=()=>lg.groups.get(id);
     try{
@@ -459,7 +435,7 @@ test('a normal end says reason ended',()=>{
   try{const s=t.listen(A);lg.end(LEAD,id);assert.deepEqual(events(s).find(e=>e.event==='ended').data,{at:t.now,by:LEAD,reason:'ended'});}finally{lg.close();}
 });
 
-test('command ids: a repeat must have the same type (else 400); remembered per member, the last 10 each',()=>{
+test('each member’s last ten command ids can only repeat their original command',()=>{
   const t=bus({control:'anyone'});const {lg,id}=t;
   try{
     lg.command(A,id,{type:'regroup',lat:37,lng:-119,commandId:'x1'});
@@ -477,7 +453,7 @@ test('command ids: a repeat must have the same type (else 400); remembered per m
   }finally{lg.close();}
 });
 
-test('rate limits survive leaving and rejoining, and go when the group ends; clears are never throttled',()=>{
+test('rate limits survive rejoining but never delay clears',()=>{
   const t=bus();const {lg,id}=t;
   try{
     lg.command(A,id,{type:'sos',lat:37,lng:-119});lg.position(A,id,{lat:37,lng:-119});
@@ -499,7 +475,7 @@ test('rate limits survive leaving and rejoining, and go when the group ends; cle
   }finally{lg.close();}
 });
 
-test('regroup notes refuse format characters: zero-width, direction marks, tags, lone surrogates',()=>{
+test('regroup notes reject invisible formatting and lone surrogates',()=>{
   const t=bus();const {lg,id}=t;
   try{
     for(const note of ['a​b','a‎b','a‮b','a⁦b','a\u{E0041}b','a\ud800b','a\udc00','a﻿b','a­b','a b'])
@@ -508,7 +484,7 @@ test('regroup notes refuse format characters: zero-width, direction marks, tags,
   }finally{lg.close();}
 });
 
-test('reproduction: a clear with nothing to clear, replayed after a new SOS, leaves the new SOS alone',()=>{
+test('replaying an earlier empty clear leaves a new SOS active',()=>{
   const t=bus();const {lg,id}=t;
   try{
     const s=t.listen(B);
@@ -541,7 +517,7 @@ test('clears bound by seq act only on that SOS or regroup point',()=>{
   }finally{lg.close();}
 });
 
-test('positions carry an optional recorder state and fix time; absent recorder means unknown',()=>{
+test('positions can report a fix time and an unknown recorder state',()=>{
   const t=bus();const {lg,id}=t;
   try{
     const s=t.listen(B),pos=()=>events(s).filter(e=>e.event==='position').map(e=>e.data),me=()=>lg.get(B,id).members.find(m=>m.login===A);
@@ -559,7 +535,7 @@ test('positions carry an optional recorder state and fix time; absent recorder m
   }finally{lg.close();}
 });
 
-test('SOS acknowledgement: any member but the sender, bound to the SOS seq, once each, removed by a clear',()=>{
+test('each other member can acknowledge an SOS once until it clears',()=>{
   const t=bus();const {lg,id}=t;
   try{
     const s=t.listen(LEAD);const sos=lg.command(A,id,{type:'sos',lat:37,lng:-119});
@@ -584,7 +560,7 @@ test('SOS acknowledgement: any member but the sender, bound to the SOS seq, once
   }finally{lg.close();}
 });
 
-test('restart: signal seq starts again, but an old ack or clear (old incident id) never touches the new SOS',()=>{
+test('after restart an old acknowledgement or clear cannot affect a new SOS',()=>{
   const t=bus();const {lg,db,id,opts}=t;let lg2;
   try{
     const old=lg.command(A,id,{type:'sos',lat:37,lng:-119}),oldRg=lg.command(LEAD,id,{type:'regroup',lat:37,lng:-119});
@@ -606,7 +582,7 @@ test('restart: signal seq starts again, but an old ack or clear (old incident id
   }finally{lg.close();lg2?.close();}
 });
 
-test('server epoch: a counter in the database rises at every start; every snapshot, event and answer carries it',()=>{
+test('every snapshot, event and response carries the increasing server epoch',()=>{
   const t=bus();const {lg,db,id,opts}=t;let lg2;
   try{
     const s=t.listen(B);lg.command(A,id,{type:'sos',lat:37,lng:-119});lg.position(A,id,{lat:37,lng:-119});
@@ -628,7 +604,7 @@ test('server epoch: a counter in the database rises at every start; every snapsh
   }finally{lg.close();lg2?.close();}
 });
 
-test('receipts name the incident: a retried SOS after a clear answers active false with its original id',()=>{
+test('retrying a cleared SOS returns its original incident id as inactive',()=>{
   const t=bus();const {lg,id}=t;
   try{
     const r=lg.command(A,id,{type:'sos',lat:37.2,lng:-119.2,fixAt:t.now-5000,commandId:'s-1'});
@@ -646,7 +622,7 @@ test('receipts name the incident: a retried SOS after a clear answers active fal
   }finally{lg.close();}
 });
 
-test('SOS fixAt: ISO or ms, at most 10 min old, not in the future; sent on with the accuracy',()=>{
+test('SOS fixes must be at most ten minutes old and cannot come from the future',()=>{
   const t=bus();const {lg,id}=t;
   try{
     const s=t.listen(B),iso=ms=>new Date(ms).toISOString();
@@ -661,7 +637,7 @@ test('SOS fixAt: ISO or ms, at most 10 min old, not in the future; sent on with 
   }finally{lg.close();}
 });
 
-test('regroup: lead only in lead mode, anyone in anyone mode; validation; plain-text note; replace, clear, expire',()=>{
+test('regroup points follow group permissions and support replacement, clearing and expiry',()=>{
   const t=bus();const {lg,id}=t;
   try{
     const sa=t.listen(A),sb=t.listen(B);
@@ -691,7 +667,7 @@ test('regroup: lead only in lead mode, anyone in anyone mode; validation; plain-
   }finally{lg.close();}
 });
 
-test('turnaround: lead only (any control mode), ISO in the next 24 h, broadcast as group, kept across a restart',()=>{
+test('only the lead can set a turnaround in the next day and it survives restart',()=>{
   const t=bus({control:'anyone'});const {lg,db,id,opts}=t;let lg2;
   try{
     const s=t.listen(A),iso=ms=>new Date(ms).toISOString();
@@ -713,7 +689,7 @@ test('turnaround: lead only (any control mode), ISO in the next 24 h, broadcast 
   }finally{lg.close();lg2?.close();}
 });
 
-test('sweep: lead only, a member or null for auto, threshold 50-5000 m; a departing sweep goes back to auto',()=>{
+test('only the lead chooses a sweep and a departing sweep restores automatic selection',()=>{
   const t=bus({control:'anyone'});const {lg,db,id,opts}=t;let lg2;
   try{
     assert.deepEqual(lg.get(A,id).sweep,{login:null,threshold:500},'auto, 500 m by default');
@@ -729,7 +705,7 @@ test('sweep: lead only, a member or null for auto, threshold 50-5000 m; a depart
   }finally{lg.close();lg2?.close();}
 });
 
-test('SOS: any member in any mode, priority sos, its own 10 s limit, never vitals, memory only',()=>{
+test('any member can send an SOS without persisting it or sharing vitals',()=>{
   const t=bus();const {lg,db,id}=t;
   try{
     lg.setVitals(A,id,true);lg.position(A,id,{lat:37,lng:-119,vitals:{heartRate:150}});
@@ -755,7 +731,7 @@ test('SOS: any member in any mode, priority sos, its own 10 s limit, never vital
   }finally{lg.close();}
 });
 
-test('SOS clearing: the sender or the lead only; nothing to clear is a no-op; leaving or removal clears it; the end clears all',()=>{
+test('only the sender or lead can clear an active SOS before departure or group end',()=>{
   const t=bus();const {lg,id}=t;
   try{
     const s=t.listen(B);
@@ -788,7 +764,7 @@ test('every snapshot carries the server time, staleAfter 120 s and each member�
   }finally{lg.close();}
 });
 
-test('regroup and SOS over HTTP reach members only; a removed member hears nothing more',async()=>{
+test('only current members receive regroup and SOS updates',async()=>{
   const g=await group(LEAD,[A,B]);
   const sa=stream(`${G}/${g.id}/live?client=a-tab-sig1`,A);assert.equal(await sa.ready,200);await sa.next('hello');
   const sb=stream(`${G}/${g.id}/live?client=b-tab-sig1`,B);assert.equal(await sb.ready,200);await sb.next('hello');
@@ -805,7 +781,8 @@ test('regroup and SOS over HTTP reach members only; a removed member hears nothi
   assert.equal((await call(`${G}/${g.id}/command`,A,{body:{type:'sos',lat:37.1,lng:-119.1}})).status,200);
   assert.equal((await sa.next('signal')).priority,'sos');
   assert.equal((await call(`${G}/${g.id}/command`,A,{body:{type:'sos',lat:37.1,lng:-119.1}})).status,429);
-  await wait(50);assert.ok(!sb.events.some(e=>e.event==='signal'&&e.data.type==='sos'),'the removed member never gets the SOS');
+  await sb.next('end');
+  assert.ok(!sb.events.some(e=>e.event==='signal'&&e.data.type==='sos'),'the removed member never gets the SOS');
   assert.equal((await call(`${G}/${g.id}`,B)).status,404);
   const snap=(await call(`${G}/${g.id}`,LEAD)).body;assert.equal(snap.sos[0].login,A);assert.equal(snap.regroup.note,note);
   sa.close();await end(g.id,LEAD);
@@ -824,4 +801,25 @@ test('a refused invitation (too many open) leaves a removed person blocked',()=>
     lg.uninvite(LEAD,g.id,CROWD[0]);lg.invite(LEAD,g.id,A);
     assert.equal(lg.accept(A,g.id).members.length,2,'a real invitation lifts it');
   }finally{lg.close();}
+});
+
+// Run last so the server can close with the reduced membership list.
+test('a restart mid-hike keeps the group, its control mode, hike state and seq, but no positions',async()=>{
+  const g=await group(LEAD,[A],'anyone');
+  await call(`${G}/${g.id}/invites`,LEAD,{body:{login:B}});
+  await call(`${G}/${g.id}/vitals`,A,{method:'PUT',body:{share:true}});
+  await call(`${G}/${g.id}/command`,LEAD,{body:{type:'start'}});await call(`${G}/${g.id}/command`,A,{body:{type:'pause'}});
+  await call(`${G}/${g.id}/position`,A,{body:{lat:37.7,lng:-119.5,vitals:{heartRate:100}}});
+  const db=new DatabaseSync(join(dir,'routes.sqlite'));
+  try{assert.ok(!db.prepare('SELECT body FROM live_groups WHERE id=?').get(g.id).body.includes('37.7'),'positions are never stored');}finally{db.close();}
+  await stop();await start([LEAD,A,B,C,...CROWD]);
+  const snap=(await call(`${G}/${g.id}`,A)).body;
+  assert.equal(snap.control,'anyone');assert.equal(snap.hike.state,'paused');assert.equal(snap.hike.seq,2);assert.equal(snap.lead,LEAD);
+  assert.deepEqual(snap.invites.map(i=>i.login),[B]);assert.equal(snap.members.find(m=>m.login===A).sharesVitals,true);
+  assert.ok(snap.members.every(m=>m.position===null&&m.vitals===null));
+  assert.equal((await call(`${G}/${g.id}/command`,A,{body:{type:'resume'}})).body.seq,3,'seq carries on');
+  // Removed from the server across a restart: they leave their group.
+  await stop();await start([LEAD,B,C,...CROWD]);
+  assert.deepEqual((await call(`${G}/${g.id}`,LEAD)).body.members.map(m=>m.login),[LEAD]);
+  await end(g.id,LEAD);
 });

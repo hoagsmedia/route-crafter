@@ -1,5 +1,6 @@
 """Exercise the production publisher against tiny local ZIPs without contacting RIDB."""
 import importlib.util
+from functools import lru_cache
 import json
 from pathlib import Path
 import sys
@@ -18,28 +19,36 @@ raw.mkdir()  # Old manual downloads already have a populated raw/ directory.
 (raw / "old").write_text("previous generation")
 
 
-def archive(omit=None, damage=False, bad_trails=False, short=None):
+# Reuse the serialized tables across damaged archives, including the 10,001 facilities.
+@lru_cache(maxsize=None)
+def dataset_bytes(name, truncated):
     # Keep the extra records outside the map layer so the four fixture features stay identifiable.
     fillers = {"PermitEntrances": (501, {"FacilityID": "unmapped"}),
                "Facilities": (10001, {"FacilityName": "Camp"}),
                "RecAreas": (1001, {"RecAreaName": "Lake"})}
+    fixture = fixtures / name
+    data = fixture.read_bytes() if fixture.is_file() else b'{"RECDATA":[]}'
+    table = name.removesuffix("_API_v1.json")
+    if table in fillers:
+        count, fields = fillers[table]
+        rows = json.loads(data)["RECDATA"]
+        id_field = {"PermitEntrances": "PermitEntranceID", "Facilities": "FacilityID", "RecAreas": "RecAreaID"}[table]
+        rows.extend({**fields, id_field: str(i + 100000)} for i in range(count - len(rows)))
+        data = json.dumps({"RECDATA": rows[:-1] if truncated else rows}).encode()
+    elif truncated:
+        data = b'{"RECDATA":[]}'
+    if table in ("Links", "Media"):
+        rows = [{"EntityType": kind, "EntityID": "41", "LinkType": "Website", "MediaType": "Image",
+                 "Title": kind, "URL": "https://example.org/" + kind} for kind in ["Facility", "RecArea", "Campsite"]]
+        data = json.dumps({"RECDATA": rows}).encode()
+    return data
+
+
+def archive(omit=None, damage=False, bad_trails=False, short=None):
     with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_STORED) as z:
         for name in sorted(publisher.REQUIRED - {omit}):
-            fixture = fixtures / name
-            data = fixture.read_bytes() if fixture.is_file() else b'{"RECDATA":[]}'
             table = name.removesuffix("_API_v1.json")
-            if table in fillers:
-                count, fields = fillers[table]
-                rows = json.loads(data)["RECDATA"]
-                id_field = {"PermitEntrances": "PermitEntranceID", "Facilities": "FacilityID", "RecAreas": "RecAreaID"}[table]
-                rows.extend({**fields, id_field: str(i + 100000)} for i in range(count - len(rows)))
-                data = json.dumps({"RECDATA": rows[:-1] if table == short else rows}).encode()
-            elif table == short:
-                data = b'{"RECDATA":[]}'
-            if table in ("Links", "Media"):
-                rows = [{"EntityType": kind, "EntityID": "41", "LinkType": "Website", "MediaType": "Image",
-                         "Title": kind, "URL": "https://example.org/" + kind} for kind in ["Facility", "RecArea", "Campsite"]]
-                data = json.dumps({"RECDATA": rows}).encode()
+            data = dataset_bytes(name, table == short)
             if bad_trails and table == "Links":
                 data = b"broken"
             z.writestr(zipfile.ZipInfo(name), data)
@@ -50,8 +59,10 @@ def archive(omit=None, damage=False, bad_trails=False, short=None):
 
 archive()
 publisher.refresh(live, source.as_uri())
+assert json.loads((live / "water.geojson").read_text())["type"] == "FeatureCollection"
 assert not (raw / "old").exists()
-assert (raw / "AdditionalDataset_API_v1.json").is_file()
+assert not (raw / "AdditionalDataset_API_v1.json").exists() and {p.name for p in raw.iterdir()} == publisher.KEEP
+assert not (live / publisher.ARCHIVE).exists()
 features = json.loads((live / "trails.geojson").read_text())["features"]
 assert len(features) == 4
 p = next(f["properties"] for f in features if f["properties"]["kind"] == "facility")
@@ -91,3 +102,22 @@ def unchanged(request, timeout):
 with unittest.mock.patch.object(publisher.urllib.request, "urlopen", side_effect=unchanged):
     publisher.refresh(live)
 assert (live / "trails.geojson").stat().st_ino == before
+
+
+# Exercise the campground water builder with different sites at the same facility.
+import subprocess
+sites = root / "water-fixture"
+sites.mkdir()
+def dataset(table, rows):
+    (sites / (table + "_API_v1.json")).write_text(json.dumps({"RECDATA":rows}))
+
+dataset("Facilities", [{"FacilityID":i,"FacilityName":i,"FacilityLongitude":-119,"FacilityLatitude":37}
+                       for i in ["mixed","dry","hookup"]])
+dataset("Campsites", [{"CampsiteID":i,"FacilityID":f} for i,f in
+                      [("a","mixed"),("b","mixed"),("c","dry"),("d","hookup")]])
+dataset("CampsiteAttributes", [{"AttributeName":n,"AttributeValue":v,"EntityID":i,"EntityType":"Campsite"}
+        for i,n,v in [("a","DRINKING WATER","Yes"),("b","WATER (SEASONAL)","Yes"),
+                      ("c","WATER HOOKUP","No"),("c","WATER HOOKUPS","No"),("d","WATER HOOKUPS","Yes")]])
+subprocess.run([sys.executable, Path(sys.argv[2]).with_name("build-water.py"), sites], check=True)
+water = json.loads((root / "water.geojson").read_text())["features"]
+assert {f["properties"]["id"]: f["properties"]["seasonal"] for f in water} == {"ridb-mixed": True, "ridb-hookup": False}

@@ -28,13 +28,14 @@ import {assumedLines,recordedSegments} from '/bridge.js';
 import {contentList,listDate,waypointCount} from '/content-list.js';
 import {distanceParts,formatDistance,formatLength,formatMinutes,showPace,formatElevation,units,syncAccountUnits} from '/units.js';
 import {permitsAccordion,permitPoints,permitQuery,tripOf} from '/permits.js';
-import {monitorServer,serverFetch} from '/reachability.js';
+import {monitorServer,serverFetch,googleSignIn} from '/reachability.js';
 import {installShell,pointForecast,poiForecast} from '/shell.js';
-import {login,storageKey,rememberLogin,offlineDatabase,startingMapView,shouldLocateOnLaunch} from '/account.js';
+import {login,storageKey,plannerHandoff,restoreDraft,rememberLogin,offlineDatabase,startingMapView,shouldLocateOnLaunch} from '/account.js';
 import {installPacks} from '/packs.js';
 import {refreshCrossings,crossingsFor,stretch,crossingLabel,crossingTag,crossingsOfSegments,underPaths,drawUnder,deckPaths,throughPassages,coverBridges,coveredUnder} from '/crossings.js';
 import {refreshSteepness,steepnessFor,steepnessOn,setSteepness,BANDS} from '/steepness.js';
 import {installRecGov,recgovCard} from '/recgov.js';
+import {installWater} from '/water.js';
 const $ = id => document.getElementById(id);
 const viewKey=storageKey('route-crafter-view'),view3DKey=storageKey('route-crafter-view-3d');
 function readView(key){try{return JSON.parse(localStorage.getItem(key));}catch{return null;}}
@@ -250,7 +251,7 @@ async function requestAPI(path,method,data,extra={},signal){
   const cancel=()=>control.abort();
   if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
   let response;
-  try{response=await serverFetch('/api/'+path,{method,headers:{...extra,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:payload}:{}),signal:control.signal});}
+  try{response=await serverFetch('/api/'+path,{method,headers:{...(login&&path!=='session'?{'X-RC-Account':login}:{}),...extra,...(data?{'Content-Type':'application/json'}:{})},...(data?{body:payload}:{}),signal:control.signal});}
   catch(e){signal?.removeEventListener('abort',cancel);if(signal?.aborted)throw e;if(control.signal.aborted)connection.suspect();if(path==='snap'&&tools)return tools.snapOffline(data);const message=navigator.onLine===false?'You are offline.':'Can’t reach your server.';
     throw new TypeError(planVisible()?message+' Your draft is kept.':message,{cause:e});}
   finally{clearTimeout(timer);}
@@ -261,7 +262,7 @@ async function requestAPI(path,method,data,extra={},signal){
   }
   if(response.redirected)connection.suspect();
   else if(response.headers.get('content-type')?.includes('application/json'))connection.answered();
-  if(!response.ok){if(response.status===401)showLogin(result.auth,result.error);const error=Error(result.error||'Unable to connect.');error.status=response.status;error.body=result;throw error;}
+  if(!response.ok){if(response.status===401&&!signingOut&&!googleSignIn(result,flushLocal,storageBanner))showLogin(result.auth,result.error);const error=Error(result.error||'Unable to connect.');error.status=response.status;error.body=result;throw error;}
   if(method!=='GET'&&/^(routes|activities|folders)(\/|$)/.test(path)){libraryRevision++;libraryAt=0;}
   if(method!=='GET'&&/^routes(\/|$)/.test(path)){
     const {createVersion,...route}=result;
@@ -270,8 +271,12 @@ async function requestAPI(path,method,data,extra={},signal){
   }
   return result;
 }
-let persistTimer=null;
-function persist(){clearTimeout(persistTimer);persistTimer=null;doc.name=$('route-name').value;try{localStorage.setItem(draftKey,JSON.stringify(doc));}catch{toast('Storage full. Save route to server.');}}
+let persistTimer=null,draftWriteFailed=false;
+function persist(){
+  clearTimeout(persistTimer);persistTimer=null;doc.name=$('route-name').value;
+  try{localStorage.setItem(draftKey,JSON.stringify(doc));localStorage.removeItem(draftKey+':exported');draftWriteFailed=false;}
+  catch{if(!draftWriteFailed)toast('Storage full. Keep this page open.');draftWriteFailed=true;}
+}
 // Typing a name or notes must not re-serialize a long track on every keystroke: write once typing pauses, and at once when the page is hidden.
 function persistSoon(){clearTimeout(persistTimer);persistTimer=setTimeout(persist,400);}
 // `save` is false only for the redraw that starts a route calculation: nothing has changed yet.
@@ -1722,7 +1727,7 @@ $('server-address').textContent=location.host;$('server-address').title=location
 const identityTitle=$('login-title').textContent,identityHelp=$('login-help').textContent;
 const identityAction=$('logout').querySelector('.set-label');
 const checkConnectionLabel=identityAction.textContent;
-let sessionAuth;
+let sessionAuth,signOut,signingOut=false;
 function showLogin(auth,message){
   const tokenMode=auth==='token',dialog=$('login-dialog');
   $('login-title').textContent=tokenMode?'Sign in':identityTitle;
@@ -1734,7 +1739,10 @@ function showLogin(auth,message){
 }
 async function connectIdentity(){const session=await api('session');
   sessionAuth=session.auth;
-  identityAction.textContent=sessionAuth==='token'?'Sign out':checkConnectionLabel;
+  document.documentElement.dataset.auth=session.auth;
+  signOut=session.auth==='google'?session.signOut:null;
+  $('account-provider').textContent=signOut?'Google':'Signed in';
+  identityAction.textContent=signOut||sessionAuth==='token'?'Sign out':checkConnectionLabel;
   // Remembered so the vector maps (and their offline packs) are used when the app opens with no signal.
   try{session.vectorBasemap?localStorage.setItem(vectorKey,'1'):localStorage.removeItem(vectorKey);}catch{}
   useVectorBasemaps(!!session.vectorBasemap);
@@ -1742,9 +1750,14 @@ async function connectIdentity(){const session=await api('session');
   if(session.mapboxToken&&!layers.mapbox){layers.mapbox=mapboxLayer(session.mapboxToken);renderMaps();tools?.setMapboxToken(session.mapboxToken);}
   // Another person signed in on this device: reopen with their own draft, recording and offline data.
   if(session.user&&session.user.login.toLowerCase()!==login&&recording&&(!recovering||finishing)){identityOk=false;throw Error(`This recording belongs to ${recording.recordedBy||login||'the local account'}. Switch back to finish it.`);}
-  if(rememberLogin(session.user?.login)){identityOk=false;clearTimeout(autoTimer);persist();location.reload();return new Promise(()=>{});}
+  if(window.plannerBoot?.account&&session.user?.login.toLowerCase()!==login){
+    identityOk=false;clearTimeout(autoTimer);flushLocal();
+    window.webkit?.messageHandlers?.routecrafter?.postMessage({type:'accountChanged'});
+    throw Error('Account changed.');
+  }
+  if(rememberLogin(session.user?.login,session.auth==='google'?session.user?.email:null)){identityOk=false;clearTimeout(autoTimer);persist();location.reload();return new Promise(()=>{});}
   // The draft in this browser belongs to whoever is signed in: only now may it be saved to the server.
-  const wasLogin=myLogin;identityOk=true;myLogin=session.user?.login.toLowerCase()||'';refreshSharedRoutes();refreshActivity();if(myLogin!==wasLogin)setTimeout(()=>{if(!pointDrag&&!routingBusy)render(false);},0);myColor=session.user?.color||null;syncAccountUnits(api,session.user?.units??null).catch(()=>{});palette=session.palette||[];paintColorChoice();autosaveSoon();const label=session.user?`${session.user.name} · ${session.user.login}`:session.auth==='token'?'Signed in':'Local development';if(session.user&&document.activeElement!==$('display-name'))$('display-name').value=session.user.name;$('account-identity').textContent=label;$('settings-button').querySelector('span').textContent=session.user?.name||'My account';if($('login-dialog').open)$('login-dialog').close();return session;}
+  const wasLogin=myLogin;identityOk=true;myLogin=session.user?.login.toLowerCase()||'';refreshSharedRoutes();refreshActivity();if(myLogin!==wasLogin)setTimeout(()=>{if(!pointDrag&&!routingBusy)render(false);},0);myColor=session.user?.color||null;syncAccountUnits(api,session.user?.units??null).catch(()=>{});palette=session.palette||[];paintColorChoice();autosaveSoon();const label=signOut?`Signed in as ${myLogin}`:session.user?`${session.user.name} · ${session.user.login}`:session.auth==='token'?'Signed in':'Local development';if(session.user&&document.activeElement!==$('display-name'))$('display-name').value=session.user.name;$('account-identity').textContent=label;$('settings-button').querySelector('span').textContent=session.user?.name||'My account';if($('login-dialog').open)$('login-dialog').close();return session;}
 // Units follow the account: a choice is sent as soon as the server answers, and one made on another device is picked
 // up when the app comes back to the front.
 {const sync=()=>{if(identityOk&&navigator.onLine!==false)syncAccountUnits(api).catch(()=>{});};
@@ -1778,12 +1791,23 @@ $('logout').onclick=async()=>{
       await api('logout','POST');
       identityOk=false;
       $('account-identity').textContent='Signed out';
-      showLogin('token');
-    }else{
-      await connectIdentity();
-      toast('Authenticated automatically through Tailscale.');
+      return showLogin('token');
     }
-  }catch(e){toast(e.message);}
+    if(!signOut){await connectIdentity();return toast('Authenticated automatically through Tailscale.');}
+    if(signingOut||!flushLocal())return;
+    const native=window.webkit?.messageHandlers?.routecrafter;
+    if(native){native.postMessage({type:'googleSignOut'});return;}
+    // A concurrent API 401 must not race the signed-out notice or skip clearing the cached planner.
+    signingOut=true;
+    const response=await fetch(signOut,{method:'POST'});
+    if(!response.ok||response.url!==location.origin+'/welcome?signedOut=1')throw Error('Could not sign out. Try again.');
+    // A later offline navigation on this browser must not open the signed-out member’s cached planner.
+    try{
+      for(const key of await caches.keys())if(key.startsWith('route-crafter-shell-'))
+        await (await caches.open(key)).delete('/',{ignoreSearch:true});
+    }catch{}
+    location.replace(response.url);
+  }catch(e){signingOut=false;toast(e.message);}
 };
 $('continue-offline').onclick=()=>{$('login-dialog').close();toast(planVisible()?'Offline. Draft saved in this browser.':'Working offline.');};
 $('connect-retry').onclick=async()=>{try{await connectIdentity();await refresh();await tools.refresh();toast('Connected through your Tailscale account.');}catch(e){$('login-error').textContent=e.message;}};
@@ -1815,7 +1839,10 @@ storageBanner.setAttribute('role','alert');document.body.prepend(storageBanner);
 let recRetry=null;
 function setRecFull(full,quiet=false){
   if(full===recFull)return;
-  recFull=full;storageBanner.hidden=!full;clearInterval(recRetry);recRetry=full?setInterval(saveRecording,15000):null;
+  recFull=full;
+  // Restoring recording storage must not hide the sign-in link for a blocked session exit.
+  if(!storageBanner.querySelector('a'))storageBanner.hidden=!full;
+  clearInterval(recRetry);recRetry=full?setInterval(saveRecording,15000):null;
   if(!full&&!quiet)toast('Recording storage restored.');
 }
 function saveRecording(){
@@ -1826,8 +1853,15 @@ function saveRecording(){
   for(const text of [data+(recording.endedAt?'':' '.repeat(8192)),data])try{localStorage.setItem(recordSlot,text);setRecFull(false);return true;}catch{}
   setRecFull(true);return false;
 }
-function flushLocal(){if(persistTimer!==null)persist();if(watch!==null)saveRecording();}
+// Also run synchronously before a Google 401 navigates or dismisses the native planner.
+// Geometry and queued saves already call persist(). Flush debounced typing, and stay here on a failed write.
+function flushLocal(){
+  if(persistTimer!==null||draftWriteFailed)persist();
+  if(watch!==null||recFull)saveRecording();
+  return !draftWriteFailed&&!recFull;
+}
 window.addEventListener('pagehide',flushLocal);
+window.routeCrafterHandoff=plannerHandoff(()=>writes.size||routingBusy||pointDrag,flushLocal);
 async function keepAwake(on){try{if(on&&!wakeLock&&navigator.wakeLock){wakeLock=await navigator.wakeLock.request('screen');wakeLock.addEventListener('release',()=>wakeLock=null);}else if(!on){await wakeLock?.release();wakeLock=null;}}catch{}}
 // Screen wake locks are dropped when the page is hidden; take it back on return.
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushLocal();else if(watch!==null)keepAwake(true);});
@@ -1982,6 +2016,16 @@ const groupRecorder={
   route:()=>recordingRoute(),
   fix:null,finishing:null,
 };
+try{
+  restoreDraft(window.plannerBoot?.draft,previous=>{
+    if(!previous.points?.length&&!previous.checkpoints?.length&&!previous.notes)return;
+    const copy=unshare(previous);
+    copy.id=crypto.randomUUID();copy.lines=ownCopyLines(copy,login);
+    delete copy.updatedAt;delete copy.createId;delete copy.draft;
+    conflictCopies.push(copy);
+    localStorage.setItem(copiesKey,JSON.stringify(conflictCopies));
+  });
+}catch{toast('Draft kept in previous planner.');}
 try{const stored=JSON.parse(localStorage.getItem(draftKey));if(stored?.points&&stored?.checkpoints)loadDoc(stored);}catch{}
 try{// Old installations have a single recovery slot. Drain it alongside the per-hike slots.
   if(localStorage.getItem(recordingKey))recovered.push(recordingKey);
@@ -1999,6 +2043,7 @@ const shell=installShell({map,tools,toast,api,fit,prepareShare,routeBetween:asyn
     refreshPaceViews();
   },recordingRoute,setFreeHike:on=>{freeHike=on;},getLogin:()=>myLogin,getActivity:id=>routeActivity.get(id),isShared:id=>routeSharing?.has(id),switchTab,setMode,newRoute,editCopy,hikeGroup:id=>hikeGroupOf.get(id),getDoc:()=>doc,getRoutes:()=>routes,getActivities:()=>activities,refresh,openItem,deleteItem,closeEmptyDraft,exportGPX});
 installRecGov({map,api,toast,getScene:tools.getScene3D});
+installWater({map,api,toast,getScene:tools.getScene3D});
 window.addEventListener('unitschange',()=>{render();renderLibrary();});
 // Restore the sheet under the cover. A shortcut or route link owns the first page.
 try{const was=localStorage.getItem(planOpenKey);if(was&&!initialHash&&!linkedRoute)window.dispatchEvent(new CustomEvent('show-plan',{detail:was==='1'?'peek':was}));}catch{}
@@ -2045,4 +2090,4 @@ else destinationReady.then(()=>{
     return base._id||'protomaps';
   });
 });
-window.addEventListener('beforeunload',e=>{if(watch!==null||(recFull&&recording)){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(draftWriteFailed||watch!==null||(recFull&&recording)){e.preventDefault();e.returnValue='';}});

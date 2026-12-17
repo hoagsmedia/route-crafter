@@ -125,6 +125,9 @@ struct StartView: View {
             } }
         }
         .navigationTitle("Route Crafter")
+        .fullScreenCover(item: $counting) { pending in
+            StartCountdown { counting = nil; Task { await workout.start(following: pending.route, joining: nil) } }
+        }
         .onChange(of: scene == .active && workout.phase == .idle, initial: true) { _, available in
             if available { nearby.refresh() } else { nearby.cancel() }
         }
@@ -138,7 +141,12 @@ struct StartView: View {
         .task { if let i = UserDefaults.standard.object(forKey: "followRoute") as? Int ?? (UserDefaults.standard.string(forKey: "followRoute")).flatMap(Int.init), workout.phase == .idle { follow(routes.indices.contains(i) ? routes[i] : nil) } }
         #endif
     }
-    private func follow(_ route: WatchRoute?, joining id: UUID? = nil) { Task { await workout.start(following: route, joining: id) } }
+    /// A hike you start here counts down first (a tap skips it); joining the iPhone's hike starts at once.
+    private func follow(_ route: WatchRoute?, joining id: UUID? = nil) {
+        if id == nil { counting = .init(route: route) } else { Task { await workout.start(following: route, joining: id) } }
+    }
+    private struct Pending: Identifiable { let id = UUID(); let route: WatchRoute? }
+    @State private var counting: Pending?
     private func away(_ m: Double?) -> String {
         guard let m else { return "" }
         return Units.away(m)
@@ -348,4 +356,39 @@ struct SummaryView: View {
             }
         }
     }
+}
+
+/// Three, two, one before a hike starts (as Apple Fitness counts down): a ring fills each second; a tap starts at once.
+struct StartCountdown: View {
+    let start: () -> Void
+    @State private var left = 3
+    @State private var fill = 0.0
+    @State private var started = false
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.82).ignoresSafeArea()
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.18), lineWidth: 8)
+                Circle().trim(from: 0, to: fill).stroke(Color.green, style: StrokeStyle(lineWidth: 8, lineCap: .round)).rotationEffect(.degrees(-90))
+                Text("\(left)").font(.system(size: 54, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(.white).contentTransition(.numericText(countsDown: true))
+            }
+            .frame(width: 120, height: 120)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { go() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Starting in \(left)")
+        .accessibilityHint("Tap to start now")
+        .accessibilityAddTraits(.isButton)
+        .task {
+            for n in stride(from: 3, through: 1, by: -1) {
+                guard !started else { return }
+                withAnimation(.snappy) { left = n }
+                fill = 0; withAnimation(.linear(duration: 1)) { fill = 1 }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            go()
+        }
+    }
+    private func go() { guard !started else { return }; started = true; start() }
 }

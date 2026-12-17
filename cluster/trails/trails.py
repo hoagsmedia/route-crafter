@@ -33,7 +33,7 @@ MAX_SIDE = 0.35
 WALK = re.compile(r'^(path|footway|track|pedestrian|steps|bridleway|cycleway|living_street|residential|service|unclassified|tertiary|secondary|primary)$')
 FREEWAY = re.compile(r'^(motorway|trunk|motorway_link|trunk_link)$')
 POI = {'tourism': re.compile(r'^(camp_site|alpine_hut|wilderness_hut|viewpoint|picnic_site)$'), 'natural': re.compile(r'^(peak|spring)$'),
-       'amenity': re.compile(r'^(drinking_water|shelter|toilets|parking)$')}
+       'amenity': re.compile(r'^(drinking_water|water_point|shelter|toilets|parking)$'), 'man_made': re.compile(r'^water_tap$')}
 UA = {'User-Agent': 'RouteCrafter/0.3 homelab trail network (checks hourly, downloads only new extracts)'}
 state = {'building': None, 'errors': {}, 'checked': None}
 wake = threading.Event()
@@ -133,7 +133,7 @@ def build(region):
     db.execute('INSERT INTO coverage VALUES (?,?,?,?,?)', (region, box.bottom_left.lat, box.bottom_left.lon, box.top_right.lat, box.top_right.lon))
     idx = osmium.index.create_map('sparse_file_array,' + os.path.join(work, 'nodes.idx'))
     fp = osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY).with_locations(idx) \
-        .with_filter(osmium.filter.KeyFilter('highway', 'railway', 'bridge', 'tunnel', 'tourism', 'natural', 'amenity', 'information', 'foot', 'access'))
+        .with_filter(osmium.filter.KeyFilter('highway', 'railway', 'bridge', 'tunnel', 'tourism', 'natural', 'amenity', 'man_made', 'information', 'foot', 'access'))
     ways, boxes, pois = [], [], []
     count = 0
 

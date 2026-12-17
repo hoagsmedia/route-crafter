@@ -2,22 +2,19 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {gunzipSync} from 'node:zlib';
-import {spawn} from 'node:child_process';
+import {startServer,stopServer} from './support/server.mjs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {once} from 'node:events';
-import {loopbackHostAllowed} from '../lib/auth.mjs';
 import {DatabaseSync} from 'node:sqlite';
 
 const dir=mkdtempSync(join(tmpdir(),'rc-hardening-'));
 const port=33000+Math.floor(Math.random()*10000);
 let server;
 before(async()=>{
-  server=spawn(process.execPath,['server.mjs'],{cwd:join(import.meta.dirname,'..'),env:{...process.env,AUTH_MODE:'development',PORT:String(port),HOST:'127.0.0.1',DATA_DIR:dir,PUBLIC_ORIGIN:''},stdio:['ignore','pipe','pipe']});
-  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(([c])=>{throw Error('Server exited '+c);})]);
+  server=await startServer({AUTH_MODE:'development',PORT:String(port),HOST:'127.0.0.1',DATA_DIR:dir,PUBLIC_ORIGIN:''});
 });
-after(async()=>{server.kill();await once(server,'exit');rmSync(dir,{recursive:true,force:true});});
+after(async()=>{await stopServer(server);rmSync(dir,{recursive:true,force:true});});
 
 // Raw http.request so the test controls the Host header exactly.
 function call(path,{method='GET',host=`127.0.0.1:${port}`,headers={},body}={}){
@@ -27,11 +24,6 @@ function call(path,{method='GET',host=`127.0.0.1:${port}`,headers={},body}={}){
   });
 }
 const route={name:'Conflict ridge',points:[{lat:37.74,lng:-119.57},{lat:37.75,lng:-119.58}],checkpoints:[]};
-
-test('loopback host check accepts local names only',()=>{
-  for(const host of ['localhost:3000','127.0.0.1:3000','[::1]:3000','localhost'])assert.equal(loopbackHostAllowed({headers:{host}}),true,host);
-  for(const host of ['evil.example:3000','127.0.0.1.evil.example','localhost.evil.example',undefined,'bad host'])assert.equal(loopbackHostAllowed({headers:{host}}),false,String(host));
-});
 
 test('development mode refuses DNS-rebinding hosts, even without an Origin header',async()=>{
   assert.equal((await call('/api/routes')).status,200);
@@ -44,8 +36,8 @@ test('saving over an edit made on another device reports a conflict instead of o
   const first=await call('/api/routes/conflict-1',{method:'PUT',body:route});assert.equal(first.status,200);
   const base=first.body.updatedAt;
   // Another device saves a newer version.
-  await new Promise(r=>setTimeout(r,5));
   const other=await call('/api/routes/conflict-1',{method:'PUT',body:{...route,name:'Edited on phone',baseUpdatedAt:base}});assert.equal(other.status,200);
+  assert.ok(other.body.updatedAt>base);
   // The stale editor is refused and receives the current copy to recover from.
   const stale=await call('/api/routes/conflict-1',{method:'PUT',body:{...route,name:'Stale browser edit',baseUpdatedAt:base}});
   assert.equal(stale.status,409);assert.equal(stale.body.conflict,true);assert.equal(stale.body.current.name,'Edited on phone');
@@ -83,7 +75,7 @@ test('activity routeId is limited to a valid route id',async()=>{
 function raw(path,{method='GET',headers={},chunks=[]}={}){
   return new Promise((resolve,reject)=>{
     const req=http.request({host:'127.0.0.1',port,path,method,headers,agent:false},res=>{const parts=[];res.on('data',d=>parts.push(d));res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,bytes:Buffer.concat(parts)}));});
-    req.on('error',reject);(async()=>{for(const c of chunks){req.write(c);await new Promise(r=>setTimeout(r,15));}req.end();})();
+    req.on('error',reject);(async()=>{for(const [i,c] of chunks.entries()){req.write(c);if(i+1<chunks.length)await new Promise(r=>setTimeout(r,15));}req.end();})();
   });
 }
 

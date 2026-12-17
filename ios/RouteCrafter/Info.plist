@@ -89,6 +89,8 @@
 	</array>
 	<key>WKAppBoundDomains</key>
 	<array>
+		<string>public.example.com</string>
+		<string>trails.example.com</string>
 		<string>your-server.example.ts.net</string>
 	</array>
 </dict>

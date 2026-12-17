@@ -1,23 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {openPlanner} from './support/planner.mjs';
+import {track,instant,metresPerDegree} from './support/pace.mjs';
 import {defaultPace, walkingSpeed, altitudeFactor, profileEffort} from '../public/pace.js';
 import {fitPace, measure, createPaceCache} from '../lib/personal-pace.mjs';
 import {geometryKey} from '../public/nav.js';
 import {routeSchedule, paceProfiles} from '../public/schedule.js';
-
-const metresPerDegree = 6371000 * Math.PI / 180;
-const instant = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
-function track(grade, multiplier = 1, steps = 240) {
-  const speed = walkingSpeed(grade, 100) * multiplier / 3.6;
-  const points = Array.from({length: steps + 1}, (_, i) => ({
-    lat: 0, lng: i * 10 / metresPerDegree, altitude: 100 + grade * 10 * i, time: instant(i * 10 / speed)
-  }));
-  return {name: 'Recorded hike', points, startedAt: points[0].time, endedAt: points.at(-1).time};
-}
 
 // The endpoints differ by 1,871 m. A 19 m dip on the way up makes
 // the outbound climb 1,890 m, with the same descent on the return.
@@ -28,13 +15,25 @@ function whitney() {
 }
 
 test('grade curve peaks at -5%, and altitude adds 8% moving time per kilometre above 3,000 m', () => {
+  const close=(a,b,tol,msg)=>assert.ok(Math.abs(a-b)<=tol,`${msg}: ${a} vs ${b}`);
   const speed = g => walkingSpeed(g, 100);
   assert.equal(walkingSpeed(-0.05),4.8);
   assert.ok(speed(-0.3) < speed(-0.05) && speed(0) < speed(-0.05) && speed(0.3) < speed(0));
+  const m=(a,b)=>profileEffort([{distance:0,altitude:a},{distance:1000,altitude:b}]).movingMinutes;
+  close(m(100,100),60/(4.8*Math.exp(-0.175)),1e-9,'flat 14.89 min');
+  close(m(0,100),60/(4.8*Math.exp(-0.525)),1e-9,'+10% 21.13 min');
+  close(m(50,0),12.5,1e-9,'−5% 12.50 min');
+  close(m(100,0),m(100,100),1e-9,'−10% equals flat');
+  close(profileEffort([{distance:0,altitude:100},{distance:1000,altitude:100}]).trailMinutes,14.8906*1.17,1e-3,'break factor 1.17');
+  close(altitudeFactor(4000),1/1.08,1e-12,'8 % slower per 1,000 m above 3,000 m');
   assert.equal(altitudeFactor(0), altitudeFactor(3000));
   assert.equal(walkingSpeed(0.1, 4000), walkingSpeed(0.1, 3000) / 1.08);
 });
 
+test('empty profiles and profiles without valid heights give no estimate',()=>{
+  assert.equal(profileEffort([]),null);
+  assert.equal(profileEffort([{distance:0,altitude:NaN},{distance:500,altitude:NaN}]),null);
+});
 test('Whitney round trip lands in the default moving and trail time ranges', () => {
   const estimate = profileEffort(whitney());
   assert.ok(estimate.movingMinutes >= 11*60 && estimate.movingMinutes <= 13*60);
@@ -256,38 +255,17 @@ test('the pace cache loads changed versions and measures only new or changed pac
   assert.deepEqual(measured,['b','c']);
 });
 
-test('GET /api/pace is authenticated, read-only, owner-scoped, and invalidated by activity changes', async t=>{
-  const dir=mkdtempSync(join(tmpdir(),'rc-pace-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const owner='owner@example.com',friend='friend@example.com';
-  Object.assign(process.env,{DATA_DIR:dir,AUTH_MODE:'tailscale',SOCKET_PATH:join(dir,'http.sock'),PROXY_PORT:'',
-    OWNER_LOGIN:owner,TAILSCALE_ALLOWED_LOGINS:[owner,friend].join(',')});
-  const request=await openPlanner();
-  async function call(path,login,method='GET',body=null,extra={}){
-    const res=await request('/api/'+path,body,{...(login?{'tailscale-user-login':login}:{}),...extra},method);
-    return {status:res.status,body:JSON.parse(res.bytes)};
-  }
-  assert.equal((await call('pace',null)).status,401);
-  assert.equal((await call('pace','uninvited@example.com')).status,401);
-  assert.equal((await call('pace?owner='+friend,owner)).status,400);
-  assert.equal((await call('pace',owner,'PUT',{})).status,405);
-  assert.equal((await call('pace',owner,'GET',null,{'x-rc-account':friend})).status,409);
-  assert.deepEqual((await call('pace',owner)).body,defaultPace);
-  const path='activities/track', hike=track(0.10,0.65,24);
-  assert.equal((await call(path,owner,'PUT',{...hike,activityType:{}})).status,400);
-  const saved=await call(path,owner,'PUT',hike);
-  assert.equal(saved.status,200);
-  const personal=(await call('pace',owner)).body;
-  assert.deepEqual(personal,fitPace([hike]));
-  assert.deepEqual((await call('pace',owner)).body,personal);
-  const scope={kind:'activities',id:'track'};
-  assert.equal((await call('grants',owner,'POST',{scope,grantee:friend})).status,200);
-  const share=await call('shares',owner,'POST',{scope});
-  assert.equal((await call('pace',null,'GET',null,{authorization:'Bearer '+share.body.token})).status,401);
-  assert.deepEqual((await call('pace',friend)).body,defaultPace);
-  assert.equal((await call(path,owner,'PUT',{...hike,baseUpdatedAt:saved.body.updatedAt,sport:'cycling'})).status,200);
-  assert.deepEqual((await call('pace',owner)).body,defaultPace);
-  assert.equal((await call(path,friend,'PUT',hike)).status,200);
-  assert.deepEqual((await call('pace',friend)).body,personal);
-  assert.equal((await call(path,friend,'DELETE')).status,200);
-  assert.deepEqual((await call('pace',friend)).body,defaultPace);
+test('the pace cache holds many people and is bounded by the size of what it keeps', () => {
+  const docs = new Map([['a',{...track(0),id:'a',updated:1}]]), loaded = [];
+  const load = (owner,id)=>{loaded.push(owner);return docs.get(id);};
+  const many = createPaceCache(()=>docs.values(),load);
+  for (let i = 0; i < 70; i++) many('p'+i,'1');
+  loaded.length = 0;
+  for (let i = 0; i < 70; i++) many('p'+i,'1');
+  assert.deepEqual(loaded,[],'70 people stay cached');
+  // A budget of about one person's hikes keeps only the newest (always at least one).
+  const small = createPaceCache(()=>docs.values(),load,measure,{maxBytes:1});
+  small('x','1');small('y','1');loaded.length = 0;
+  small('y','1');assert.deepEqual(loaded,[]);
+  small('x','1');assert.deepEqual(loaded,['x'],'x was evicted and is read again');
 });

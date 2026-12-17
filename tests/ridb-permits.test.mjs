@@ -7,10 +7,17 @@ import {DatabaseSync} from 'node:sqlite';
 import {refreshDemand} from '../cluster/ridb/demand.mjs';
 import {openPlanner} from './support/planner.mjs';
 
-test('authenticated permit endpoints search locally, refresh known IDs, cache, fall back and query bounded demand',async t => {
-  const dir = mkdtempSync(join(tmpdir(),'ridb-http-'));
+const fixtures=new URL('./fixtures/ridb/',import.meta.url);
+function copyExport(t){
+  const dir=mkdtempSync(join(tmpdir(),'ridb-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  cpSync(new URL('./fixtures/ridb/',import.meta.url),dir,{recursive:true});
+  cpSync(new URL('raw/',fixtures),join(dir,'raw'),{recursive:true});
+  return dir;
+}
+
+test('authenticated permit endpoints search locally, refresh known IDs, cache, fall back and query bounded demand',async t => {
+  const dir=copyExport(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
   Object.assign(process.env,{DATA_DIR:dir,RIDB_DIR:dir,RIDB_API_KEY:'fixture',AUTH_MODE:'development',
     HOST:'127.0.0.1',SOCKET_PATH:'',PROXY_PORT:'',OSM_FIXTURE:new URL('./fixtures/network.json',import.meta.url).pathname});
   const path = table => join(dir,'raw',table+'_API_v1.json');
@@ -59,9 +66,8 @@ test('authenticated permit endpoints search locally, refresh known IDs, cache, f
   assert.equal(seen.length,1);
   assert.equal(seen[0].url,'https://ridb.recreation.gov/api/v1/permitentrances/72');
   assert.deepEqual(seen[0].opts.headers,{apikey:'fixture'});
-  const cache = new DatabaseSync(join(dir,'map-cache.sqlite'));
-  cache.prepare('UPDATE ridb_entrances SET fetched=?').run(Date.now()-6*3600000);
-  cache.close();
+  // Expire the actual six-hour entry and advance past the upstream request spacing.
+  t.mock.timers.tick(6*3600000);
   outcome = 'offline';
   for (let i=0;i<2;i++) {
     const record=(await get(detail))[1];
@@ -71,8 +77,11 @@ test('authenticated permit endpoints search locally, refresh known IDs, cache, f
   assert.equal(seen.length,2);
   writeFileSync(path('PermitEntranceZones'),JSON.stringify({RECDATA:[{PermitEntranceID:'72',Zone:'Valley'}]}));
   assert.equal((await get(nearby))[1].entrances[0].zones[0].name,'Valley');
+  const log=t.mock.method(console,'error',()=>{});
   writeFileSync(path('Facilities'), '{"RECDATA":[{"FacilityID":"41"}');
   assert.equal((await get(nearby))[1].entrances[0].facilityName,'Pines Wilderness');
+  assert.match(log.mock.calls[0].arguments[0],/Keeping the last complete index/);
+  log.mock.restore();
   const demand = 'demand?facility=41&from=2025-07-01&to=2025-10-28';
   assert.equal((await get(demand))[1].available,false);
   const db = new DatabaseSync(join(dir,'demand.sqlite'));
@@ -103,7 +112,7 @@ test('a server without a key serves the export without making an upstream lookup
   const {RidbPermits}=await import('../lib/ridb-live.mjs');
   const cache=new DatabaseSync(':memory:');t.after(()=>cache.close());
   const fetcher=t.mock.fn(()=>{throw Error('Unexpected lookup');});
-  const api=new RidbPermits(new URL('./fixtures/ridb/',import.meta.url).pathname,cache,{key:'',fetcher});
+  const api=new RidbPermits(fixtures.pathname,cache,{key:'',fetcher});
   const record=await api.detail('72');
   assert.equal(record.source,'export');
   assert.equal(record.facilityName,'Pines Wilderness');
@@ -112,7 +121,7 @@ test('a server without a key serves the export without making an upstream lookup
 
 test('live entrance failures reuse the export for ten minutes and then retry', async t => {
   const {RidbPermits} = await import('../lib/ridb-live.mjs');
-  const dir = new URL('./fixtures/ridb/',import.meta.url).pathname;
+  const dir = fixtures.pathname;
   const cache = new DatabaseSync(':memory:');
   t.after(() => cache.close());
   const [entrance] = JSON.parse(readFileSync(join(dir,'raw/PermitEntrances_API_v1.json'))).RECDATA;
@@ -139,7 +148,7 @@ test('live entrance failures reuse the export for ten minutes and then retry', a
 
 test('Retry-After and fallback backoff cover other entrances and queued requests',async t=>{
   const {RidbPermits}=await import('../lib/ridb-live.mjs');
-  const dir=new URL('./fixtures/ridb/',import.meta.url).pathname;
+  const dir=fixtures.pathname;
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
   let time=Date.UTC(2026,0,1),retry='900',calls=0;
   const api=new RidbPermits(dir,db,{key:'fixture',now:()=>time,fetcher:async()=>{
@@ -156,8 +165,7 @@ test('Retry-After and fallback backoff cover other entrances and queued requests
 
 test('a recently checked export answers detail without an upstream lookup',async t=>{
   const {RidbPermits}=await import('../lib/ridb-live.mjs');
-  const dir=mkdtempSync(join(tmpdir(),'ridb-fresh-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  cpSync(new URL('./fixtures/ridb/',import.meta.url),dir,{recursive:true});
+  const dir=copyExport(t);
   utimesSync(join(dir,'raw/PermitEntrances_API_v1.json'),new Date(0),new Date(0));
   const now=Date.UTC(2026,0,2),marker=join(dir,'export-checked.json');
   writeFileSync(marker,'{}');
@@ -169,8 +177,7 @@ test('a recently checked export answers detail without an upstream lookup',async
 });
 
 test('an export read that failed is tried again a minute later, even with the files unchanged',async t=>{
-  const {RidbPermits}=await import('../lib/ridb-live.mjs'),dir=mkdtempSync(join(tmpdir(),'ridb-retry-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  cpSync(new URL('./fixtures/ridb/',import.meta.url),dir,{recursive:true});
+  const {RidbPermits}=await import('../lib/ridb-live.mjs'),dir=copyExport(t);
   const file=join(dir,'raw','PermitEntrances_API_v1.json'),good=readFileSync(file,'utf8'),when=new Date('2026-11-01T00:00:00Z');
   writeFileSync(file,'x'+good.slice(1));utimesSync(file,when,when);
   let now=Date.parse('2026-11-20T00:00:00Z');const api=new RidbPermits(dir,new DatabaseSync(':memory:'),{now:()=>now}),query=new URLSearchParams({lat:'36.58',lng:'-118.29',radius:'100'});

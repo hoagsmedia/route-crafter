@@ -1,11 +1,10 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import {spawn} from 'node:child_process';
+import {startServer,stopServer} from './support/server.mjs';
 import {mkdtempSync,rmSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {once} from 'node:events';
 import {DatabaseSync} from 'node:sqlite';
 
 // Real server, Tailscale mode on a Unix socket, invited people, starting from a pre-existing single-user library.
@@ -16,10 +15,11 @@ before(async()=>{
   legacy.exec('CREATE TABLE documents (id TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, updated TEXT NOT NULL)');
   legacy.prepare('INSERT INTO documents VALUES (?,?,?,?)').run('old-route','routes',JSON.stringify({...route('Owner history','Trip'),id:'old-route',updatedAt:'2026-01-01T00:00:00.000Z'}),'2026-01-01T00:00:00.000Z');
   legacy.close();
-  child=spawn(process.execPath,['server.mjs'],{cwd:join(import.meta.dirname,'..'),env:{...process.env,AUTH_MODE:'tailscale',SOCKET_PATH:socket,DATA_DIR:dir,OWNER_LOGIN:'owner@example.com',TAILSCALE_ALLOWED_LOGINS:'owner@example.com,Friend@Example.com,sam@example.com,quiet@example.com,solo@example.com',OSM_FIXTURE:join(import.meta.dirname,'fixtures/network.json')},stdio:['ignore','pipe','pipe']});
-  let ready='';await new Promise((resolve,reject)=>{child.stdout.on('data',d=>{ready+=d;if(ready.includes('Unix socket'))resolve();});child.on('exit',c=>reject(Error('Server exited '+c)));});
+  child=await startServer({AUTH_MODE:'tailscale',SOCKET_PATH:socket,DATA_DIR:dir,OWNER_LOGIN:'owner@example.com',
+    TAILSCALE_ALLOWED_LOGINS:'owner@example.com,Friend@Example.com,sam@example.com,quiet@example.com,solo@example.com',
+    OSM_FIXTURE:join(import.meta.dirname,'fixtures/network.json')});
 });
-after(async()=>{child.kill();await once(child,'exit');rmSync(dir,{recursive:true,force:true});});
+after(async()=>{await stopServer(child);rmSync(dir,{recursive:true,force:true});});
 function call(path,login,{method='GET',body,headers={}}={}){return new Promise((resolve,reject)=>{const req=http.request({socketPath:socket,path,method,headers:{...(login?{'Tailscale-User-Login':login}:{}),...(body?{'Content-Type':'application/json'}:{}),...headers}},res=>{let t='';res.on('data',d=>t+=d);res.on('end',()=>resolve({status:res.statusCode,body:t?JSON.parse(t):null,etag:res.headers.etag}));});req.on('error',reject);if(body)req.write(JSON.stringify(body));req.end();});}
 const OWNER='owner@example.com',FRIEND='friend@example.com';
 const THIRD='sam@example.com',QUIET='quiet@example.com',SOLO='solo@example.com';
@@ -31,7 +31,7 @@ test('the existing library migrates to the owner, with a backup, and nobody else
   assert.equal((await call('/api/routes/old-route',FRIEND)).status,404);
 });
 
-test('each person has a private library: reads, writes, ids and deletes never cross',async()=>{
+test('reads, writes and deletes stay private even when two libraries use the same id',async()=>{
   assert.equal((await call('/api/routes/same-id','FRIEND@example.com',{method:'PUT',body:route('Friend loop')})).status,200,'login case does not matter');
   assert.equal((await call('/api/routes/same-id',OWNER,{method:'PUT',body:route('Owner ridge')})).status,200,'the same id in another library is a different item');
   assert.equal((await call('/api/routes/same-id',OWNER)).body.name,'Owner ridge');
@@ -78,7 +78,7 @@ test('people who are not invited still get nothing',async()=>{
   assert.equal((await call('/api/routes',null)).status,401);
 });
 
-test('sharing between people: read-only, revocable, follows renames and deletes, never to strangers',async()=>{
+test('read-only shares follow renames and end on deletion or revocation',async()=>{
   const members=(await call('/api/members',OWNER)).body;assert.deepEqual(members.map(m=>m.login),[FRIEND,THIRD,QUIET,SOLO]);
   await call('/api/routes/plan-1',OWNER,{method:'PUT',body:route('Night loop','Night hiking')});
   await call('/api/routes/plan-2',OWNER,{method:'PUT',body:route('Ridge','Night hiking')});
@@ -111,7 +111,7 @@ test('sharing between people: read-only, revocable, follows renames and deletes,
   assert.equal((await call('/api/shared-with-me','stranger@example.com')).status,401);
 });
 
-test('review fixes: no folder merges, recipients can decline, kind filter',async()=>{
+test('folder shares cannot expand by merging and recipients can filter or decline them',async()=>{
   await call('/api/routes/m1',OWNER,{method:'PUT',body:route('Shared one','Open')});
   await call('/api/routes/m2',OWNER,{method:'PUT',body:route('Secret','Closed')});
   const g=(await call('/api/grants',OWNER,{method:'POST',body:{grantee:FRIEND,scope:{folder:'Open'}}})).body;
@@ -150,7 +150,7 @@ const groupHike=(extra={})=>({source:'ios',elevationSource:'barometer',name:'Sec
 const consent=(login,on)=>call('/api/member-settings',login,{method:'PUT',body:{groupHikes:on}});
 const companions=(login,id)=>call(`/api/activities/${id}/companions`,login);
 
-test('group hikes: consent defaults off and only the signed-in login can change it',async()=>{
+test('group hike consent defaults off and only the signed-in person can change it',async()=>{
   assert.deepEqual((await call('/api/member-settings',OWNER)).body,{groupHikes:false});
   assert.deepEqual((await call('/api/member-settings',FRIEND)).body,{groupHikes:false});
   assert.equal((await call('/api/member-settings',null)).status,401);
@@ -162,7 +162,7 @@ test('group hikes: consent defaults off and only the signed-in login can change 
   assert.equal((await call('/api/member-settings',OWNER,{method:'PUT',body:{groupHikes:false},headers:{Origin:'https://other.example'}})).status,403);
 });
 
-test('group hikes: mutual companions expose only identity and correct stats, without granting read access',async()=>{
+test('mutual companions see identity and statistics without gaining read access',async()=>{
   await consent(OWNER,true);await consent(FRIEND,true);
   const own=(await call('/api/activities/group-own',OWNER,{method:'PUT',body:groupHike()})).body;
   const other=(await call('/api/activities/group-friend-secret-id',FRIEND,{method:'PUT',body:groupHike({name:'Private friend hike name',startedAt:'2026-01-03T10:10:00Z',endedAt:'2026-01-03T10:40:00Z',pauses:[{from:'2026-01-03T10:20:00Z',to:'2026-01-03T10:25:00Z'}]})})).body;
@@ -183,7 +183,7 @@ test('group hikes: mutual companions expose only identity and correct stats, wit
   assert.equal((await call(`/api/activities/${own.id}/companions`,null,{headers:{Authorization:'Bearer '+share.token}})).status,401);
 });
 
-test('group hikes: either opt-out immediately hides cached companions, as do time and location edits',async()=>{
+test('opting out or changing the time or location removes cached companions',async()=>{
   await consent(FRIEND,false);
   assert.deepEqual((await companions(OWNER,'group-own')).body,{companions:[]});
   assert.deepEqual((await companions(FRIEND,'group-friend-secret-id')).body,{consent:false,companions:[]});
@@ -204,7 +204,7 @@ test('group hikes: either opt-out immediately hides cached companions, as do tim
   assert.equal((await companions(OWNER,'group-own')).body.companions.length,1);
 });
 
-test('group hikes: retained activities of a removed member never appear, even with saved consent',async()=>{
+test('a removed member’s retained hikes stay hidden even with saved consent',async()=>{
   const store=new DatabaseSync(join(dir,'routes.sqlite'));
   try{
     store.prepare("INSERT INTO documents VALUES (?,?,'activities',?,?)").run('removed@example.com','removed-hike',JSON.stringify({...groupHike(),id:'removed-hike',distance:200}),'2026-01-03T12:00:00Z');
@@ -218,7 +218,7 @@ test('group hikes: retained activities of a removed member never appear, even wi
 const phase2Hike=(extra={})=>groupHike({startedAt:'2026-03-03T10:00:00Z',endedAt:'2026-03-03T11:00:00Z',folder:'Group share test',...extra});
 const shareGroup=(login,id,body={})=>call(`/api/activities/${id}/share-with-group`,login,{method:'POST',body});
 
-test('group sharing: only consenting matched members, ignores forged recipients, idempotent and revocable',async()=>{
+test('only consenting matches receive revocable group shares and retries create no duplicates',async()=>{
   for(const login of [OWNER,FRIEND,THIRD,SOLO])await consent(login,true);
   await consent(QUIET,false);
   for(const [login,id] of [[OWNER,'phase2-own'],[FRIEND,'phase2-friend'],[THIRD,'phase2-third'],[QUIET,'phase2-quiet']]){

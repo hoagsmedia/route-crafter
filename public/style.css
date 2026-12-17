@@ -1580,6 +1580,7 @@ body:not(.night) .temp-legend[data-scale=auto] .temp-scale i{background:linear-g
 .point-menu .pm-action{min-width:0;overflow-wrap:anywhere}
 /* The recording is only in memory (device storage full): said plainly for as long as it lasts. */
 #storage-banner{position:fixed;z-index:10001;left:50%;transform:translateX(-50%);top:calc(var(--safe-t,0px) + 124px);width:max-content;max-width:calc(100% - 24px);padding:10px 14px;border-radius:12px;background:#7a1f12;color:#fff;font-size:13px;font-weight:600;line-height:1.35;box-shadow:0 2px 12px #0005}
+#storage-banner a{color:inherit;text-decoration:underline;padding:10px 4px}
 /* The weather + actions card, compact: the whole card shows on a phone without scrolling. One row of period chips,
    the two map actions as equal halves, and room held for the forecast while it loads (so the popup is placed once). */
 .forecast-menu{max-height:min(72dvh,440px)}
@@ -2037,8 +2038,10 @@ body.shell.recording .map-search,body.shell.recording .fab-column.top .tools-bar
    map credits mirror the scale bar (same inset and height, the opposite corner), quiet text with no background. */
 @media(max-width:699px){
   body.shell[data-sheet="closed"]:not(.tabs-open) .fab-column.bottom{bottom:calc(26px + var(--safe-b))}
-  body.shell[data-sheet="closed"]:not(.tabs-open) :is(#map,#map3d) .maplibregl-ctrl-bottom-right{left:max(22px,env(safe-area-inset-left));bottom:max(0px,calc(var(--safe-b) - 18px))}
-  body.shell[data-sheet="closed"]:not(.tabs-open) :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{background:transparent;color:var(--ink);opacity:.5;padding:2px 0;text-shadow:0 0 3px var(--paper),0 0 3px var(--paper)}
+  /* Every state (menu or a pane open, dark, night): the credits stay put in the corner, quiet text, never a box. */
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-bottom-right{left:max(22px,env(safe-area-inset-left))!important;bottom:max(0px,calc(var(--safe-b) - 18px))!important}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib,body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib.maplibregl-compact,body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{background:transparent!important;box-shadow:none!important}
+  body.shell :is(#map,#map3d) .maplibregl-ctrl-attrib-inner{color:var(--ink)!important;opacity:.5;padding:2px 0;text-shadow:0 0 3px var(--paper),0 0 3px var(--paper)}
 }
 
 /* Settings: a device row is a rename button (icon, name, last opened) and a remove ×. */
@@ -2065,3 +2068,45 @@ body.dark .shell .device-action,body.dark .device-action{color:#9fd4b0}
 .color-pop .color-swatch{width:40px;height:40px}
 body.dark .color-pop{background:#1f2622}body.night .color-pop{background:var(--night-surface)}
 .shell .set-group:has(#my-color){overflow:visible}
+/* Water sources: a blue drop (Map layers › Water sources), its key and its card. */
+#map .water-mark,#map3d button.water-mark{display:flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;background:transparent;cursor:pointer;filter:drop-shadow(0 1px 1.5px #0005)}
+#map .water-mark svg,#map3d .water-mark svg{width:18px;height:18px}
+.water-key{width:12px;height:14px;flex:none;background:#1c7ed6;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;clip-path:polygon(50% 0,100% 62%,100% 100%,0 100%,0 62%)}
+.water-drop{width:18px;height:18px;fill:none;stroke:#1c7ed6;stroke-width:2.5;stroke-linejoin:round;filter:drop-shadow(0 0 1px white)}
+.water-drop.sure{fill:#1c7ed6;stroke:white;stroke-width:1.5}
+.water-wave,.water-cfs{color:#075579;background:white;line-height:1}
+.water-wave{font:bold 18px/1 system-ui;border-radius:5px}.water-cfs{font:700 11px/16px system-ui;border-radius:0 4px 4px 0;padding-right:2px}
+.water-mark.with-flow>*{flex:none}.water-route-icon{display:inline-flex;align-items:center;flex:none}.water-stretch{font-weight:600;margin:6px 0}
+.water-card{display:flex;flex-direction:column;gap:2px;max-width:220px}.water-card small{color:var(--muted)}.water-card .helper{margin:6px 0 0;font-size:12px}
+.water-along{margin:8px 0 0;padding:0;list-style:none}.water-along li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.water-along li small{margin-left:auto;color:var(--muted)}
+#map .water-mark,#map3d .water-mark{position:absolute}.water-mark .water-count{position:absolute;right:-3px;top:-3px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#1c7ed6;color:#fff;font:700 10px/15px 'DM Sans',system-ui,sans-serif;text-align:center;box-shadow:0 0 0 1.5px #fff}
+.water-group{gap:10px;max-height:260px;overflow:auto}.water-group>.water-card+.water-card{border-top:1px solid var(--line);padding-top:8px}
+.water-sources{margin:0 0 2px 26px}.water-sources .toggle-row{font-size:13px}
+
+/* What's new (Settings › About): the chosen day's changes in a card with Older/Newer, then a timeline of every day. */
+.shell .whats-new{padding:4px 2px 24px}
+.shell .wn-card{padding:16px 18px 14px;scroll-margin-top:12px}
+.shell .wn-kicker{margin:0 0 4px;font-size:12.5px;font-weight:600;color:var(--accent)}
+.shell .wn-title{margin:0 0 10px;font:700 19px Manrope,system-ui;color:var(--ink)}
+.shell .wn-items{margin:0;padding-left:18px;display:grid;gap:7px;font-size:14.5px;line-height:1.45}
+.shell .wn-nav{display:flex;justify-content:space-between;gap:10px;margin-top:14px}
+.shell .wn-step{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;background:none;font-weight:600;color:var(--ink)}
+.shell .wn-step:disabled{opacity:.4;cursor:default}
+.shell .settings-list .wn-history,.shell .wn-history{font:700 17px Manrope,system-ui;margin:24px 4px 8px;color:var(--ink)}
+.shell .wn-timeline{list-style:none;margin:0;padding:0 0 0 14px;border-left:2px solid var(--line);margin-left:10px}
+.shell .wn-stop{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;min-height:44px;padding:7px 10px 7px 14px;border:0;border-radius:10px;background:none;text-align:left;color:var(--ink)}
+.shell .wn-stop::before{content:'';position:absolute;left:-21px;top:14px;width:10px;height:10px;border-radius:50%;background:var(--paper);border:2px solid var(--muted)}
+.shell .wn-stop.current::before{background:var(--accent);border-color:var(--accent)}
+.shell .wn-stop.current{background:#3e7c4f14}
+.shell .wn-stop:hover{background:#3e7c4f0d}
+.shell .wn-date{font-size:12px;color:var(--muted)}
+.shell .wn-head{font-size:15px;font-weight:600}
+body.night .wn-title,body.night .wn-head,body.night .wn-items,body.night .wn-step,body.night .wn-history{color:var(--night-text)!important}
+body.night .wn-kicker{color:var(--night-strong)!important}
+body.night .wn-date{color:var(--night-dim)!important}
+body.night .wn-step{border-color:var(--night-line)!important;background:none!important}
+body.night .wn-timeline{border-color:var(--night-line)!important}
+body.night .wn-stop{background:none!important}
+body.night .wn-stop.current{background:var(--night-raised)!important}
+body.night .wn-stop::before{background:var(--night-bg)!important;border-color:var(--night-dim)!important}
+body.night .wn-stop.current::before{background:var(--night-strong)!important;border-color:var(--night-strong)!important}

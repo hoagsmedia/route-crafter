@@ -27,7 +27,7 @@ test('Keep copy keeps your own unfinished line, never other people’s',()=>{
   assert.deepEqual(kept.map(l=>l.id),['mine']);assert.equal(kept[0].routing.anchors.length,3,'the drawing in progress is in the copy');
 });
 
-test('the stored route while on your own line: the route, its way back, and your line in the lines',()=>{
+test('saving a personal line keeps the main route and its return leg separate',()=>{
   const d={...route(),outAndBack:true};d.points=routePath(d.routing,true);swapIn(d,'mine');
   assert.equal(d.outAndBack,undefined);
   const c=canonical(d);assert.equal(c.outAndBack,true);assert.equal(c.points.length,3);assert.equal(c.lines.find(l=>l.id==='mine').routing.anchors[0].lat,38);
@@ -37,7 +37,7 @@ test('the stored route while on your own line: the route, its way back, and your
 const X=[P(37,-119),P(37.005,-119.001),P(37.01,-119)],back=l=>({...l,points:[...l.points].reverse()});
 const theirs=()=>({mode:'snap',points:structuredClone(X),by:'them'}),own=(a,b)=>({mode:'snap',points:[a,b],by:'me'});
 
-test('a shared line: a change may not take away a stretch someone else drew, and the same stretch twice counts twice',()=>{
+test('edits preserve every occurrence of another person’s stretch',()=>{
   const end=P(37.02,-119),line={anchors:[X[0],X[2],X[0],end],legs:[theirs(),back(theirs()),own(X[0],end)]};
   assert.equal(heldStretch(line,line,'me'),null);
   // Mine is mine to remove; theirs is not, whichever way it runs.
@@ -51,7 +51,7 @@ test('a shared line: a change may not take away a stretch someone else drew, and
   assert.equal(heldStretch(line,{anchors:[],legs:[]},'them'),'me');
 });
 
-test('a shared line: drawing on from someone’s stretch never moves its end, however close to the trail the snap lands',async()=>{
+test('extending a shared line preserves the previous author’s endpoint',async()=>{
   const line={anchors:[X[0],X[2]],legs:[theirs()]},to=P(37.02,-119);
   // The trail service answers from the nearest point on the trail: a hair off their end, well within the tap tolerance.
   const snap=async(a,b)=>({points:[{lat:a.lat+1e-13,lng:a.lng},{lat:(a.lat+b.lat)/2,lng:a.lng+1e-4},b]});

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {trackSegments,trackDistance,pausedMs,clipPauses,distance} from '../public/geo.js';
+import {playbackTimeline} from '../public/playback.js';
+import {activityStats,trackSegments,trackDistance,pausedMs,clipPauses,distance} from '../public/geo.js';
 import {validateDocument} from '../lib/geo.mjs';
 import {trimActivity} from '../public/trim.js';
 import {withTracks} from '../lib/tracks.mjs';
@@ -11,13 +12,27 @@ const points=[0,1,2].map(i=>({lat:37.70+i*0.001,lng:-119.60,time:at(i)})).concat
 const pauses=[{from:at(2.5),to:at(9.5)}];
 const activity={name:'Paused hike',points,checkpoints:[],pauses,startedAt:at(0),endedAt:at(12),source:'browser'};
 
-test('a pause splits the track and its distance, and counts as paused time',()=>{
-  assert.deepEqual(trackSegments(points,pauses).map(s=>s.length),[3,3]);
-  assert.deepEqual(trackSegments(points,[]),[points]);
-  const walked=distance(points.slice(0,3))+distance(points.slice(3));
-  assert.equal(trackDistance(points,pauses),walked);
-  assert.ok(distance(points)-walked>900,'the 1 km drive is not counted');
+test('pauses split the track and exclude paused fixes from distance, climb and playback',()=>{
+  const straight=[0,1,2,10,11,12].map((m,i)=>({lat:37.70+i*0.001,lng:-119.6,time:at(m),altitude:100+i*5}));
+  for(const fixes of [points,straight]){
+    assert.deepEqual(trackSegments(fixes,[]),[fixes]);
+    assert.deepEqual(trackSegments(fixes,undefined),[fixes]);
+    assert.equal(trackDistance(fixes,[]),distance(fixes));
+    assert.deepEqual(trackSegments(fixes,pauses).map(s=>s.length),[3,3]);
+    assert.equal(trackDistance(fixes,pauses),distance(fixes.slice(0,3))+distance(fixes.slice(3)));
+  }
+  assert.ok(distance(points)-trackDistance(points,pauses)>900,'the 1 km drive is not counted');
   assert.equal(pausedMs({pauses}),7*60000);
+  // A pause ending exactly on a fix: that fix is walked again (it is not strictly inside).
+  assert.deepEqual(trackSegments(straight,[{from:at(2.5),to:at(10)}]).map(s=>s.length),[3,3]);
+  // Fixes inside a pause make a segment of their own and leave distance, climb and playback alone.
+  const inner=[...straight.slice(0,3),{lat:38,lng:-119,time:at(5),altitude:900},...straight.slice(3)];
+  assert.deepEqual(trackSegments(inner,pauses).map(s=>s.length),[3,1,3]);
+  assert.equal(trackDistance(inner,pauses),trackDistance(straight,pauses));
+  const end=at(12);
+  assert.equal(activityStats({points:inner,pauses,startedAt:at(0),endedAt:end}).climb,activityStats({points:straight,pauses,startedAt:at(0),endedAt:end}).climb);
+  const a=playbackTimeline(inner,pauses),b=playbackTimeline(straight,pauses);
+  assert.equal(a.length,b.length);assert.equal(a.total,b.total);assert.equal(a.times.length,inner.length);
 });
 
 test('the server keeps valid pauses, measures without the gap, and rejects bad ones',()=>{
@@ -49,24 +64,19 @@ test('a paused stretch does not become a walkable trail',()=>{
   assert.equal(ways({points}).length,1);
 });
 
-test('the elevation profile adds no distance across a pause',async()=>{
-  const {Terrain}=await import('../lib/terrain.mjs'),{DatabaseSync}=await import('node:sqlite');
-  const t=new Terrain(new DatabaseSync(':memory:'));t.sample=async()=>({value:100,lidar:true});
-  const flat=points.map(({lat,lng})=>({lat,lng})),walked=distance(flat.slice(0,3))+distance(flat.slice(3));
-  const profile=await t.profile(flat,{breaks:new Set([3])});
-  assert.equal(Math.round(profile.samples.at(-1).distance),Math.round(walked));
-  assert.ok((await t.profile(flat)).samples.at(-1).distance>walked+900);
-});
-
-test('climb is not counted across a pause (a drive uphill while paused)',async()=>{
+test('an elevation profile excludes both distance and climb across a paused drive',async()=>{
   const {Terrain}=await import('../lib/terrain.mjs'),{DatabaseSync}=await import('node:sqlite');
   const t=new Terrain(new DatabaseSync(':memory:'));
-  // Flat at 100 m on the first segment, flat at 400 m on the second: the 300 m step is the paused drive.
-  t.sample=async p=>({value:p.lng>-119.595?400:100,lidar:true});
-  const flat=points.map(({lat,lng})=>({lat,lng}));
-  const paused=await t.profile(flat,{breaks:new Set([3])});
-  assert.equal(Math.round(paused.gain),0);assert.equal(paused.max,400);
-  assert.ok((await t.profile(flat)).gain>=290,'without the break the step counts as climb');
+  const flat=points.map(({lat,lng})=>({lat,lng})),walked=distance(flat.slice(0,3))+distance(flat.slice(3));
+  // Check a flat drive and one that gains 300 metres.
+  for(const rise of [0,300]){
+    t.sample=async p=>({value:p.lng>-119.595?100+rise:100,lidar:true});
+    const paused=await t.profile(flat,{breaks:new Set([3])}),continuous=await t.profile(flat);
+    assert.equal(Math.round(paused.samples.at(-1).distance),Math.round(walked));
+    assert.ok(continuous.samples.at(-1).distance>walked+900);
+    assert.equal(Math.round(paused.gain),0);assert.equal(paused.max,100+rise);
+    if(rise)assert.ok(continuous.gain>=290,'without the break the step counts as climb');
+  }
 });
 
 test('KML and GeoJSON keep pause breaks, single fixes and altitude',async()=>{
