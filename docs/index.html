@@ -364,7 +364,7 @@ section[tabindex="-1"]:focus{outline:none}
   </div>
   <div><div class="screen planner"><div class="screenbar"><span><i data-icon="route"></i><b>Route editor</b></span><span class="chart-label">Cottonwood Lakes</span><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div></div><div class="map-panel snap-panel"><svg viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Route editor showing trail snapping, rerouting, and off-trail drawing"><use href="#paperMap"/><g id="snapOverlay"></g></svg><div class="map-tools" aria-hidden="true"><span id="snapMode" aria-pressed="true"><i data-icon="route"></i>Trail snap</span><span id="pointMode" aria-pressed="false"><i data-icon="draw"></i>Point draw</span></div></div><div class="stagebar"><span class="stage-name"><i data-icon="tap"></i><span id="stageText">Tap three trail points</span></span><span class="stage-step" id="stageStep">01 / 03</span><i class="stage-progress" id="stageProgress"></i></div></div><div class="chip-row" data-chips="undo:Undo/Redo,loop:Loop,back:Out &amp; back,merge:Combine routes"></div></div></div></section>
 <section id="terrain" class="section dark terrain-section" data-tour="3D terrain" data-symbol="mountain"><div class="wrap split"><div class="copy"><p class="kicker">3D terrain</p><h2>Every ridge.<br>To the meter.</h2><p class="sub">Tilt and orbit terrain built from 1-meter lidar elevation.</p></div><figure class="mountain-view rainier-view" aria-label="Mount Rainier and the Skyline Trail"><canvas class="surface" id="rainier3d" aria-hidden="true"></canvas><canvas class="labels" aria-hidden="true"></canvas><img class="relief-poster" src="./assets/rainier-relief.webp" alt="" loading="lazy" decoding="async"><div class="map-style" role="group" aria-label="Terrain map style"><button type="button" value="topo" aria-pressed="true">Topo</button><button type="button" value="satellite" aria-pressed="false">Satellite</button></div><figcaption class="terrain-caption">MOUNT RAINIER <span> / </span> SKYLINE TRAIL</figcaption></figure></div></section>
-<section id="land" class="section light feature" data-tour="Read the land" data-symbol="layers"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Map intelligence</p><h2>Read the land.</h2></div><p class="sub">See one trail on five basemaps. Trace every climb and descent.</p></div><div class="two-panels">
+<section id="land" class="section light feature" data-tour="Read the land" data-symbol="layers"><div class="wrap"><div class="heading reveal"><div><p class="kicker">Map intelligence</p><h2>Read the land.</h2></div><p class="sub">See one trail on five basemaps, and in your hike&rsquo;s season. Trace every climb and descent.</p></div><div class="two-panels">
 <div class="panel basemap-panel">
   <h3 class="panel-title" id="basemapTitle"><i data-icon="layers"></i>Map layers</h3>
   <svg class="basemap-preview" viewBox="0 0 880 480" role="img" aria-labelledby="basemapMapTitle">
@@ -380,6 +380,8 @@ section[tabindex="-1"]:focus{outline:none}
     <g data-basemap="Satellite"><use href="#paradisePhoto"/></g>
     <g data-basemap="Hybrid"><use href="#paradisePhoto"/><image data-src="./assets/paradise-hybrid.svg" width="880" height="480"/></g>
     <g data-basemap="Street"><image data-src="./assets/paradise-street.svg" width="880" height="480"/></g>
+    <!-- Hike Season: the app's Sentinel-2 view for a mid-June hike (Jun 1 – Jul 1, 2023–25), on the same 1400-square tile. -->
+    <g data-basemap="Season"><image data-src="./assets/paradise-season.webp" x="-270" y="-860" width="1400" height="1400"/></g>
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
       <use href="#paradiseTrail" stroke="#fffef4" stroke-width="11"/>
       <use href="#paradiseTrail" stroke="#236d46" stroke-width="6"/>
@@ -392,6 +394,7 @@ section[tabindex="-1"]:focus{outline:none}
     <button type="button" aria-pressed="false" data-caption="USDA NAIP aerial photos, ~0.6 m">Satellite</button>
     <button type="button" aria-pressed="false" data-caption="Aerial photos with place and boundary labels">Hybrid</button>
     <button type="button" aria-pressed="false" data-caption="OpenStreetMap streets">Street</button>
+    <button type="button" aria-pressed="false" data-caption="Hike Season: satellite views from the weeks around your hike date. Mid-June, the trail is still under snow.">Season</button>
   </div>
   <p class="basemap-caption">OpenStreetMap topo with contours</p>
 </div>
@@ -471,7 +474,7 @@ section[tabindex="-1"]:focus{outline:none}
       <a href="self-host/docs/privacy.html">Privacy</a>
       <a href="https://github.com/hoagsmedia/route-crafter/blob/main/LICENSE">MIT License</a>
     </nav>
-    <p class="data-credits">Trails © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Terrain from Mapzen Terrarium and USGS. Imagery from USDA NAIP via Microsoft Planetary Computer and Esri.</p>
+    <p class="data-credits">Trails © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Terrain from Mapzen Terrarium and USGS. Imagery from USDA NAIP via Microsoft Planetary Computer and Esri. Seasonal imagery contains modified Copernicus Sentinel-2 data (2023–25).</p>
   </div>
 </footer></section></main>
 <script type="module">
@@ -676,7 +679,7 @@ $('#filters').onclick=e=>{const b=e.target.closest('button');if(!b)return;pinFil
 function move(el,pt){el.setAttribute('transform','translate('+point(pt)+')')}
 const motionQuery=matchMedia('(prefers-reduced-motion: reduce)');
 let still=motionQuery.matches;
-const durations={hero:9000,planner:8100,terrain:10000,land:5000,conditions:8500,together:9600,discover:5000};
+const durations={hero:9000,planner:8100,terrain:10000,land:6200,conditions:8500,together:9600,discover:5000};
 const mountainIds=new Set(['hero','terrain','conditions']);
 const landRevealWidth=$('#profileRevealWidth');
 const landCounters=$$('#land .stat [data-feet]');
