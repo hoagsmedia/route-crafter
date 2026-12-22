@@ -16,7 +16,7 @@ const SCENES = {hero:'hero',terrain:'rainier',conditions:'weather'};
 const LOAD = {rise:[.7,2.3],sharp:[2.7,6.3],trail:[6.3,7.5],end:7.7};
 
 const datasets = new Map();
-function loadMountain(name,stages) {
+export function loadMountain(name,stages) {
   const key=name+(stages?'+stages':'');
   if (!datasets.has(key)) datasets.set(key,new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./terrain-worker.js',import.meta.url));
@@ -41,7 +41,7 @@ function multiply(a,b) {
     for(let i=0;i<4;i++) out[c*4+r]+=a[i*4+r]*b[c*4+i];
   return out;
 }
-function camera(eye,center,aspect,fov,near) {
+export function camera(eye,center,aspect,fov,near) {
   let [x,y,z]=eye.map((v,i)=>v-center[i]);
   const length=Math.hypot(x,y,z); x/=length; y/=length; z/=length;
   const horizontal=Math.hypot(x,z),rx=z/horizontal,rz=-x/horizontal;
@@ -52,10 +52,10 @@ function camera(eye,center,aspect,fov,near) {
   return multiply([f/aspect,0,0,0,0,f,0,0,0,0,(far+near)/(near-far),-1,0,0,2*near*far/(near-far),0],view);
 }
 // Sharp on high-density screens, but never more than about 2.4 million pixels per canvas.
-function pixelRatio(w,h) {
+export function pixelRatio(w,h) {
   return Math.max(1,Math.min(devicePixelRatio||1,2,Math.sqrt(2.4e6/Math.max(1,w*h))));
 }
-function program(gl,vertex,fragment,uniforms) {
+export function program(gl,vertex,fragment,uniforms) {
   const p=gl.createProgram();
   for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]) {
     const s=gl.createShader(type); gl.shaderSource(s,'#version 300 es\n'+source); gl.compileShader(s);
@@ -64,7 +64,7 @@ function program(gl,vertex,fragment,uniforms) {
   gl.linkProgram(p);
   return {p,uniforms};
 }
-async function finishPrograms(gl,programs) {
+export async function finishPrograms(gl,programs) {
   const compiler=gl.getExtension('KHR_parallel_shader_compile');
   while(compiler && programs.some(({p})=>!gl.getProgramParameter(p,compiler.COMPLETION_STATUS_KHR))){
     if(gl.isContextLost())throw Error('Terrain context lost');
@@ -106,7 +106,7 @@ uniform vec3 light,detailBounds,eye;
 uniform vec4 haze;
 uniform float metres,satellite,detailMix,detail,fog,contourScale;
 uniform sampler2D photo,widePhoto;
-uniform float watchFace;
+uniform float watchFace,day;
 // Trail temperature: feet = tempA*level + tempB, then the same lapse as the readout, coloured with the app's ramp
 // (blue 32°F, teal 46°F, tan 62°F, red 80°F) stretched over the range in view, as the app's Auto scale does.
 uniform float tempOn,tempA,tempB,tempLo,tempHi;
@@ -121,7 +121,7 @@ void main(){
   float facing=dot(N,light),d=max(facing,0.),h=clamp(level/.6,0.,1.),wall=1.-smoothstep(.15,.4,abs(N.y));
   // Key light with a height lift, a cool fill from the sky in the shade, and a warm edge on high lit faces.
   float key=pow(d,1.45)*(.5+.5*h);
-  vec3 c=mix(vec3(.046,.07,.064),vec3(.63,.71,.62),key);
+  vec3 c=mix(mix(vec3(.045,.065,.135),vec3(.30,.40,.50),day),mix(vec3(.74,.75,.78),vec3(.99,.97,.90),day),key);
   c+=vec3(.035,.07,.085)*(facing*.5+.5)*(1.-key)*max(N.y,0.);
   c+=vec3(.09,.06,.015)*pow(d,6.)*smoothstep(.5,1.,h);
   c*=mix(1.,.86,smoothstep(.55,.2,N.y)*(1.-wall));
@@ -134,8 +134,8 @@ void main(){
   float m=(level-.05)*metres;
   float minor=iso(m/(mix(80.,40.,watchFace)*contourScale),1.)*.3*(.35+.65*d);
   float index=iso(m/(mix(400.,200.,watchFace)*contourScale),1.5)*.42;
-  c=mix(c,vec3(.87,.93,.85),max(minor,index)*(1.-wall));
-  c=mix(c,vec3(.07,.1,.09)+vec3(.05)*iso(m/100.,1.),wall);
+  c=mix(c,mix(vec3(.90,.92,.98),vec3(.50,.34,.20),day),max(minor,index)*(1.-wall));
+  c=mix(c,mix(vec3(.07,.09,.17),vec3(.42,.47,.55),day)+vec3(.05)*iso(m/100.,1.),wall);
   if(satellite>0.){
     vec3 imageColor=texture(photo,tex).rgb;
     if(detail>.5){
@@ -202,9 +202,9 @@ void main(){
     color=vec4(vec3(.80,.91,.80),.56*(1.-smoothstep(.55,1.,side)));
   }else{
     if(walked<.5)discard;
-    if(casing>.5)color=vec4(.02,.06,.04,.5*(1.-smoothstep(.6,1.,side)));
-    else if(glow>.5)color=vec4(.40,.96,.56,.3*(1.-side)*(1.-side));
-    else color=vec4(mix(vec3(.62,1.,.72),vec3(.36,.93,.53),smoothstep(0.,.7,side)),1.-smoothstep(.62,1.,side));
+    if(casing>.5)color=vec4(.07,.09,.2,.5*(1.-smoothstep(.6,1.,side)));
+    else if(glow>.5)color=vec4(1.,.80,.36,.3*(1.-side)*(1.-side));
+    else color=vec4(mix(vec3(1.,.93,.70),vec3(1.,.80,.36),smoothstep(0.,.7,side)),1.-smoothstep(.62,1.,side));
   }
 }`;
 
@@ -239,7 +239,7 @@ function upload(gl,tile,image) {
   }
   return {...tile,surface,ribbon,texture};
 }
-function pointAt(trail,t) {
+export function pointAt(trail,t) {
   let lo=0,hi=trail.length-1;
   while(hi-lo>1){const mid=(lo+hi)>>1; if(trail[mid][4]<t)lo=mid;else hi=mid;}
   const a=trail[lo],b=trail[hi],f=clamp01((t-a[4])/Math.max(1e-9,b[4]-a[4]));
@@ -262,7 +262,7 @@ export async function prepareTerrain(section,options={}) {
   const canvas=art.querySelector('.surface'),labels=art.querySelector('.labels');
   const gl=canvas.getContext('webgl2',{antialias:true,alpha:!load,powerPreference:'low-power'});
   if(!gl) return null;
-  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds eye haze metres satellite detailMix detail fog contourScale widePhoto watchFace stages rise sharp tempOn tempA tempB tempLo tempHi');
+  const terr=program(gl,terrainVertex,terrainFragment,'matrix light detailBounds eye haze metres satellite detailMix detail fog contourScale widePhoto watchFace stages rise sharp tempOn tempA tempB tempLo tempHi day');
   const rib=program(gl,routeVertex,routeFragment,'matrix size width progress ahead glow chase casing');
   const sky=load?program(gl,skyVertex,skyFragment,'horizon tanHalf top low ground'):null;
   const compiling=finishPrograms(gl,sky?[terr,rib,sky]:[terr,rib]);
@@ -270,6 +270,7 @@ export async function prepareTerrain(section,options={}) {
   const main=upload(gl,tiles[0],images[0]), detail=rain?upload(gl,tiles[1],images[1]):null;
   for(const image of images)image.close?.();
   const data=detail||main, trail=data.trail, start=trail[0], summit=trail.at(-1);
+  const family=getComputedStyle(art).fontFamily;
   const g=labels.getContext('2d'),rose=section.querySelector('#compassRose');
   const pill=section.querySelector('.map-style');
   const altitude=weather?section.querySelector('#alt'):null,temperature=weather?section.querySelector('#temp'):null;
@@ -353,7 +354,7 @@ export async function prepareTerrain(section,options={}) {
       gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(false);
       gl.useProgram(sky.p);gl.bindVertexArray(empty);
       gl.uniform1f(sky.horizon,Math.tan(down)/tanHalf);gl.uniform1f(sky.tanHalf,tanHalf);
-      gl.uniform3f(sky.top,.03,.05,.062);gl.uniform3f(sky.low,.36,.45,.39);gl.uniform3f(sky.ground,.2,.27,.235);
+      gl.uniform3f(sky.top,.09,.13,.29);gl.uniform3f(sky.low,.62,.50,.58);gl.uniform3f(sky.ground,.27,.29,.44);
       gl.drawArrays(gl.TRIANGLES,0,3);
       gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);
     }else{
@@ -366,14 +367,15 @@ export async function prepareTerrain(section,options={}) {
     else gl.uniform3f(terr.light,Math.sin(yaw+.9)*.74,.67,Math.cos(yaw+.9)*.74);
     gl.uniform3fv(terr.eye,eye);
     // Distance haze: toward the sky in the horizon scenes, toward the dark backdrop for the floating blocks.
-    if(load){gl.uniform1f(terr.fog,.3);gl.uniform4f(terr.haze,.2,.27,.235,.82);}
+    if(load){gl.uniform1f(terr.fog,.3);gl.uniform4f(terr.haze,.27,.29,.44,.82);}
     else if(watch){gl.uniform1f(terr.fog,.7);gl.uniform4f(terr.haze,.17,.21,.25,.85);}
-    else{gl.uniform1f(terr.fog,.16);gl.uniform4f(terr.haze,.075,.115,.1,.62);}
+    else if(options.day){gl.uniform1f(terr.fog,.10);gl.uniform4f(terr.haze,.72,.84,.91,.6);}
+    else{gl.uniform1f(terr.fog,.16);gl.uniform4f(terr.haze,.07,.10,.21,.62);}
     gl.uniform1f(terr.metres,main.metres);gl.uniform1f(terr.satellite,sat);
     // The Whitney scene's terrain carries its temperature (portal 8,330 ft, summit 14,505 ft, as the readout).
     if(weather){const a=(14505-8330)/((summit[1]-start[1])||1);gl.uniform1f(terr.tempOn,phase(p,0,.12));gl.uniform1f(terr.tempA,a);gl.uniform1f(terr.tempB,8330-a*start[1]);gl.uniform1f(terr.tempLo,46);gl.uniform1f(terr.tempHi,68);}
     else gl.uniform1f(terr.tempOn,0);
-    gl.uniform1f(terr.contourScale,1);
+    gl.uniform1f(terr.contourScale,1);gl.uniform1f(terr.day,options.day?1:0);
     gl.uniform1f(terr.detailMix,handoff);gl.uniform1f(terr.watchFace,watch?1:0);
     gl.uniform1f(terr.stages,0);gl.uniform1f(terr.rise,rise);gl.uniform1f(terr.sharp,sharp);
     gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,main.texture);gl.uniform1i(terr.widePhoto,1);
@@ -408,8 +410,8 @@ export async function prepareTerrain(section,options={}) {
       return [(1+(M[0]*x+M[4]*y+M[8]*z+M[12])/w)*W/2,(1-(M[1]*x+M[5]*y+M[9]*z+M[13])/w)*H/2];
     };
     g.setTransform(ratio,0,0,ratio,0,0);g.clearRect(0,0,W,H);
-    function label(pos,text,above=true,accent='#a2edb7') {
-      const [x,y]=project(pos);g.font='600 10px ui-monospace,Menlo,monospace';
+    function label(pos,text,above=true,accent='#fff') {
+      const [x,y]=project(pos);g.font='600 12.5px '+family;
       const alpha=g.globalAlpha,w=Math.ceil(g.measureText(text).width)+18;
       // Each label keeps its side of the point and moves only once the point is well past the middle: near the middle
       // it jumped sides back and forth as the camera turned, which read as a flash.
@@ -420,10 +422,9 @@ export async function prepareTerrain(section,options={}) {
       g.strokeStyle=accent;g.lineWidth=1;g.globalAlpha=alpha*.75;g.beginPath();g.moveTo(x,y);g.lineTo(ax,ay);g.stroke();
       g.globalAlpha=alpha;
       g.shadowColor='rgba(0,0,0,.35)';g.shadowBlur=8;g.shadowOffsetY=2;
-      g.fillStyle='rgba(11,20,16,.92)';g.beginPath();g.roundRect(bx,by,w,22,6);g.fill();
+      g.fillStyle='rgba(22,32,68,.92)';g.beginPath();g.roundRect(bx,by,w,22,6);g.fill();
       g.shadowColor='transparent';g.shadowBlur=0;g.shadowOffsetY=0;
-      g.globalAlpha=alpha*.4;g.beginPath();g.roundRect(bx+.5,by+.5,w-1,21,5.5);g.stroke();
-      g.globalAlpha=alpha;g.fillStyle=accent;g.fillText(text,bx+9,by+15);
+            g.globalAlpha=alpha;g.fillStyle=accent;g.fillText(text,bx+9,by+15);
     }
     function dot(pos,r,color,stroke) {
       const [x,y]=project(pos);g.beginPath();g.arc(x,y,r,0,2*Math.PI);g.fillStyle=color;g.fill();
@@ -432,23 +433,23 @@ export async function prepareTerrain(section,options={}) {
     if(hero){
       if(rose)rose.style.transform='rotate('+(-yaw*180/Math.PI)+'deg)';
       spots=[];const [sx,sy]=project(start);spots.push({x:sx,y:sy,k:'start'});
-      if(t<.09||pinned.has('start'))label(start,'VIVIAN CREEK TRAILHEAD · 6,300 FT',false);
+      if(t<.09||pinned.has('start'))label(start,'Vivian Creek trailhead  6,300 ft',false);
       for(const [name,i] of main.wp) {
         const wp=trail[i],passed=t>=wp[4];
-        dot(wp,3.5,passed?'#65e58a':'#1b2c20','#d2e3d3');
+        dot(wp,3.5,passed?'#ffcc5c':'#1c2a55','#fff');
         // Each name holds fully while the hiker is near it, then fades slowly (it flashed by before).
         const [px,py]=project(wp);spots.push({x:px,y:py,k:i});
         const a=dragOn&&pinned.has(i)?1:1-smooth(Math.min(1,Math.max(0,(Math.abs(t-wp[4])-.05)/.09)));
-        if(a>.01){g.globalAlpha=a;label(wp,name.toUpperCase()+' · '+number(Math.round(feet(wp[3])/10)*10)+' FT');g.globalAlpha=1;}
+        if(a>.01){g.globalAlpha=a;label(wp,name+'  '+number(Math.round(feet(wp[3])/10)*10)+' ft');g.globalAlpha=1;}
       }
-      if(t>.92)label(summit,'▲ SAN GORGONIO · 11,503 FT',true,'#efcf8e');
+      if(t>.92)label(summit,'San Gorgonio  11,503 ft');
     }
     if(rain){
       selectStyle(pill,sat>=.5);
       if(p>.65){
         g.globalAlpha=phase(p,.65,.74);
-        label(start,'PARADISE · '+number(Math.round(feet(start[3])/10)*10)+' FT',false);
-        label(summit,'PANORAMA POINT · '+number(Math.round(feet(summit[3])/10)*10)+' FT',true,'#f1d898');
+        label(start,'Paradise  '+number(Math.round(feet(start[3])/10)*10)+' ft',false);
+        label(summit,'Panorama Point  '+number(Math.round(feet(summit[3])/10)*10)+' ft');
         g.globalAlpha=1;
       }
     }
@@ -456,13 +457,13 @@ export async function prepareTerrain(section,options={}) {
       const h=feet(tip[3])+mix(8330-feet(start[3]),14505-feet(summit[3]),t);
       if(altitude)altitude.textContent=number(h)+' ft';
       if(temperature)temperature.textContent=Math.round(68-(h-8330)*.0035)+'°F';
-      if(t===1)label(summit,'▲ MT. WHITNEY · 14,505 FT',true,'#efcf8e');
+      if(t===1)label(summit,'Mt. Whitney  14,505 ft');
     }
     if(load){
       const shown=phase(seconds,LOAD.trail[1]-.5,LOAD.trail[1]);
       if(shown>0){
         g.globalAlpha=shown;dot(summit,3.5,'#f4fbf1','#d3a84f');
-        label(summit,'▲ MT. WHITNEY · 14,505 FT',true,'#efcf8e');g.globalAlpha=1;
+        label(summit,'Mt. Whitney  14,505 ft');g.globalAlpha=1;
       }
       const now=seconds<LOAD.rise[0]?0:seconds<LOAD.sharp[0]+.2?1:seconds<LOAD.sharp[1]?2:3;
       if(now!==stage){stage=now;options.onStage?.(now);}
@@ -476,13 +477,13 @@ export async function prepareTerrain(section,options={}) {
       const values={wpName:next?next[0]:'San Gorgonio',wpDist:mi((stop[4]-t)*data.length),wpClimb:'↑'+number(Math.max(0,feet(stop[3]-tip[3])))+' ft',wHeight:number(feet(tip[3]))+' ft',wTime:Math.floor(mins/60)+':'+String(mins%60).padStart(2,'0'),wToGo:mi((1-t)*data.length)};
       for(const [id,value] of Object.entries(values)){const el=document.getElementById(id);if(el)el.textContent=value;}
     } else if(load?false:(!rain||p>.65)){
-      dot(tip,11,'rgba(107,243,148,.22)');dot(tip,4.5,'#f4fbf1',t>.998?'#d3a84f':'#399d57');
+      dot(tip,11,'rgba(255,204,92,.28)');dot(tip,4.5,'#fff','#e0982a');
     }
     art.classList.add('rendered');
   }
   new ResizeObserver(()=>{if(visible&&resize())draw(last);}).observe(art);
   canvas.addEventListener('webglcontextlost',()=>{dead=true;art.classList.remove('rendered');});
-  const hint=orbitable?Object.assign(document.createElement('span'),{className:'drag-hint',textContent:'Drag to turn · tap a waypoint'}):null;
+  const hint=orbitable?Object.assign(document.createElement('span'),{className:'drag-hint',textContent:kind==='hero'?'Drag to turn, tap a waypoint':'Drag to turn'}):null;
   if(hint){hint.setAttribute('aria-hidden','true');art.append(hint);}
   const redraw=()=>{if(!queued)queued=requestAnimationFrame(()=>{queued=0;draw(last);});};
   if(orbitable){
