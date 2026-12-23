@@ -43,7 +43,7 @@ flowchart TB
     S3["tracks · shares · people · group-hikes<br/>devices · places · weather"]
     S4["network.mjs<br/>trail areas"]
     S5["terrain.mjs + worker<br/>elevation tiles"]
-    S6["tilecache · imagery · assets<br/>basemap + imagery"]
+    S6["tilecache · imagery · snow · assets<br/>basemap + imagery + snow cover"]
     S7["sidewalks.mjs<br/>streets missing a sidewalk"]
   end
 
@@ -59,7 +59,7 @@ flowchart TB
     direction LR
     X1["Geofabrik · OpenStreetMap / Overpass"]
     X2["USGS 3DEP · Mapzen/AWS terrain"]
-    X3["USDA NAIP · Esri / Mapbox imagery"]
+    X3["USDA NAIP · Sentinel-2 · Esri / Mapbox imagery"]
     X4["NWS · Open-Meteo · NIFC"]
     X5["City of San Diego · SANDAG<br/>sidewalk list · 2023 aerial photos"]
   end

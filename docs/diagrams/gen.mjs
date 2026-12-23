@@ -1,5 +1,5 @@
 // Generates the README diagrams (light + dark) into <repo>/docs/diagrams. Usage: node docs/diagrams/gen.mjs .
-import {writeFileSync,mkdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 const out=process.argv[2]+'/docs/diagrams';mkdirSync(out,{recursive:true});
 
 const themes={
@@ -9,9 +9,11 @@ const themes={
 const SANS='-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif',MONO='ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const n=x=>+x.toFixed(4);
+// Real pictures of one mountain (docs/diagrams/snow), carried inside the SVG so it stays one file.
+const picture=name=>'data:image/webp;base64,'+readFileSync(new URL(`snow/${name}.webp`,import.meta.url)).toString('base64');
 
 function diagram({title,desc,caption,height,foot,T,body}){
-  const els=[];
+  const els=[],drawn={};
   const api={
     // lines: strings, or [text,class] with class l (label), s (small muted), m (mono)
     node(x,y,w,h,lines,{kind=''}={}){
@@ -26,6 +28,15 @@ function diagram({title,desc,caption,height,foot,T,body}){
       const a=n(t0/T),b=n(t1/T),e=.012;
       els.push(`<circle class="p ${kind}" r="3.6" opacity="0"><animateMotion dur="${T}s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;${a};${b};1" path="${d}"/><animate attributeName="opacity" dur="${T}s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;${n(a-e)};${a};${b};${n(b+e)};1"/></circle>`);
     },
+    // A square picture. `from`: the second of the loop it appears at ('wipe': drawn on from the left). Without motion it is simply there.
+    picture(name,x,y,size,{from=null,wipe=false}={}){
+      const i=els.length,id='r'+i;let style='';
+      if(from!==null){const a=n(from/T*100),b=n((from+(wipe?2.4:.7))/T*100),off=wipe?'clip-path:inset(0 100% 0 0);opacity:1':'opacity:0',on=wipe?'clip-path:inset(0);opacity:1':'opacity:1';
+        els.push(`<style>@keyframes k${i}{0%,${a}%{${off}}${b}%,96%{${on}}98%,100%{${wipe?'clip-path:inset(0);opacity:0':off}}}@media (prefers-reduced-motion:reduce){image{animation:none!important}}</style>`);style=` style="animation:k${i} ${T}s linear infinite"`;}
+      els.push(`<clipPath id="${id}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="12"/></clipPath><g clip-path="url(#${id})">${drawn[name]?`<use href="#${drawn[name].id}" transform="translate(${x} ${y}) scale(${n(size/drawn[name].size)}) translate(${-drawn[name].x} ${-drawn[name].y})"/>`:`<image id="p${i}" href="${picture(name)}" x="${x}" y="${y}" width="${size}" height="${size}" preserveAspectRatio="none"${style}/>`}</g>`);drawn[name]??={id:'p'+i,x,y,size};
+    },
+    frame(x,y,size,kind=''){els.push(`<rect class="n ${kind}" x="${x}" y="${y}" width="${size}" height="${size}" rx="12" style="fill:none"/>`);},
+    swatch(x,y,fill,stripe){els.push(`<rect x="${x}" y="${y}" width="16" height="16" rx="4" fill="${fill}" stroke="#7f8c87" stroke-opacity=".6"/>`+(stripe?`<path d="M${x+2} ${y+13}L${x+13} ${y+2}M${x+8} ${y+15}L${x+15} ${y+8}" stroke="${stripe}" stroke-width="2.6" stroke-linecap="round"/>`:''));},
     // a node outline that lights up between t0 and t1
     lit(x,y,w,h,t0,t1,kind='t'){
       const a=n(t0/T),b=n(t1/T),e=.03;
@@ -155,6 +166,39 @@ const diagrams={
       d.pulse(e3,4.3,4.9,'t');d.lit(424,176,112,52,4.9,5.5);
       d.pulse(e4,5.5,6.1,'t');d.lit(582,176,112,52,6.1,6.7);
       d.pulse(e5,6.7,7.3,'t');d.lit(740,176,116,52,7.3,8.4);
+    }
+  }),
+  snow:diagram({
+    title:'How the usual snow is worked out and painted',
+    desc:'Three past years of satellite images around the hike date are each turned into a map of snow, bare ground and places the satellite could not judge. For Paradise on Mount Rainier in May, 57% of the area was snow in 2024, 60% in 2025 and 23% in 2026. Your server takes the middle of the clear years at every pixel, so one odd year does not decide it. Your browser then combines that snow map with the aerial photo and the elevation, and paints the snow onto the photo, leaving trees and cliffs showing.',
+    caption:'How the usual snow is worked out',height:636,T:14,
+    foot:'Paradise, Mount Rainier, in May. Contains modified Copernicus Sentinel data 2024–26. Photo: USDA NAIP.',
+    body(d){
+      const xs=[24,210,396],size=170,top=64,low=336,years=[['2024','57% snow'],['2025','60% snow'],['2026','23% snow, some cloud']];
+      // 1: what the satellite saw, then what was measured in it
+      years.forEach(([y,said],i)=>{const x=xs[i];d.picture('seen-'+y,x,top,size);d.picture('measured-'+y,x,top,size,{from:1.4+i*.7});d.frame(x,top,size);d.lit(x,top,size,size,1.3+i*.7,2.2+i*.7,'a');
+        d.text(x+size/2,top+size+18,y,'l');d.text(x+size/2,top+size+33,said);});
+      d.text(600,82,'1. Measure each year','l','start');
+      d.text(600,100,'Snow is bright in green light and','s','start');d.text(600,115,'dark in short-wave infrared.','s','start');
+      d.swatch(600,132,'#f6fafd');d.text(626,144,'Snow','s','start');
+      d.swatch(600,156,'#425452');d.text(626,168,'Bare ground','s','start');
+      d.swatch(600,180,'#7e6858','#c99669');d.text(626,192,'Cloud or shadow: cannot tell','s','start');
+      // 2: the middle year
+      const rail=xs.map(x=>`M${x+size/2} 276V292H109V330`);
+      d.edge(rail[2]);d.line(`M${xs[1]+size/2} 276V292`);d.line('M109 276V292');
+      d.text(600,232,'2. Take the middle year','l','start');d.text(600,250,'At every spot, so one freak storm','s','start');d.text(600,265,'or dry year does not decide it.','s','start');
+      d.picture('usual',24,low,size,{from:5.6});d.frame(24,low,size,'server');d.lit(24,low,size,size,5.4,6.4,'a');
+      d.text(109,low+size+18,'Usual snow','l');d.text(109,low+size+33,'kept on your server');
+      // 3: painted in the browser from three pictures
+      d.text(202,low+size/2+6,'+','l');d.text(388,low+size/2+6,'+','l');
+      d.picture('photo',210,low,size);d.frame(210,low,size);d.text(295,low+size+18,'Aerial photo','l');d.text(295,low+size+33,'where trees and rock are');
+      d.picture('elevation',396,low,size);d.frame(396,low,size);d.text(481,low+size+18,'Elevation','l');d.text(481,low+size+33,'cliffs and sunny slopes');
+      const go=`M572 ${low+size/2}H594`;d.edge(go,'t');
+      d.picture('photo',600,310,240);d.picture('painted',600,310,240,{from:8.2,wipe:true});d.frame(600,310,240,'event');
+      d.text(720,568,'3. Paint it on your device','l');
+      // motion
+      rail.forEach((p,i)=>d.pulse(p,4+i*.2,5.4));
+      d.lit(210,low,size,size,6.6,7.6);d.lit(396,low,size,size,6.9,7.8);d.pulse(go,7.7,8.2,'t');d.lit(600,310,240,240,8.2,10.6);
     }
   })
 };

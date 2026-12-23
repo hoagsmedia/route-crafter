@@ -154,6 +154,7 @@
     </div>
     <button class="pb-close" id="pb-close" aria-label="Close playback">×</button>
   </div>
+  <div class="season-badge" id="season-badge" role="status" hidden></div>
   <div class="map-hint" id="map-hint" hidden><span data-say>Tap Create route to plan a route</span><button type="button" id="dismiss-map-hint" aria-label="Dismiss hint">×</button></div>
 
   <div class="fab-column bottom" id="map-fabs">
@@ -171,6 +172,12 @@
           <button data-layer="street"><span class="layer-image street"></span>Street</button>
         </div>
         <label class="blend-row" id="blend-row" hidden><span>Topo</span><input id="hybrid-blend" type="range" min="10" max="90" step="5" value="50" aria-label="Blend between topo map and aerial imagery"><span>Aerial</span></label>
+        <h2 class="popover-title">Imagery date</h2>
+        <div class="segmented set-segmented" role="radiogroup" aria-label="Imagery date">
+          <button type="button" role="radio" data-season="base">Base</button>
+          <button type="button" role="radio" data-season="recent">Recent</button>
+          <button type="button" role="radio" data-season="season">Hike Season</button>
+        </div>
         <h2 class="popover-title">Overlays</h2>
         <label class="toggle-row"><input type="checkbox" id="temp-toggle"> Temperature layer</label>
         <label class="toggle-row"><input type="checkbox" id="steep-toggle"> Color route by steepness</label>
@@ -196,12 +203,14 @@
       </div>
     </div>
     <button class="fab label" id="view-3d" aria-label="Show 3D terrain" aria-pressed="false">3D</button>
+    <button class="fab" id="sun-button" aria-label="Show sunlight" aria-pressed="false"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M5 7.5l2 2M19 7.5l-2 2M2 17h2M20 17h2M7 17a5 5 0 0 1 10 0M3 21h18"/></svg></button>
     <button class="fab" id="locate" aria-label="Show my location"><svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
     <div class="zoom-group desktop-only" role="group" aria-label="Zoom">
       <button class="fab" id="zoom-in" aria-label="Zoom in">＋</button>
       <button class="fab" id="zoom-out" aria-label="Zoom out">−</button>
     </div>
   </div>
+  <div class="sun-dial" id="sun-dial" hidden><label for="sun-time">Move the sun</label><output id="sun-clock" for="sun-time"></output><input type="range" id="sun-time" min="0" max="600" step="1" value="0"></div>
   <div id="map"></div>
 
 </section>

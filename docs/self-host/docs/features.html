@@ -149,6 +149,11 @@
 <td>Implemented. Detail depends on the available elevation data.</td>
 </tr>
 <tr>
+<td>Sun slider in 3D</td>
+<td>3D → sun button: drag through the hike date's daylight (today without one), in the place's local time</td>
+<td>Implemented. Light, sky and cast shadows are computed in the browser from the sun's position and the elevation tiles. Shadows are estimates from 4–250 m elevation grids: no trees or buildings, and ridges beyond about 200 km are ignored. Aerial photos keep the shadows they were taken with. Not offered in red night mode.</td>
+</tr>
+<tr>
 <td>Elevation profile, gain/loss</td>
 <td>Sampled DEM profile, min/max/gain/loss, cursor distance/elevation</td>
 <td>Implemented. USGS 3DEP 1 m lidar (sampled on ~4 m tiles) where surveyed, rendered by the server cluster tiler; ~30–40 m model elsewhere. Cumulative gain is an estimate.</td>
@@ -249,9 +254,14 @@
 <td>Integration ready. No nationwide ownership dataset is bundled. Public datasets and licensed parcel services need a chosen provider/coverage area.</td>
 </tr>
 <tr>
-<td>Recent imagery / leaf-off / snow imagery</td>
-<td>USDA NAIP aerials (~0.6 m, lower 48, server-cached, offline-capable) over Esri; optional Mapbox Satellite; configurable XYZ/WMS overlays</td>
-<td>Partial. NAIP is re-flown every 2–3 years and is leaf-on summer imagery; no leaf-off, snow or commercial recent-imagery subscription.</td>
+<td>Recent imagery</td>
+<td>USDA NAIP aerials (~0.6 m, lower 48, server-cached, offline-capable) over Esri; Map layers → Imagery date → Recent shows the last 30 days of Sentinel-2 (10 m, at most 25% cloud); optional Mapbox Satellite; configurable XYZ/WMS overlays</td>
+<td>Partial. NAIP is re-flown every 2–3 years and is leaf-on summer imagery; no leaf-off or commercial recent-imagery subscription.</td>
+</tr>
+<tr>
+<td>Usual snow (Hike Season)</td>
+<td>Map layers → Imagery date → Hike Season: aerial photos with the snow that usually lies there within about 15 days of the hike start, 2D and 3D, lit by the sun slider</td>
+<td>Implemented. The middle of the three most recent years of Sentinel-2 snow cover with cloud removed, painted in the browser. Typical, not a forecast: no depth, and not compared with ground reports. Sees 20 m patches and underestimates snow under dense forest. Striped ground was never seen clearly. Photos keep their summer colours. A new area usually takes 10–40 seconds the first time, then is cached. Not in offline packs. <a href="calculations.html#usual-snow-hike-season">How it works</a>.</td>
 </tr>
 <tr>
 <td>Avalanche forecasts / SNOTEL / snow layers</td>

@@ -392,11 +392,11 @@ body.night .shared-by{color:var(--night-strong)!important}
 .shell #map3d .maplibregl-ctrl-top-left{top:calc(72px + var(--safe-t));left:4px}
 .shell #map3d .maplibregl-ctrl-group{border-radius:14px;box-shadow:var(--shadow)}
 .shell #map3d .maplibregl-ctrl-group button{width:44px;height:44px}
-.shell #view-3d[aria-pressed="true"]{background:var(--pine);color:var(--lime)}
+.shell #view-3d[aria-pressed="true"],.shell #sun-button[aria-pressed="true"]{background:var(--pine);color:var(--lime)}
 body.night #map3d{background:#000}
 body.night #map3d canvas{filter:invert(1) grayscale(1) brightness(.6) contrast(1.3)}
 body.night #map3d[data-base=satellite] canvas,body.night #map3d[data-base=hybrid] canvas{filter:grayscale(1) brightness(.45)}
-body.night #view-3d[aria-pressed="true"]{background:#4a0b06!important;color:var(--night-strong)!important}
+body.night #view-3d[aria-pressed="true"],body.night #sun-button[aria-pressed="true"]{background:#4a0b06!important;color:var(--night-strong)!important}
 /* Route points: big enough to grab outdoors; start and finish are marked. */
 .route-point-hit{cursor:grab}
 .route-point-hit .route-point{width:18px;height:18px;border-width:3px}
@@ -1288,7 +1288,12 @@ body.shell.night .sheet input.title-input,body.shell.night .sheet .trip-name inp
 .share-pane .share-who{display:grid;flex:1;min-width:0}.share-pane .share-who b{font-size:15px}
 .share-pane .share-who small{font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .share-pane .share-go{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:50%;background:var(--pine);color:#fff;transition:transform .2s cubic-bezier(.34,1.56,.64,1),background .2s}
-.share-pane .share-go:active{transform:scale(.9)}.share-pane .share-go.done{background:#e3ecdf;color:var(--pine)}
+.share-pane .share-go:active{transform:scale(.9)}.share-pane .share-go.done{background:var(--line);color:var(--muted)}
+.share-pane .share-who small.share-done{display:flex;align-items:center;gap:5px;color:#2f7a45;font-weight:650}
+.share-pane .share-check{display:grid;place-items:center;flex:none;width:18px;height:18px;border-radius:50%;background:#2f7a45;color:#fff}
+.share-pane .share-done.just .share-check{animation:share-pop .35s cubic-bezier(.34,1.56,.64,1)}
+@keyframes share-pop{from{transform:scale(0)}to{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.share-pane .share-done.just .share-check{animation:none}}
 .live-presence{margin:4px 0 0}
 .live-person{font-weight:600;white-space:nowrap}.live-person::before{content:'';display:inline-block;width:9px;height:9px;margin-right:4px;border-radius:50%;background:var(--person);vertical-align:0}
 /* Name tags on the map (a person's own line, the point they last touched): dark text on white, their color as a dot and edge, readable on every palette color. */
@@ -1305,7 +1310,7 @@ body.shell.night .sheet input.title-input,body.shell.night .sheet .trip-name inp
 .share-pane .helper{margin:4px 0 0}
 body.dark:not(.night) .share-pane{background:#1a201d;color:#e6ece7}
 body.dark:not(.night) .share-pane .share-avatar{background:#2a3a31;color:#cfe3c9}
-body.dark:not(.night) .share-pane .share-go{background:#3e7c4f}body.dark:not(.night) .share-pane .share-go.done{background:#2a3a31;color:#9fd3a8}
+body.dark:not(.night) .share-pane .share-go{background:#3e7c4f}body.dark:not(.night) .share-pane .share-go.done{background:#2a3a31;color:#b9c7bd}body.dark:not(.night) .share-pane .share-who small.share-done{color:#9fd3a8}body.dark:not(.night) .share-pane .share-check{background:#3e7c4f}
 body.dark:not(.night) .share-pane .share-close{background:#ffffff12;color:#e6ece7}
 body.night .share-pane{background:var(--night-surface);color:var(--night-text)}
 body.night .share-pane .share-avatar,body.night .share-pane .share-go,body.night .share-pane .share-close{background:var(--night-raised);color:var(--night-strong)}
@@ -1634,6 +1639,7 @@ body.night .point-menu .pm-bookmark:hover,body.dark .point-menu .pm-bookmark:hov
 .share-pane .share-link:last-child{border-bottom:0}.share-pane .share-link small{color:var(--muted)}
 .share-pane .share-link-icon{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:#eef2e6;color:var(--ink)}
 body.night .share-pane .share-link-icon{background:var(--night-raised);color:var(--night-text)}
+body.night .share-pane .share-who small.share-done{color:var(--night-strong)}body.night .share-pane .share-check{background:var(--night-raised);color:var(--night-strong)}
 /* Export: one button in the planner, with a small choice of format above it. */
 .shell .bottom-actions>.export-wrap{position:relative;display:flex;flex:1;flex-direction:row;padding:0;background:none;min-height:0}
 .shell .export-wrap>#export{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:56px;padding:6px 2px;border-radius:12px;background:#edf1e7;color:var(--pine);font-size:12.5px;font-weight:650;line-height:1.1;border:0}
@@ -2110,3 +2116,26 @@ body.night .wn-stop{background:none!important}
 body.night .wn-stop.current{background:var(--night-raised)!important}
 body.night .wn-stop::before{background:var(--night-bg)!important;border-color:var(--night-dim)!important}
 body.night .wn-stop.current::before{background:var(--night-strong)!important;border-color:var(--night-strong)!important}
+/* Recent / Hike Season imagery: fades in over the base map, and a quiet badge says it is not live. */
+.season-tiles{transition:opacity .3s}
+.shell .season-badge{position:absolute;top:calc(72px + var(--safe-t,0px));left:50%;transform:translateX(-50%);z-index:540;padding:4px 10px;border-radius:12px;font-size:12px;font-weight:600;color:#fff;background:#173e36cc;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.shell .season-badge:has(~.map-hint:not([hidden])){top:calc(116px + var(--safe-t,0px))}
+/* The sun slider in 3D (sun-dial.js): the day's own colours along the track, the sun as its handle. */
+body:not(.is-3d) #sun-button,#sun-button[hidden]{display:none}
+.shell .sun-dial{position:absolute;z-index:610;left:calc(12px + env(safe-area-inset-left));right:calc(76px + env(safe-area-inset-right));bottom:calc(max(var(--sheet-visible),var(--tabbar-h) + var(--safe-b)) + 16px);max-width:330px;margin-inline:auto;display:grid;grid-template-columns:auto auto;align-items:baseline;gap:2px 14px;padding:12px 18px 10px;border-radius:20px;background:#121a3cb8;color:#fff;font-size:15px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:bottom .25s ease,opacity .2s}
+.shell .sun-dial[hidden]{display:none}
+.sun-dial label{font-weight:600;color:inherit;margin:0}
+.sun-dial output{justify-self:end;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.shell .sun-dial input{grid-column:1/-1;width:100%;height:36px;margin:0;padding:0;border:0;-webkit-appearance:none;appearance:none;background:none;cursor:grab;touch-action:none}
+.sun-dial input:active{cursor:grabbing}
+.sun-dial input::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:var(--day,#a9d3ef)}
+.sun-dial input::-moz-range-track{height:4px;border-radius:4px;background:var(--day,#a9d3ef)}
+.sun-dial input::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:22px;height:22px;margin-top:-9px;border:0;border-radius:50%;background:#ffc64d;box-shadow:0 0 0 5px #ffc64d4d}
+.sun-dial input::-moz-range-thumb{width:22px;height:22px;border:0;border-radius:50%;background:#ffc64d;box-shadow:0 0 0 5px #ffc64d4d}
+.shell .sun-dial input:focus-visible{outline:2px solid #ffc64d;outline-offset:2px;border-radius:12px}
+body.shell[data-sheet="full"] .sun-dial,body.shell.card-tall .sun-dial{opacity:0;pointer-events:none}
+@media(max-width:699px){body.shell[data-sheet="half"] .sun-dial{opacity:0;pointer-events:none}}
+body:has(.playback:not([hidden])) .sun-dial{display:none}
+/* Messages sit above the slider. */
+body.shell:has(.sun-dial:not([hidden])) #toast{margin-bottom:92px}
+@media(min-width:700px){body.shell .sun-dial{bottom:calc(var(--tabbar-h) + 40px)}body.shell:not([data-sheet="closed"]) .sun-dial{left:calc(var(--panel-w) + 24px)}}

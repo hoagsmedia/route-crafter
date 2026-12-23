@@ -23,6 +23,7 @@ A self-hosted hiking planner. Draw routes on mapped trails, record hikes and kee
 
 - **Snap to trail.** Routes follow mapped walking paths. Drag points to change them, or use Point Draw for an off-trail leg.
 - **Terrain.** Elevation, slope, aspect and visibility, on the flat map and in 3D.
+- **Sun and snow.** In 3D, drag through your hike date's daylight and the mountain shadows follow. Hike Season imagery paints the snow that usually lies there around your date onto aerial photos. [How the snow is worked out](docs/CALCULATIONS.md#usual-snow-hike-season)
 - **Places and conditions.** Named trails, trailheads, recreation sites, weather, air quality and fire perimeters.
 - **Offline.** Save trip data, maps and a walking graph before you leave.
 - **Recording and replay.** Record GPS tracks in the browser or on iPhone, import Apple Health workouts, and replay a hike.

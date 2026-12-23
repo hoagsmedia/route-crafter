@@ -2,7 +2,7 @@ import {availability} from './control-state.js';
 import {say} from './device.js';
 import {ask,askDelete} from '/ask.js';
 import {distance,polygonArea} from './geo.js';
-import {TerrainTools} from './terrain-tools.js';
+import {TerrainTools,isImagery,skyNow} from './terrain-tools.js';
 import {twoFingerSwipe,holdMapPoint} from './gestures.js';
 import {formatDistance,units} from './units.js';
 import {Offline} from './offline.js';
@@ -498,7 +498,7 @@ export function installTools(ctx){
   // After an offline restart identity is still unconfirmed. A failed network request may use
   // the last signed-in library's map-only leg, then its explicitly downloaded walking area.
   // The walking network saved with offline maps comes first (offline-network.js): it covers each downloaded route.
-  return {openInitialRoute,getBaseLayer:()=>base,poiTap,selectBookmark,poiPins:(poi,starts,selected)=>markPoi(poi,starts,flat,Marker,terrain,selected),dropWaypoint,snap:(data,load)=>offline.snap(data,load),begin,drawing:()=>active?{type:active,points:points.length}:null,routeLinks,exportGeoJSON:route=>download(`${(route.name||'route').replace(/[^\w .-]+/g,'').trim()||'route'}.geojson`,toGeoJSON([route]),'application/geo+json'),toggle3D,folderNames,flyToPlace,markSearch,openMarkup,refresh,cancelDrawing,getOffline:key=>offline.getJSON(key),saveOffline:(key,value)=>offline.saveJSON(key,value),cacheRoute:(id,route)=>offline.cacheRoute(id,route),setBaseLayer:value=>{base=value;terrain.setBase(value);},getScene3D:()=>terrain.view3D?.scene,setOverlay3D:(group,o)=>terrain.setOverlay(group,o),setMapboxToken:token=>{terrain.setMapboxToken(token);},setVectorBasemap:on=>terrain.setVectorBasemap(on),setViewed3D:(o,fit)=>terrain.setViewed(o,fit),open3DAt:(camera,destination)=>{if(terrain.view3D)return;
+  return {openInitialRoute,getBaseLayer:()=>base,poiTap,selectBookmark,poiPins:(poi,starts,selected)=>markPoi(poi,starts,flat,Marker,terrain,selected),dropWaypoint,snap:(data,load)=>offline.snap(data,load),begin,drawing:()=>active?{type:active,points:points.length}:null,routeLinks,exportGeoJSON:route=>download(`${(route.name||'route').replace(/[^\w .-]+/g,'').trim()||'route'}.geojson`,toGeoJSON([route]),'application/geo+json'),toggle3D,folderNames,flyToPlace,markSearch,openMarkup,refresh,cancelDrawing,getOffline:key=>offline.getJSON(key),saveOffline:(key,value)=>offline.saveJSON(key,value),cacheRoute:(id,route)=>offline.cacheRoute(id,route),setBaseLayer:value=>{base=value;terrain.setBase(value);},setSeason:o=>terrain.setSeason(o),retrySeason:()=>terrain.retrySeason(),setSunlit:on=>terrain.setSunlit(on),getScene3D:()=>terrain.view3D?.scene,photos3D:()=>isImagery(terrain.base3D)||!!terrain.season,skyNow,setOverlay3D:(group,o)=>terrain.setOverlay(group,o),setMapboxToken:token=>{terrain.setMapboxToken(token);},setVectorBasemap:on=>terrain.setVectorBasemap(on),setViewed3D:(o,fit)=>terrain.setViewed(o,fit),open3DAt:(camera,destination)=>{if(terrain.view3D)return;
     terrain.camera3D={...camera,flat:{lat:camera.center[1],lng:camera.center[0],zoom:camera.zoom+1}};
     terrain.launchDestination=destination;if(camera.base==='mapbox')base='mapbox';toggle3D();},setHistory3D:o=>terrain.setHistory(o),setSaved3D:o=>terrain.setSaved(o),saveMarkup,deleteMarkup,snapOffline:data=>snapOffline(offline,data,TILE_CACHE),onMapClick:p=>{if(!active)return false;place(p);return true;}};
 }

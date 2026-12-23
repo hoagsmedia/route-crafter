@@ -51,6 +51,41 @@ The Watch samples the full route on its downloaded terrain grid at up to 20 m sp
 
 The planner integrates a calibrated Tobler curve over the profile. Default km/h is `4.8 × exp(−3.5 × |grade + 0.05|)`, with grade smoothed over 50 m. Each 1,000 m above 3,000 m adds 8% to moving time at that altitude. The default trail-time multiplier for breaks is 1.17. The Watch pre-start estimate budgets one hour per 4 km plus six seconds per metre climbed. [Tobler, 1993](https://escholarship.org/uc/item/05r820mz)
 
+## Usual snow (Hike Season)
+
+Hike Season answers one question: around this date, where does snow usually lie? Your server works that out from satellite measurements. Your browser then paints it onto the aerial photo. The code is in `lib/snow.mjs`, `lib/snow-worker.mjs` and `public/snow.js`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/snow-dark.svg">
+  <img src="diagrams/snow-light.svg" alt="Three past years of satellite images are each measured as snow, bare ground or cannot tell. Your server takes the middle of the clear years at every pixel. Your browser combines that snow map with the aerial photo and the elevation and paints the snow onto the photo, leaving trees and cliffs showing." width="880">
+</picture>
+
+### How snow is determined
+
+1. **Dates.** The hike date moves to the nearest 1st or 16th, so nearby dates share one cached map. The window runs 15 days either side, in the three most recent years for which it has fully passed. A route without a start date uses today.
+2. **Scenes.** For each year the server asks Microsoft Planetary Computer for one mosaic of Sentinel-2 L2A scenes, clearest first, leaving out scenes with more than 60% cloud.
+3. **What cannot be judged.** Pixels that the satellite product classes as cloud, cloud shadow, thin cirrus, saturated or missing are left out. So is deep mountain shade with a snow-like signal, where snow and rock are both dark. Left out means unknown, never bare. Dark water counts as no snow.
+4. **Snow index.** Snow is bright in green light and dark in short-wave infrared: `NDSI = (B03 − B11) / (B03 + B11)`. On open ground, cover rises smoothly from none at 0.08 to full at 0.50.
+5. **Trees.** A canopy hides part of the snow and weakens the signal. The plant index `NDVI = (B08 − B04) / (B08 + B04)` moves the thresholds as it rises from 0.2 to 0.5, down to −0.02 and 0.32 in dense forest. The idea follows Klein et al. (1998); the numbers are this app's own.
+6. **Usual.** Each pixel takes the middle of its clear years. With three, one freak storm or one dry year does not decide it. With two it is their average, and with one it is that year.
+
+The infrared band sees 20 m patches, so the finest snow map is zoom 13. A tile where no year was ever clear is reported as unknown. A failed download is an error that the map retries, never "no snow".
+
+### How it is painted
+
+The browser draws each tile from three images: the snow map, the aerial photo and the elevation tile.
+
+1. **Smooth.** The snow map is smoothed between its pixels, so 20 m squares do not show.
+2. **Trees.** Spots in the photo that are dark, greenish and darker than their surroundings are treated as trees and stay mostly uncovered. The ground between them gets a little more snow, because the satellite averaged the treetops in.
+3. **Cliffs.** Snow thins on slopes from 45° and is mostly gone by 64°.
+4. **Patchy edges.** Where cover is partial, south-facing ground goes bare first (right for the northern hemisphere, the wrong way round for the southern), together with a natural-looking scatter. The scatter is invented detail: the amount of snow is measured, the exact edge of each patch is not.
+5. **Light.** The snow is tinted for a midday sun from the south, blue-white on shaded faces. With the sun slider on, that tint is left out and the slider lights the snow and casts the shadows.
+6. **Unknown ground.** Areas never seen clearly get faint stripes instead of snow or bare ground.
+
+### Limits
+
+It shows typical cover, not depth, current conditions or a forecast. It has not been compared with ground reports. It underestimates snow under dense forest. Where two satellite scenes from different days meet, the snow can change along a straight line, mostly in autumn and spring. Check current conditions with the land manager before you go.
+
 ## Display precision
 
 Use 1,609.344 m per mile and 0.3048 m per foot. Round half away from zero. Use two decimals below ten distance units and one once rounding to hundredths reaches ten. Both web and Swift display 9,995 m as **10.0 km** and 9.996 mi as **10.0 mi**. Normalize rounded zero. Pace and stopped clocks use whole seconds. Round total minutes before splitting hours and minutes. Web detail shows positive durations under one minute as **<1 min**.

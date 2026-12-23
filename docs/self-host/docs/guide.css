@@ -27,6 +27,7 @@ li{margin:.35em 0}
 .guides{list-style:none;padding:0}
 .guides a{display:block;padding:12px 0;border-bottom:1px solid #d3dbe6;font-size:1.15rem}
 .diagram{max-width:100%;height:auto}
+picture img{display:block;width:100%;min-width:680px;height:auto}
 .pipeline{list-style:none;padding:0}
 .pipeline li{background:#e1e4ef;border-left:3px solid #384880;padding:10px 16px}
 summary{cursor:pointer;color:#245938}

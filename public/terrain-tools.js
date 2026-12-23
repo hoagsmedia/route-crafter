@@ -11,6 +11,7 @@ import {chevron,parkingImage} from './lmap.js';
 // Routes saved without editable anchors (imports, older routes) get them the same way the 2D map does.
 import {displayedRouting,legSelection,metres,routeStrokeWidth} from './route-edit.js';
 import {imageData,pixelHeight as height} from './dem.js';
+import {installSnow,snowTiles,SNOW_ZOOM,SNOW_CREDIT} from './snow.js';
 const TOPO='https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}',SATELLITE='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 // Hybrid's topo share (0–1), set by the Layers menu slider; the same blend is used in 3D.
 // A blue sky fading to a hazy horizon; distant ridges fade into the same haze instead of ending at a hard edge.
@@ -19,10 +20,10 @@ const SKY={'sky-color':'#5d8fc9','horizon-color':'#dce8f2','fog-color':'#e4ecf1'
 // black with a dim red horizon, so nothing bright reaches dark-adapted eyes.
 const NIGHT_SKY={...SKY,'sky-color':'#0b1322','horizon-color':'#26344a','fog-color':'#1b232b','sky-horizon-blend':.8};
 const RED_SKY={...SKY,'sky-color':'#030000','horizon-color':'#2a0606','fog-color':'#120303','sky-horizon-blend':.8};
-const skyNow=()=>document.body.classList.contains('night')?RED_SKY:document.body.classList.contains('dark')?NIGHT_SKY:SKY;
+export const skyNow=()=>document.body.classList.contains('night')?RED_SKY:document.body.classList.contains('dark')?NIGHT_SKY:SKY;
 // Imagery bases: Satellite and Hybrid draw USDA NAIP aerials (server-cached, lower 48) over Esri; Mapbox draws
 // Mapbox Satellite (512 px tiles) when the server has a token.
-const isImagery=base=>['satellite','hybrid','mapbox'].includes(base);
+export const isImagery=base=>['satellite','hybrid','mapbox'].includes(base);
 const NAIP={type:'raster',tiles:[location.origin+'/api/imagery-tile/{z}/{x}/{y}.webp'],tileSize:256,minzoom:12,maxzoom:18,bounds:[-125,24.3,-66.8,49.5],attribution:'Aerial: USDA NAIP via Microsoft Planetary Computer'};
 const mapboxSource=token=>({type:'raster',tiles:[`https://api.mapbox.com/styles/v1/mapbox/satellite-v9/tiles/512/{z}/{x}/{y}${devicePixelRatio>1?'@2x':''}?access_token=${encodeURIComponent(token)}`],tileSize:512,maxzoom:20,attribution:'© Mapbox © Maxar'});
 const visible=on=>on?'visible':'none';
@@ -173,7 +174,7 @@ export class TerrainTools {
     }catch(e){return failed('3D terrain could not start: '+(e.message||'WebGL is unavailable on this device.'));}
     if(this.view3D!==view){scene.remove();host.remove();return;}
     if(this.camera3D)this.camera3D={pitch:scene.getPitch(),bearing:scene.getBearing()};
-    view.scene=scene;host.setAttribute('data-base',base);
+    view.scene=scene;view.gl=gl;host.setAttribute('data-base',base);
     // 3D shows as soon as its map is drawn, still flat: the rise is the way in. A slow tile can't hide 3D indefinitely.
     const reveal=()=>{if(this.view3D===view)flat.style.visibility='hidden';};
     view.restore=[];
@@ -460,8 +461,9 @@ export class TerrainTools {
     view.drawViewed=(fit=false)=>{const o=this.viewed,lines=o?cut(o.lines):[];
       hit('viewed',{type:'MultiLineString',coordinates:lines},5);view.rebuild?.();
       const dark=document.body.classList.contains('dark'),decks=this.isVector(this.base3D)?[]:o?.decks||[];
-      ink.set('viewed',[stroke(lines,'#ffffff',8,.85),stroke(lines,o?.color||'#c06942',5),
-        ...((o&&!o.activity&&steepnessFor(o.item.points))||[]).map(run=>stroke(cut([run.points.map(p=>[p.lng,p.lat])]),run.color,5)),
+      // A thin line with a soft dark edge reads as part of the ground; a wide white casing sat on top of it.
+      ink.set('viewed',[stroke(lines,'#0d1512',5,.45),stroke(lines,o?.color||'#c06942',3.2,.95),
+        ...((o&&!o.activity&&steepnessFor(o.item.points))||[]).map(run=>stroke(cut([run.points.map(p=>[p.lng,p.lat])]),run.color,3.2,.95)),
         stroke(o?.under||[],'#ffffff',11),stroke(o?.under||[],'#1d2b26',6,1,[0,15]),
         stroke(decks,dark?'#151917':'#9aa39a',16),stroke(decks,dark?'#6a6f6c':'#ffffff',12),
         stroke(o?.assumed||[],'#ffffff',2.5,1,[1,8])],o?.activity?HIKE_GHOST:undefined);
@@ -505,7 +507,7 @@ export class TerrainTools {
     // Selected segments (app.js selectLegs), highlighted under the route.
     const selected=e=>ink.set('select',(e.detail?.lines||[]).length?[stroke(e.detail.lines,'#f6c945',14,.55)]:[]);
     window.addEventListener('leg-selection',selected);view.restore=(view.restore||[]).concat(()=>window.removeEventListener('leg-selection',selected));
-    const ready=()=>{if(view.loaded||this.view3D!==view)return;view.loaded=true;if(view.dark!==document.body.classList.contains('dark')){setTimeout(()=>{if(this.view3D===view){this.exit3D();this.toggle3D(this.base3D);}});return;}if(this.mapboxToken&&!scene.getSource('mapbox'))this.setMapboxToken(this.mapboxToken);if(this.base3D!==base)this.setBase(this.base3D);else blend();view.restore.push(installSceneContours(scene,gl));scene.addLayer(ink);view.holdTrails();warmView();riseWhenReady();window.dispatchEvent(new CustomEvent('terrain-scene',{detail:scene}));view.redraw();view.drawWaypoints();view.drawViewed(this.fitViewed);this.fitViewed=false;view.drawHistory();view.drawSaved();view.drawOverlay();};scene.once('style.load',ready);scene.once('load',ready);if(scene.isStyleLoaded())ready();
+    const ready=()=>{if(view.loaded||this.view3D!==view)return;view.loaded=true;if(view.dark!==document.body.classList.contains('dark')){setTimeout(()=>{if(this.view3D===view){this.exit3D();this.toggle3D(this.base3D);}});return;}if(this.mapboxToken&&!scene.getSource('mapbox'))this.setMapboxToken(this.mapboxToken);if(this.base3D!==base)this.setBase(this.base3D);else blend();view.restore.push(installSceneContours(scene,gl));scene.addLayer(ink);view.holdTrails();this.applySeason(true);warmView();riseWhenReady();window.dispatchEvent(new CustomEvent('terrain-scene',{detail:scene}));view.redraw();view.drawWaypoints();view.drawViewed(this.fitViewed);this.fitViewed=false;view.drawHistory();view.drawSaved();view.drawOverlay();};scene.once('style.load',ready);scene.once('load',ready);if(scene.isStyleLoaded())ready();
     // Back from "No server": tiles from this server that failed while it was down are asked for again (MapLibre keeps
     // a failed tile failed until the view moves, so the gaps stayed and Retry seemed to do nothing).
     const refetch=()=>{if(this.view3D!==view)return;
@@ -601,6 +603,30 @@ export class TerrainTools {
   // One group of planner overlays (lines and card makers, see drawOverlay); null clears it.
   setOverlay(group,o){(this.overlays??=new Map()).set(group,o);if(this.view3D?.loaded)this.view3D.drawOverlay(group);}
   setHistory(o){this.history=o;if(this.view3D?.loaded)this.view3D.drawHistory();}
+  /** What lies over the base map for the chosen imagery date, under the route: {tiles} (a tile URL: Recent), {snow} (a
+   *  Hike Season window: the sharp aerial photos with the usual snow painted on, snow.js), or null for the base alone.
+   *  It fades over 300 ms either way, so the place stays in view while the imagery changes. */
+  setSeason(o){if(JSON.stringify(o)===JSON.stringify(this.season??null))return;this.season=o;this.applySeason();}
+  /** The sun slider is on: snow is drawn without light of its own, for the slider's sun to light. */
+  setSunlit(on){if(!!this.sunlit===on)return;this.sunlit=on;const source=this.season?.snow&&this.view3D?.loaded&&this.view3D.scene.getSource('season');source?.setTiles?.([snowTiles(this.season.snow,on)]);}
+  applySeason(fresh=false){const scene=this.view3D?.loaded&&this.view3D.scene;if(!scene)return;
+    const ids=['season-ground','season-photo','season'],here=()=>ids.filter(id=>scene.getLayer(id)),kind=JSON.stringify(this.season??null);
+    const gone=()=>{for(const id of ids){if(scene.getLayer(id))scene.removeLayer(id);if(scene.getSource(id))scene.removeSource(id);}};
+    clearTimeout(this.seasonFade);if(fresh)this.seasonKind=null;
+    if(!this.season){if(here().length){for(const id of here())scene.setPaintProperty(id,'raster-opacity',0);this.seasonFade=setTimeout(gone,320);}this.seasonKind=null;return;}
+    if(this.seasonKind===kind&&here().length){for(const id of here())scene.setPaintProperty(id,'raster-opacity',1);return;}
+    gone();this.seasonKind=kind;
+    // Over the base map's ground and under its lines, labels and the route; on the raster maps, under the topo blend.
+    const layers=scene.getStyle().layers,before=this.isVector(this.base3D)?layers.find(l=>l.type==='line'||l.type==='symbol'||l.type==='custom')?.id:'topo-overlay';
+    const add=(id,source)=>{scene.addSource(id,{type:'raster',tileSize:256,...source});scene.addLayer({id,type:'raster',source:id,paint:{'raster-opacity':0,'raster-opacity-transition':{duration:300},'raster-fade-duration':200,'raster-resampling':'linear'}},before);};
+    if(this.season.snow){
+      // The photos first: sharp at once, the snow lands on them as it is painted. Photo bases already show them.
+      if(!isImagery(this.base3D)){add('season-ground',{tiles:[SATELLITE],maxzoom:19,attribution:'© Esri, Maxar, Earthstar Geographics'});add('season-photo',NAIP);}
+      installSnow(this.view3D.gl);add('season',{tiles:[snowTiles(this.season.snow,!!this.sunlit)],minzoom:SNOW_ZOOM[0],maxzoom:SNOW_ZOOM[1],attribution:SNOW_CREDIT});
+    }else add('season',{tiles:[this.season.tiles],minzoom:8,maxzoom:14,attribution:'Sentinel-2: Copernicus (ESA) via Microsoft Planetary Computer'});
+    requestAnimationFrame(()=>{for(const id of here())scene.setPaintProperty(id,'raster-opacity',1);});}
+  /** Asks again for snow tiles that failed. */
+  retrySeason(){try{this.view3D?.scene?.getSource?.('season')&&this.view3D.scene.refreshTiles('season');}catch{}}
   setViewed(o,fit=true){if(o?.key!==this.viewed?.key||typeof fit==='object')this.fitViewed=!!o&&fit;this.viewed=o;if(this.view3D?.loaded){this.view3D.drawViewed(this.fitViewed);this.view3D.drawTags();this.fitViewed=false;}}
   setMarkups(list){this.markups=list;this.view3D?.loaded&&this.view3D.drawWaypoints?.();}
   // A tool that works only in 2D: the camera tilts down to straight overhead while the mountains settle flat, the 3D

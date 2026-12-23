@@ -10,6 +10,8 @@ import {defaultPace} from './pace.js';
 import {paceProfiles,routeEffort,routeSchedule} from './schedule.js';
 import {drawSchedule,waypointForecasts} from './schedule-editor.js';
 import {installTemperature} from './temperature.js';
+import {installSeason} from './season.js';
+import {installSun} from './sun-dial.js';
 import '/keyboard.js';
 import {holdMapPoint} from '/gestures.js';
 import {loupe} from '/loupe.js';
@@ -96,7 +98,7 @@ window.addEventListener('themechange',mapTheme);
 // Contours are drawn in feet or metres: a units change rebuilds the vector maps.
 window.addEventListener('unitschange',()=>{if(vectorBasemaps)for(const kind of ['topo','terrain']){layers[kind].clearLayers();layers[kind].addLayer(vectorLayer(kind));}});map._ml.once('load',mapTheme);mapTheme();
 let doc={name:'Untitled adventure',points:[],checkpoints:[]},mode='draw',routes=[],activities=[],watch=null,recording=null,viewedActivity=null,routingBusy=false,currentTab='plan',tools,temperature,history=[],future=[],editSeq=0;
-let freeHike=false;
+let freeHike=false,seasonImagery=null,sunDial=null;
 function recordingRoute(followedId){
   if(followedId){
     const follows=r=>nativeRouteId(r)===followedId&&r.points?.length>1;
@@ -479,7 +481,7 @@ function weatherSchedule(){
   const route=focusItem&&!focusItem.activity&&!viewedActivity?focusItem.item:null;
   return routeSchedule(route,map.getCenter(),route&&profiles.get(route,route.points),pace);
 }
-function render(save=true){closePointMenu();if(selected&&(!selected.current(displayedRouting(doc))||!planVisible()||mode==='checkpoint'))clearSelection();
+function render(save=true){closePointMenu();seasonImagery?.refresh();sunDial?.refresh();if(selected&&(!selected.current(displayedRouting(doc))||!planVisible()||mode==='checkpoint'))clearSelection();
   // Redrawing removes the point being dragged (and its dragend never comes): no drag is under way after this.
   pointDrag=false;dragGhost(null);(o3d??={presence:{lines:[],markers:[]}}).route={lines:[],markers:[]};autoName();syncOutAndBack();autosaveSoon();drawSaved();
   schedule=currentSchedule();temperature?.sync();
@@ -1653,7 +1655,7 @@ function customLayer(m){return layers[m.id]??=L.tileLayer(m.url,{maxZoom:19,attr
 function setBase(value){if(!layers[value]&&!mapPrefs.custom.some(m=>m.id===value))return;const m=mapPrefs.custom.find(c=>c.id===value);if(m)customLayer(m);
   layers[layer]?.remove();layer=value;layers[layer].addTo(map);document.body.dataset.base=layer;
   // The 3D view draws its own topo or imagery; a custom map shows as topo there.
-  tools?.setBaseLayer(m?'topo':value);document.querySelectorAll('[data-layer]').forEach(b=>b.classList.toggle('selected',b.dataset.layer===layer));}
+  tools?.setBaseLayer(m?'topo':value);seasonImagery?.refresh();document.querySelectorAll('[data-layer]').forEach(b=>b.classList.toggle('selected',b.dataset.layer===layer));}
 function renderMaps(){const shown=shownMaps(),picker=document.querySelector('#layers-popover .layer-picker');
   picker.replaceChildren(...shown.map(m=>{const b=document.createElement('button');b.type='button';b.dataset.layer=m.id;b.classList.toggle('selected',m.id===layer);
     const img=document.createElement('span');img.className='layer-image '+(m.url?'custom':m.id);if(m.url)img.textContent=m.name.slice(0,1).toUpperCase();b.append(img,m.name);return b;}));
@@ -2033,6 +2035,11 @@ try{// Old installations have a single recovery slot. Drain it alongside the per
 tools=installTools({map,installMapDrawing,api,toast,getDoc:()=>doc,driveTo,trailheadNear:p=>{const s=canonical(doc).points[0];return s&&!viewedActivity&&metres(s,p)<300?s:null;},forecastAt,poiForecast:(poi,signal)=>poiForecast(path=>api(path,'GET',undefined,{signal}),poi,temperature?.activeTime()),waypointTarget:()=>planVisible()&&activeWeatherRoute()&&(!doc.sharedBy||doc.canEdit||doc.canSuggest)?($('route-name').value||doc.name||'this route'):null,addWaypointAt,getRoutes:()=>routes,getActivities:()=>activities,render,fit,panel,switchTab,closeRoute,closeLoopReason,refreshLibrary:refresh,canReplaceDraft,setDoc:async(value,{derived=false}={})=>{if(routingBusy){toast('Wait for route calculation to finish.');return false;}if(!derived&&!await confirmReplace(`Replace your current route with “${value.name}”?`,'Replace')){toast('Kept your current route.');return false;}loadDoc(value);switchTab('plan');return true;},saveDraft:()=>{editSeq++;persistSoon();autosaveSoon();}});
 tools.setBaseLayer(mapPrefs.custom.some(m=>m.id===layer)?'topo':layer);tools.setVectorBasemap(vectorBasemaps);
 temperature=installTemperature(map,weatherSchedule);
+// Base, Recent or Hike Season imagery (layer panel), dated by the open route's hike start.
+const hikeDate=()=>doc.points.length?doc.startTime:null;
+seasonImagery=installSeason(map,{hikeDate,tools:()=>tools,trails:trailOverlayLayer,imagery:()=>['satellite','hybrid','mapbox'].includes(layer),
+  ground:()=>[L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{darkable:false,maxZoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics'}),naipLayer()]});
+sunDial=installSun({getScene:tools.getScene3D,hikeDate,imagery:tools.photos3D,skyNow:tools.skyNow,toast,onLight:tools.setSunlit});
 installPacks({map,toast,api,tools});
 const shell=installShell({map,tools,toast,api,fit,prepareShare,routeBetween:async(start,end)=>{
     const route=doc,point=p=>({lat:p.lat,lng:p.lng});

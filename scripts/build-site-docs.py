@@ -76,6 +76,9 @@ def main():
                               input=markdown, capture_output=True, text=True, check=True).stdout
         for i, rendered in enumerate(diagrams, 1):
             html = html.replace(f"<!-- diagram-{i} -->", rendered)
+        # Pictures beside the Markdown files live two folders up from these pages, which are light only.
+        html = re.sub(r'<source media="\(prefers-color-scheme: dark\)"[^>]*>\s*', "", html).replace('src="diagrams/', 'src="../../diagrams/')
+        html = html.replace("<picture>", '<div class="table-scroll" role="region" aria-label="Diagram" tabindex="0"><picture>').replace("</picture>", "</picture></div>")
         # Wide tables scroll sideways inside their own box instead of squeezing the words in each cell.
         html = html.replace("<table>", '<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>').replace("</table>", "</table></div>")
         write_page(name.lower() + ".html", title, re.sub(r'href="([^"]+)"', guide_link, html), name)

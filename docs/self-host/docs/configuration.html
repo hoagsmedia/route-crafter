@@ -126,6 +126,68 @@
 <td>Memory and disk budgets for elevation tiles.</td>
 <td>The bare server defaults to 1024 MiB and 16 GiB.</td>
 </tr>
+<tr>
+<td><code>TERRAIN_WORKERS</code>, <code>TERRAIN_DECODED_MB</code></td>
+<td>2, 128</td>
+<td>Elevation PNG workers (1–4) and decoded-tile memory in MiB (0 turns that cache off).</td>
+<td>Defaults apply.</td>
+</tr>
+<tr>
+<td><code>LIVE_MAX_STREAMS</code></td>
+<td>2000</td>
+<td>Live update and group-hike streams per server (100–10,000). Each login can hold 20.</td>
+<td>Defaults apply.</td>
+</tr>
+<tr>
+<td><code>RIDB_WATER</code>, <code>USGS_SPRINGS</code></td>
+<td><code>/ridb/water.geojson</code>, <code>/ridb/springs.geojson</code></td>
+<td>Water sources and springs built by the optional jobs in <a href="https://github.com/hoagsmedia/route-crafter/blob/main/cluster/ridb/README.md">cluster/ridb</a>.</td>
+<td>Those water points are not shown. Live creek flow still works.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="optional-google-and-apple-sign-in">Optional Google and Apple sign-in</h2>
+<p>A Tailscale-mode server can also open a second, public listener for invited Google accounts and Sign in with Apple. It is off unless <code>PUBLIC_PORT</code> and the Google settings are all set. Put it behind your own HTTPS tunnel or proxy that keeps the public host name, and register <code>&lt;PUBLIC_GOOGLE_ORIGIN&gt;/auth/google/callback</code> as the redirect URI of a Google web OAuth client.</p>
+<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PUBLIC_PORT</code></td>
+<td>Port of the public listener. Requires <code>AUTH_MODE=tailscale</code>. Bind it to loopback and reach it only through your tunnel.</td>
+</tr>
+<tr>
+<td><code>PUBLIC_GOOGLE_ORIGIN</code></td>
+<td>Exact public HTTPS origin, for example <code>https://trails.example.com</code>.</td>
+</tr>
+<tr>
+<td><code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code></td>
+<td>Your Google OAuth web client. Keep the secret in a mode-600 env file, never in the repository.</td>
+</tr>
+<tr>
+<td><code>SESSION_SECRET</code></td>
+<td>At least 32 random characters that sign public sessions. Changing it signs everyone out.</td>
+</tr>
+<tr>
+<td><code>GOOGLE_ALLOWED_EMAILS</code></td>
+<td>Comma-separated invited emails. Empty admits nobody until the owner adds members in the iPhone app's Settings › Members.</td>
+</tr>
+<tr>
+<td><code>GOOGLE_LINKS</code></td>
+<td>Comma-separated <code>email=login</code> pairs that open a Tailscale member's library instead of a separate one.</td>
+</tr>
+<tr>
+<td><code>APPLE_TEAM_ID</code>, <code>APPLE_BUNDLE_ID</code></td>
+<td>Your Apple team ID and iPhone bundle ID, for Sign in with Apple and invite links that open the app. Defaults are placeholders.</td>
+</tr>
+<tr>
+<td><code>ASC_KEY_PATH</code>, <code>ASC_KEY_ID</code>, <code>ASC_ISSUER_ID</code>, <code>ASC_BETA_GROUP_ID</code></td>
+<td>Optional App Store Connect API key (role App Manager) that invites approved members to your own TestFlight group. Without all of them, approvals say to add testers by hand.</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="backups">Backups</h2>

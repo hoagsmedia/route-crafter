@@ -38,6 +38,8 @@ import { TrailTiles } from './lib/trailtiles.mjs';
 import { gapEnds,gpsBlips,pathAlong,choosePath,fillGap,recordedSegments } from './public/bridge.js';
 import { prepareMapCache } from './lib/tilecache.mjs';
 import { Imagery } from './lib/imagery.mjs';
+import { seasonImagery } from './lib/season-imagery.mjs';
+import { SnowTiles } from './lib/snow.mjs';
 import { BasemapAssets, assetPath } from './lib/assets.mjs';
 import { Shares } from './lib/shares.mjs';
 import { Grants,RouteEdits,Proposals } from './lib/grants.mjs';
@@ -362,7 +364,8 @@ async function liveGroupRoute(req,res,url,login,[,id,action,arg]){
 }
 // Map tiles fetched from providers stay on this server (map-cache.sqlite), refreshed monthly: up to 4 GB of the global
 // elevation model and 20 GB of NAIP imagery, always leaving 30 GB of the disk free (lib/tilecache.mjs).
-const imagery=new Imagery(cacheDb,{dir:dataDir}),basemapAssets=new BasemapAssets(cacheDb);
+// And up to 4 GB of dated Sentinel-2 imagery for the Recent and Hike Season views (lib/season-imagery.mjs).
+const imagery=new Imagery(cacheDb,{dir:dataDir}),season=seasonImagery(cacheDb,{dir:dataDir}),snow=new SnowTiles(cacheDb,{dir:dataDir}),basemapAssets=new BasemapAssets(cacheDb);
 const groupHikes=new GroupHikes(db,authMode==='tailscale'?grants:null);
 // Vector basemap tiles (cluster/basemap): a ClusterIP address on the server, set by the deploy script.
 const basemapURL=/^http:\/\/[0-9a-z.-]+:\d+$/i.test((process.env.BASEMAP_URL||'').trim())?new URL(process.env.BASEMAP_URL.trim()):null,basemapAgent=new HttpAgent({keepAlive:true,maxSockets:12});
@@ -831,6 +834,14 @@ const handler=async(req,res)=>{
       const aerial=url.pathname.match(/^\/api\/imagery-tile\/(\d+)\/(\d+)\/(\d+)\.webp$/);
       // No NAIP here (outside the lower 48): a cacheable 404, and the map shows its global imagery instead.
       if(aerial&&req.method==='GET'){const [z,x,y]=aerial.slice(1).map(Number),tile=await imagery.tile(z,x,y);if(!tile){res.writeHead(404,{'Cache-Control':'private, max-age=604800'});return res.end();}return mapTile(req,res,200,tile.body,tileAge(604800,86400),{'Content-Type':tile.type});}
+      // Dated Sentinel-2 imagery: /api/season-tile/<window>/z/x/y.webp (public/season-window.js). Where the window has no
+      // clear scene, a cacheable 404 and the base map shows through.
+      const dated=url.pathname.match(/^\/api\/season-tile\/((?:season|recent)-\d{4}-\d{2}-\d{2})\/(\d+)\/(\d+)\/(\d+)\.webp$/);
+      if(dated&&req.method==='GET'){const [z,x,y]=dated.slice(2).map(Number),tile=await season.tile(z,x,y,dated[1]);if(!tile){res.writeHead(404,{'Cache-Control':'private, max-age=604800'});return res.end();}return mapTile(req,res,200,tile.body,tileAge(604800,86400),{'Content-Type':tile.type});}
+      // Usual snow cover around a hike date (lib/snow.mjs), painted onto the aerial photos by public/snow.js. Never seen
+      // clearly: 204, which the map shows as unknown; a failure is an error, never "no snow".
+      const snowy=url.pathname.match(/^\/api\/snow-tile\/(season-\d{4}-\d{2}-\d{2})\/(\d+)\/(\d+)\/(\d+)\.png$/);
+      if(snowy&&req.method==='GET'){const [z,x,y]=snowy.slice(2).map(Number),body=await snow.tile(snowy[1],z,x,y);return body?mapTile(req,res,200,body,tileAge(2592000,2592000),{'Content-Type':'image/png'}):mapTile(req,res,204,null,tileAge(86400,86400));}
       // /512/ before the tile: one 512-px tile (its four children joined) for a quarter of the requests.
       const tile=url.pathname.match(/^\/api\/terrain-tile\/(512\/)?(\d+)\/(\d+)\/(\d+)\.png$/);
       if(tile&&req.method==='GET'){if(res.destroyed)return;const big=!!tile[1],[z,x,y]=tile.slice(2).map(Number),controller=new AbortController(),close=()=>controller.abort();
@@ -1043,7 +1054,7 @@ const handler=async(req,res)=>{
           if(kind==='routes')routeEdits.add(owner,docId,owner,updatedAt,doc.distance);db.exec('COMMIT');}
         catch(e){db.exec('ROLLBACK');throw e;}
         if(kind==='routes'){announce(owner,docId,payload,owner,updatedAt);if(proposals.list(owner,docId).some(p=>grants.canSuggest(owner,docId,p.author)))nudge(owner);}
-        if(kind!=='markups')terrain.prefetch(doc.points).catch(()=>{});wantSoon();
+        if(kind!=='markups')terrain.prefetch(doc.points).catch(()=>{});if(kind==='routes')snow.prefetch(doc.points,doc.startTime).catch(()=>{});wantSoon();
         return json(res,200,doc);
       }
       // One transaction: an item that went must never leave a grant or link behind to reopen to a later item with its id.

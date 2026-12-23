@@ -122,7 +122,6 @@ export function pointForecast(api,p,time,setStart,setLabel='Set as hike start ti
 const LEVELS=[['view','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>',w=>`${w} can view and navigate it`],
   ['edit','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',w=>`${w} can change it directly (live, together)`],
   ['suggest','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 10h8M8 13h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',w=>`${w} can suggest changes; you accept or decline each`]];
-const LEVEL_SAID={view:'Can view and navigate',edit:'Can edit this route',suggest:'Suggests changes'};
 function levelPicker(current,who,pick){const box=el('span',{className:'share-levels',role:'radiogroup'});box.setAttribute('aria-label',`What ${who} can do`);
   for(const [level,icon,tip] of LEVELS){const b=el('button',{type:'button',className:'share-level-icon',title:tip(who)});b.innerHTML=icon;b.setAttribute('role','radio');b.setAttribute('aria-label',tip(who));b.setAttribute('aria-checked',String(level===current));
     b.onclick=async()=>{if(level===current)return;for(const x of box.children)x.disabled=true;try{await pick(level);}finally{for(const x of box.children)x.disabled=false;}};box.append(b);}
@@ -1471,7 +1470,10 @@ export function installShell(ctx){
     const routeLinks=editor?ctx.tools.routeLinks:null;
     if(!people.length&&!routeLinks)return toast('No other members yet');
     const kind=kindOf(activity),SHARE=`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="17" cy="5" r="2.5"/><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="19" r="2.5"/><path d="m9.2 10.8 5.6-3.4M9.2 13.2l5.6 3.4"/></svg>`,
-      TICK='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+      TICK='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+      STOP='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+      SHARED_SAID={view:'Shared · can view',edit:'Shared · can edit',suggest:'Shared · suggests changes'};
+    let justShared=null;
     let folder=false,grants=[];
     const backdrop=el('div',{className:'share-backdrop'}),pane=el('div',{className:'share-pane',role:'dialog'});pane.setAttribute('aria-label','Share with');
     const shut=closeShare=()=>{if(closeShare!==shut)return;closeShare=null;pane.classList.remove('open');backdrop.classList.remove('open');setTimeout(()=>{pane.remove();backdrop.remove();},320);document.removeEventListener('keydown',esc,true);};
@@ -1485,17 +1487,20 @@ export function installShell(ctx){
         ? (editor?'Shares with edit access.':'Shares with view access.')+' You can change access after sharing.'
         :'They can view it and save their own copy.';
       list.replaceChildren(...people.map(p=>{const who=p.name||p.login,g=grantFor(p.login);
-      const b=el('button',{type:'button',className:'share-go'+(g?' done':''),title:g?`Stop sharing with ${who}`:`Share with ${who}`});b.setAttribute('aria-label',b.title);b.innerHTML=g?TICK:SHARE;
+      const b=el('button',{type:'button',className:'share-go'+(g?' done':''),title:g?`Stop sharing with ${who}`:`Share with ${who}`});b.setAttribute('aria-label',b.title);b.innerHTML=g?STOP:SHARE;
       b.onclick=async()=>{b.disabled=true;try{
         if(g){await ctx.api('grants/'+g.id,'DELETE');}
         else{if(folder&&!await ask({title:`Share “${item.folder}” with ${who}?`,message:'Shares everything in this folder, now and later.',confirm:'Share'})){b.disabled=false;return;}
-          await ctx.api('grants','POST',{grantee:p.login,scope:scope(),...(editor&&!folder?{level:'edit'}:{})});}
+          await ctx.api('grants','POST',{grantee:p.login,scope:scope(),...(editor&&!folder?{level:'edit'}:{})});justShared=p.login;}
         await load();showGrants(item,activity);}catch(e){toast(e.message);b.disabled=false;}};
       // A route shared on its own: view only, edit directly (into your route), or suggest changes you accept. You keep
       // delete and sharing either way.
       const edit=g&&!folder&&kind==='routes'?levelPicker(g.level,who,async to=>{try{await ctx.api('grants','POST',{grantee:p.login,scope:scope(),level:to});}catch(e){toast(e.message);}await load();showGrants(item,activity);}):null;
       return el('div',{className:'share-person'},el('span',{className:'share-avatar',textContent:initials(who),'aria-hidden':'true'}),
-        el('span',{className:'share-who'},el('b',{textContent:who}),el('small',{textContent:g?LEVEL_SAID[g.level]||LEVEL_SAID.view:p.login})),edit,b);}));}
+        el('span',{className:'share-who'},el('b',{textContent:who}),g?sharedSaid(g,p.login):el('small',{textContent:p.login})),edit,b);}));justShared=null;}
+    // Once shared, the row says so with a check that stays; it pops in just after this tap.
+    const sharedSaid=(g,login)=>{const said=el('small',{className:'share-done'+(login===justShared?' just':'')},el('span',{className:'share-check'}),el('span',{textContent:kind==='routes'&&!folder?SHARED_SAID[g.level]||SHARED_SAID.view:'Shared'}));
+      said.firstChild.innerHTML=TICK;return said;};
     async function load(){try{grants=await ctx.api('grants');}catch{grants=[];}draw();}
     const tabs=item.folder?el('div',{className:'segmented share-scope',role:'radiogroup'},...[[false,itemLabel(activity)],[true,`Folder “${item.folder}”`]].map(([f,label])=>{
       const t=el('button',{type:'button',role:'radio',className:f?'':'selected',textContent:label});t.setAttribute('aria-checked',String(!f));

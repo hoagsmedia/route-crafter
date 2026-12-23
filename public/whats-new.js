@@ -1,6 +1,15 @@
 // What's new and its history: one entry per day that something reached people, newest first. Each day lists only what
 // was new that day (from the project's history; internal work such as reviews, tests and deploy tooling is left out).
 export const HISTORY=[
+  {date:'2026-12-23',title:'Real snow, and a sun you can move',items:[
+    'Map layers › Hike Season now shows sharp aerial photos with the snow that usually lies there around your hike date, from the last three years. Trees, cliffs and lakes show through.',
+    'In 3D, the sun button opens a slider: drag through the day and the light, sky and mountain shadows follow, for your hike’s own date and place.',
+    'See when the sun reaches a camp or a climb drops into shade. Shadows come from the elevation of every ridge around you.']},
+  {date:'2026-12-20',title:'Hike Season imagery and a calmer 3D route',items:[
+    'Map layers › Imagery date: Recent shows the last 30 days of satellite imagery; Hike Season shows the same weeks as your hike start in recent years, for typical snow, water and foliage.',
+    'A small badge says which weeks the imagery is from.',
+    'In 3D, the route is a thinner line that lies in the landscape and fades softly with distance; behind a ridge it shows faintly.',
+    'Shared people show a green check and their access, with a clear × to stop sharing.']},
   {date:'2026-12-16',title:'Your hikes, routed safely',items:[
     'Snapping keeps following your recorded hikes where they run along a mapped trail.',
     'A hike along a private or closed path, or through a closed gate, no longer opens it for routing.']},
