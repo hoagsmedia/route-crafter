@@ -170,11 +170,11 @@ const diagrams={
   }),
   snow:diagram({
     title:'How the usual snow is worked out and painted',
-    desc:'For each of three past years, several satellite passes around the hike date are measured, cloud and shadow are left out, and the snow is averaged over the days. For Paradise on Mount Rainier in May, snow covered 54% of the area in 2024, 55% in 2025 and 36% in 2026. Your server takes the middle of the clear years at every pixel, so one odd year does not decide it. Your browser then combines that snow map with the aerial photo and the elevation, and paints the snow onto the photo, leaving trees and cliffs showing.',
+    desc:'For each of three past years, several satellite passes around the hike date are measured, cloud and shadow are left out, and the snow is averaged over the days. For Paradise on Mount Rainier in May, snow covered 54% of the area in 2024, 55% in 2025 and 34% in 2026. Your server takes the middle of the clear years at every pixel, so one odd year does not decide it. Your browser then combines that snow map with the aerial photo and the elevation, and paints the snow onto the photo, leaving trees and cliffs showing.',
     caption:'How the usual snow is worked out',height:636,T:14,
     foot:'Paradise, Mount Rainier, in May. Contains modified Copernicus Sentinel data 2024–26. Photo: USDA NAIP.',
     body(d){
-      const xs=[24,210,396],size=170,top=64,low=336,years=[['2024','54% snow'],['2025','55% snow'],['2026','36% snow']];
+      const xs=[24,210,396],size=170,top=64,low=336,years=[['2024','54% snow'],['2025','55% snow'],['2026','34% snow']];
       // 1: what the satellite saw, then what was measured in it
       years.forEach(([y,said],i)=>{const x=xs[i];d.picture('seen-'+y,x,top,size);d.picture('measured-'+y,x,top,size,{from:1.4+i*.7});d.frame(x,top,size);d.lit(x,top,size,size,1.3+i*.7,2.2+i*.7,'a');
         d.text(x+size/2,top+size+18,y,'l');d.text(x+size/2,top+size+33,said);});

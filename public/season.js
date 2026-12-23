@@ -1,9 +1,9 @@
 // The layer panel's imagery date switch: Base (the chosen basemap alone), Recent (the last 30 days of Sentinel-2, as it
-// is) or Hike Season (sharp aerial photos with the snow that usually lies there around the open route's hike start, or
-// today: public/season-window.js for the dates, snow.js for the painting). It lies over the base map and under the route
-// in 2D and 3D, with a small badge saying which weeks it shows, since it is not live.
+// is) or Hike Season (the snow that usually lies there around the open route's hike start, or
+// today: public/season-window.js for the dates, snow.js for the painting), painted on the
+// chosen map: on the photos of Satellite and Hybrid, or under the lines and names of Topo. It lies under the route in 2D and 3D, with a small badge saying which weeks it shows, since it is not live.
 import {seasonWindow,recentWindow} from './season-window.js';
-import {installSnow,snowTiles,watchSnow,retrySnow,warmSnow,snowIn,SNOW_ZOOM,SNOW_CREDIT} from './snow.js';
+import {installSnow,snowTiles,snowOn,watchSnow,retrySnow,warmSnow,snowIn,SNOW_ZOOM,SNOW_CREDIT} from './snow.js';
 
 const KEY='route-crafter-imagery-date',MODES=['base','recent','season'];
 const localDay=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -11,12 +11,13 @@ const localDay=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padS
 const tilesFor=key=>`${location.origin}/api/season-tile/${key}/{z}/{x}/{y}.webp?s=raw1`;
 
 /** `hikeDate()`: the open route's hike start (ISO time) or nothing. `tools()`: the map tools, once loaded (for 3D).
- *  For the 2D map: `ground()` makes the aerial photo layers and `trails()` the trail lines drawn over photos; `imagery()`:
- *  whether the base map is photos already. */
-export function installSeason(map,{hikeDate,tools,ground,trails,imagery}){
-  let mode=MODES.includes(localStorage.getItem(KEY))?localStorage.getItem(KEY):'base',shown=null,under=null,layer=null,extras=[],going=null,retry=0;
+ *  `ground()`: what the 2D base map is: 'photo', 'map' (the vector maps) or 'paper' (map tiles). */
+export function installSeason(map,{hikeDate,tools,ground}){
+  let mode=MODES.includes(localStorage.getItem(KEY))?localStorage.getItem(KEY):'base',shown=null,under=null,layer=null,going=null,retry=0;
   const badge=document.getElementById('season-badge'),buttons=[...document.querySelectorAll('[data-season]')];
   const pane=map.getPane('season')||map.createPane('season');pane.style.zIndex=250;pane.style.pointerEvents='none';
+  // Between the vector maps' ground and their water, lines and names (lmap.js, StyleLayers).
+  const low=map.getPane('season-ground')||map.createPane('season-ground');low.style.zIndex=map.groundZ;low.style.pointerEvents='none';
   function windowFor(){const today=localDay();
     if(mode==='recent')return recentWindow(today);
     if(mode==='season'){const planned=hikeDate();return {...seasonWindow(planned&&Number.isFinite(Date.parse(planned))?planned:today,today),fromToday:!planned};}
@@ -34,21 +35,17 @@ export function installSeason(map,{hikeDate,tools,ground,trails,imagery}){
     const w=windowFor(),key=w?.key||null;
     for(const b of buttons){const on=b.dataset.season===mode;b.classList.toggle('selected',on);b.setAttribute('aria-checked',String(on));b.tabIndex=on?0:-1;}
     say(w);
-    // What goes under the snow in 2D depends on the base map: rebuilt when that changes between photos and maps.
-    const photos=imagery();if(key===shown&&(w?.kind!=='season'||photos===under))return;
-    const same=key===shown;shown=key;under=photos;if(!same)watchSnow(w?.kind==='season'?key:null);
+    // How the snow is drawn depends on the base map and dark mode: drawn anew when they change.
+    const kind=ground(),on=snowOn(kind,document.body.classList.contains('dark'));if(key===shown&&(w?.kind!=='season'||on===under))return;
+    const same=key===shown;shown=key;under=on;if(!same)watchSnow(w?.kind==='season'?key:null);
     // 2D: the new layer fades in over the old, which then leaves.
-    const old=layer,had=extras;layer=null;extras=[];
+    const old=layer;layer=null;
     if(w?.kind==='season'){
       installSnow(L.gl);
-      // The photos show at once, sharp; the snow lands on them as it is painted.
-      if(!photos)extras=[...ground(),trails()];
-      for(const l of extras.slice(0,-1)){l.options.pane='season';l.addTo(map);}
-      layer=L.tileLayer(snowTiles(key),{pane:'season',darkable:false,minZoom:SNOW_ZOOM[0],maxNativeZoom:SNOW_ZOOM[1],maxZoom:19,attribution:SNOW_CREDIT}).addTo(map);
-      extras.at(-1)?.addTo(map);
+      layer=L.tileLayer(snowTiles(key,false,on),{pane:kind==='map'?'season-ground':'season',darkable:false,minZoom:SNOW_ZOOM[0],maxNativeZoom:SNOW_ZOOM[1],maxZoom:19,attribution:SNOW_CREDIT}).addTo(map);
     }else if(key){layer=L.tileLayer(tilesFor(key),{pane:'season',minZoom:8,maxNativeZoom:14,maxZoom:19,opacity:0,className:'season-tiles',attribution:'Sentinel-2: Copernicus (ESA) via Microsoft Planetary Computer'}).addTo(map);
       requestAnimationFrame(()=>layer?.setOpacity(1));}
-    if(old){old.setOpacity(0);setTimeout(()=>{old.remove();for(const l of had)l.remove();},320);}
+    if(old){old.setOpacity(0);setTimeout(()=>old.remove(),320);}
     if(!same)tools()?.setSeason?.(!key?null:w.kind==='season'?{snow:key}:{tiles:tilesFor(key)});
   }
   buttons.forEach((b,i)=>{b.onclick=()=>{mode=b.dataset.season;try{localStorage.setItem(KEY,mode);}catch{}refresh();};

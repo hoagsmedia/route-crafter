@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {PNG} from 'pngjs';
 import {SnowTiles,lookURL,lookSearch,choosePasses} from '../lib/snow.mjs';
-import {within,indexFor,weigh,summary,snowTiles} from '../public/snow.js';
+import {within,indexFor,weigh,summary,snowTiles,snowOn,SNOW_ON} from '../public/snow.js';
 import {snowSeen,yearSnow,combineYears,shrink,cutBlock} from '../lib/snow-worker.mjs';
 
 const now=()=>Date.parse('2026-12-23T12:00:00Z'),KEY='season-2025-12-16';
@@ -44,14 +44,23 @@ test('a year is averaged over its days, so ground seen by more passes than its n
   assert.ok(combineYears([{cover:Float32Array.of(.1),index:Float32Array.of(0)}],1)[0]===0);// a dusting on a few days is not usual
 });
 
-test('passes are spread over the window, clearest first, and every part of the block is looked at',()=>{
-  const range=['2023-10-17','2023-11-16'],box=(w,e)=>({type:'Polygon',coordinates:[[[w,40],[e,40],[e,50],[w,50],[w,40]]]}),points=[[-121.9,46],[-121.1,46]];
-  const picked=(...scenes)=>choosePasses(scenes,range,points).map(p=>p.day.slice(5)+'/'+p.orbit);
-  // The two scenes of one pass never part, whichever is clearer: that is what drew straight edges.
-  assert.deepEqual(picked(scene('2023-10-19',13,1,box(-123,-121.5)),scene('2023-10-19',13,0,box(-121.6,-120)),scene('2023-10-21',56,3)),['10-19/13']);
-  assert.deepEqual(picked(scene('2023-10-19'),scene('2023-10-20',56,20),scene('2023-10-29',13,40),scene('2023-11-13',13,61)),['10-19/13','10-29/13']);// one a part; too cloudy is left out
-  assert.deepEqual(picked(scene('2023-10-19',13,0,box(-123,-121.5)),scene('2023-10-20',56,30)),['10-19/13','10-20/56']);// half covered: the other half has its own pass
+test('passes are chosen for a whole region: spread over the window, each orbit its least cloudy',()=>{
+  const range=['2023-10-17','2023-11-16'],picked=(...scenes)=>choosePasses(scenes,range).map(p=>p.day.slice(5)+'/'+p.orbit);
+  // The scenes of one pass never part, whichever is clearer, and the pass is judged by all of them.
+  assert.deepEqual(picked(scene('2023-10-18',13,0),scene('2023-10-18',13,80),scene('2023-10-19',13,30)),['10-19/13']);
+  assert.deepEqual(picked(scene('2023-10-19'),scene('2023-10-20',56,20),scene('2023-10-29',13,40),scene('2023-11-13',13,86)),['10-19/13','10-20/56','10-29/13']);// one a part and orbit; hopelessly cloudy is left out
   assert.deepEqual(picked(),[]);
+});
+
+test('neighbouring blocks look at the same passes, and a region is listed once a year',async()=>{
+  const box=(w,e)=>({type:'Polygon',coordinates:[[[w,30],[e,30],[e,50],[w,50],[w,30]]]}),asked=[];
+  const s=new SnowTiles(new DatabaseSync(':memory:'),{now,minFree:0,fetcher:async(url,o)=>{asked.push(JSON.parse(o.body).bbox);
+    // West of -119.53 one scene is clearer on the 11th, east of it another on the 12th: block by block they would differ.
+    return Response.json({features:[scene('2023-12-11',70,5,box(-123,-119.53)),scene('2023-12-11',70,30,box(-119.6,-117)),scene('2023-12-12',70,30,box(-123,-119.53)),scene('2023-12-12',70,10,box(-119.6,-117)),scene('2023-12-11',113,0,box(-125,-120))]});}});
+  const at=async(z,x,y)=>(await s.passes(['2023-12-01','2023-12-31'],z,x,y)).map(p=>p.day.slice(8)+'/'+p.orbit);
+  const [west,east]=await Promise.all([at(9,85,197),at(9,86,197)]);
+  assert.deepEqual(east,['11/70']);assert.deepEqual(west,['11/70','11/113']);// the same pass on both sides, plus one that saw only the west
+  assert.deepEqual(await at(11,344,791),east);assert.equal(asked.length,1);
 });
 
 test('blocks are cut into tiles that overlap, and shrink without counting unseen ground as bare',()=>{
@@ -114,4 +123,6 @@ test('map tiles find their snow map and heights, and unseen ground stays apart f
   const cells=summary(weigh(d));assert.equal(d[1],255);assert.equal(d[(200*260+3)*4],0);
   assert.equal(cells[0],1);assert.equal(cells[15],0);assert.equal(cells[240],2);assert.equal(cells[255],2);
   assert.equal(snowTiles('season-2025-12-16',true),'rcsnow://season-2025-12-16/1/{z}/{x}/{y}');
+  assert.equal(snowOn('photo',true),'photo');assert.equal(snowTiles('season-2025-12-16',false,snowOn('map',true)),'rcsnow://season-2025-12-16/4/{z}/{x}/{y}');// drawn maps: their own look, light and dark
+  assert.ok(SNOW_ON.length*2<=10);// one digit
 });

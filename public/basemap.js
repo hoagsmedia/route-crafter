@@ -165,6 +165,8 @@ export function vectorBasemap(kind,{gl,dem='shade',dark=false,outline=null}){
   const ground=kind==='terrain'?terrainFills:fills,water=l=>l['source-layer']==='water'||l.id.startsWith('water');
   const base=[...ground.filter(l=>!water(l)),...relief,...ground.filter(water)];
   return {
+    // How many of the layers are ground: snow lies on these, under the water, contours, roads and names (season.js).
+    ground:base.filter(l=>!water(l)).length,
     sources:{protomaps:{type:'vector',tiles:[`${ORIGIN}/api/basemap/{z}/{x}/{y}.mvt`],maxzoom:15,attribution:'<a href="https://openstreetmap.org/copyright">© OpenStreetMap</a> · <a href="https://protomaps.com">Protomaps</a>'},
       contours:{type:'vector',tiles:[c.tiles],maxzoom:16},...trails.sources},
     // Trail lines over the roads; trail names above the other labels.

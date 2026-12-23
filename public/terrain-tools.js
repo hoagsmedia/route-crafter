@@ -11,7 +11,7 @@ import {chevron,parkingImage} from './lmap.js';
 // Routes saved without editable anchors (imports, older routes) get them the same way the 2D map does.
 import {displayedRouting,legSelection,metres,routeStrokeWidth} from './route-edit.js';
 import {imageData,pixelHeight as height} from './dem.js';
-import {installSnow,snowTiles,SNOW_ZOOM,SNOW_CREDIT} from './snow.js';
+import {installSnow,snowTiles,snowOn,SNOW_ZOOM,SNOW_CREDIT} from './snow.js';
 const TOPO='https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}',SATELLITE='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 // Hybrid's topo share (0–1), set by the Layers menu slider; the same blend is used in 3D.
 // A blue sky fading to a hazy horizon; distant ridges fade into the same haze instead of ending at a hard edge.
@@ -128,7 +128,7 @@ export class TerrainTools {
     // On the raster maps the trail layer shows over the photos only (the paper maps have their trails printed in).
     if(!this.isVector(base))for(const l of scene.getStyle()?.layers||[])if(l.id.startsWith('rc-'))scene.setLayoutProperty(l.id,'visibility',satellite?'visible':'none');
     // Paper maps follow the dark appearance; photos never do.
-    if(scene.getLayer('base')){const dark=document.body.classList.contains('dark')&&!satellite;for(const [k,v] of Object.entries(dark?{'raster-brightness-min':.9,'raster-brightness-max':.07,'raster-hue-rotate':180,'raster-saturation':-.25}:{'raster-brightness-min':0,'raster-brightness-max':1,'raster-hue-rotate':0,'raster-saturation':0}))for(const id of ['base-coarse','base'])if(scene.getLayer(id))scene.setPaintProperty(id,k,v);}scene.getLayer('naip')&&scene.setLayoutProperty('naip','visibility',visible(base==='satellite'||base==='hybrid'));scene.getLayer('mapbox')&&scene.setLayoutProperty('mapbox','visibility',visible(base==='mapbox'));scene.getSource('coarse')?.setTiles?.([satellite?SATELLITE:TOPO]);if(satellite&&!isImagery(was))this.view3D.holdTrails?.();const src=this.view3D.scene.getSource('base');src?.setTiles?.([satellite?SATELLITE:TOPO]);if(src)src.maxzoom=satellite?19:16;this.view3D.scene.getLayer('hillshade')&&this.view3D.scene.setPaintProperty('hillshade','hillshade-exaggeration',satellite?.12:.35);scene.setLayoutProperty('topo-overlay','visibility',visible(base==='hybrid'));scene.setPaintProperty('topo-overlay','raster-opacity',base==='hybrid'?hybridBlend():0);document.querySelector('#map3d')?.setAttribute('data-base',base);this.view3D.remember?.();}
+    if(scene.getLayer('base')){const dark=document.body.classList.contains('dark')&&!satellite;for(const [k,v] of Object.entries(dark?{'raster-brightness-min':.9,'raster-brightness-max':.07,'raster-hue-rotate':180,'raster-saturation':-.25}:{'raster-brightness-min':0,'raster-brightness-max':1,'raster-hue-rotate':0,'raster-saturation':0}))for(const id of ['base-coarse','base'])if(scene.getLayer(id))scene.setPaintProperty(id,k,v);}scene.getLayer('naip')&&scene.setLayoutProperty('naip','visibility',visible(base==='satellite'||base==='hybrid'));scene.getLayer('mapbox')&&scene.setLayoutProperty('mapbox','visibility',visible(base==='mapbox'));scene.getSource('coarse')?.setTiles?.([satellite?SATELLITE:TOPO]);if(satellite&&!isImagery(was))this.view3D.holdTrails?.();const src=this.view3D.scene.getSource('base');src?.setTiles?.([satellite?SATELLITE:TOPO]);if(src)src.maxzoom=satellite?19:16;this.view3D.scene.getLayer('hillshade')&&this.view3D.scene.setPaintProperty('hillshade','hillshade-exaggeration',satellite?.12:.35);scene.setLayoutProperty('topo-overlay','visibility',visible(base==='hybrid'));scene.setPaintProperty('topo-overlay','raster-opacity',base==='hybrid'?hybridBlend():0);document.querySelector('#map3d')?.setAttribute('data-base',base);this.view3D.remember?.();this.applySeason();}
   async toggle3D(base=this.base3D||'topo'){
     if(this.view3D)return this.exit3D();
     const flat=document.getElementById('map');
@@ -604,25 +604,25 @@ export class TerrainTools {
   setOverlay(group,o){(this.overlays??=new Map()).set(group,o);if(this.view3D?.loaded)this.view3D.drawOverlay(group);}
   setHistory(o){this.history=o;if(this.view3D?.loaded)this.view3D.drawHistory();}
   /** What lies over the base map for the chosen imagery date, under the route: {tiles} (a tile URL: Recent), {snow} (a
-   *  Hike Season window: the sharp aerial photos with the usual snow painted on, snow.js), or null for the base alone.
+   *  Hike Season window: the usual snow, painted on the photos or the map, snow.js), or null for the base alone.
    *  It fades over 300 ms either way, so the place stays in view while the imagery changes. */
   setSeason(o){if(JSON.stringify(o)===JSON.stringify(this.season??null))return;this.season=o;this.applySeason();}
   /** The sun slider is on: snow is drawn without light of its own, for the slider's sun to light. */
-  setSunlit(on){if(!!this.sunlit===on)return;this.sunlit=on;const source=this.season?.snow&&this.view3D?.loaded&&this.view3D.scene.getSource('season');source?.setTiles?.([snowTiles(this.season.snow,on)]);}
+  setSunlit(on){if(!!this.sunlit===on)return;this.sunlit=on;const source=this.season?.snow&&this.view3D?.loaded&&this.view3D.scene.getSource('season');source?.setTiles?.([snowTiles(this.season.snow,on,this.snowGround())]);}
+  snowGround(){return snowOn(isImagery(this.base3D)?'photo':this.isVector(this.base3D)?'map':'paper',document.body.classList.contains('dark'));}
   applySeason(fresh=false){const scene=this.view3D?.loaded&&this.view3D.scene;if(!scene)return;
-    const ids=['season-ground','season-photo','season'],here=()=>ids.filter(id=>scene.getLayer(id)),kind=JSON.stringify(this.season??null);
+    const ids=['season'],here=()=>ids.filter(id=>scene.getLayer(id)),kind=JSON.stringify([this.season??null,this.season?.snow&&this.snowGround()]);
     const gone=()=>{for(const id of ids){if(scene.getLayer(id))scene.removeLayer(id);if(scene.getSource(id))scene.removeSource(id);}};
     clearTimeout(this.seasonFade);if(fresh)this.seasonKind=null;
     if(!this.season){if(here().length){for(const id of here())scene.setPaintProperty(id,'raster-opacity',0);this.seasonFade=setTimeout(gone,320);}this.seasonKind=null;return;}
     if(this.seasonKind===kind&&here().length){for(const id of here())scene.setPaintProperty(id,'raster-opacity',1);return;}
     gone();this.seasonKind=kind;
     // Over the base map's ground and under its lines, labels and the route; on the raster maps, under the topo blend.
-    const layers=scene.getStyle().layers,before=this.isVector(this.base3D)?layers.find(l=>l.type==='line'||l.type==='symbol'||l.type==='custom')?.id:'topo-overlay';
+    // Snow on a vector map goes under its lakes too.
+    const layers=scene.getStyle().layers,before=this.isVector(this.base3D)?layers.find(l=>this.season.snow&&l['source-layer']==='water'||l.type==='line'||l.type==='symbol'||l.type==='custom')?.id:'topo-overlay';
     const add=(id,source)=>{scene.addSource(id,{type:'raster',tileSize:256,...source});scene.addLayer({id,type:'raster',source:id,paint:{'raster-opacity':0,'raster-opacity-transition':{duration:300},'raster-fade-duration':200,'raster-resampling':'linear'}},before);};
     if(this.season.snow){
-      // The photos first: sharp at once, the snow lands on them as it is painted. Photo bases already show them.
-      if(!isImagery(this.base3D)){add('season-ground',{tiles:[SATELLITE],maxzoom:19,attribution:'© Esri, Maxar, Earthstar Geographics'});add('season-photo',NAIP);}
-      installSnow(this.view3D.gl);add('season',{tiles:[snowTiles(this.season.snow,!!this.sunlit)],minzoom:SNOW_ZOOM[0],maxzoom:SNOW_ZOOM[1],attribution:SNOW_CREDIT});
+      installSnow(this.view3D.gl);add('season',{tiles:[snowTiles(this.season.snow,!!this.sunlit,this.snowGround())],minzoom:SNOW_ZOOM[0],maxzoom:SNOW_ZOOM[1],attribution:SNOW_CREDIT});
     }else add('season',{tiles:[this.season.tiles],minzoom:8,maxzoom:14,attribution:'Sentinel-2: Copernicus (ESA) via Microsoft Planetary Computer'});
     requestAnimationFrame(()=>{for(const id of here())scene.setPaintProperty(id,'raster-opacity',1);});}
   /** Asks again for snow tiles that failed. */

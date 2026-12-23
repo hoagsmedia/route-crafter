@@ -220,7 +220,7 @@ class StyleLayers extends Layer{
   constructor(build,{z=PANES.basemap}={}){super();this._build=build;this._z=z;this._ids=[];this._sources=[];}
   async _onAdd(map){this._map=map;const token=this._token={};const spec=await this._build(map._ml);if(this._token!==token||this._map!==map)return;
     for(const [id,src] of Object.entries(spec.sources))if(!map._ml.getSource(id)){map._ml.addSource(id,src);this._sources.push(id);}
-    for(const l of spec.layers){const id='bm-'+l.id;map._addStyleLayer({...l,id},this._z);this._ids.push(id);}
+    for(const [i,l] of spec.layers.entries()){const id='bm-'+l.id;map._addStyleLayer({...l,id},i<(spec.ground??0)?this._z:this._z+(spec.ground?.5:0));this._ids.push(id);}
     // Others may draw copies of these layers (the bridges over a route, see crossings.js): tell them it is ready.
     window.dispatchEvent(new CustomEvent('basemaplayers'));}
   // Any other layer still drawing from these sources goes with them (a source in use cannot be removed).
@@ -345,6 +345,8 @@ class LMap extends Evented{
   // As in Leaflet, a click on a shape is also a map click unless the shape sets bubblingMouseEvents:false.
   // `type`: only shapes listening for that event (a right-click elsewhere on the map keeps the map's own menu).
   _consumed(e,type){const ids=[...this._hits.entries()].filter(([p])=>type?p._ev?.[type]?.length:p.options.bubblingMouseEvents===false).flatMap(([,v])=>v).filter(id=>this._ml.getLayer(id));return ids.length>0&&this._ml.queryRenderedFeatures(e.point,{layers:ids}).length>0;}
+  /** The drawing order just above a vector basemap's ground (its first `ground` layers) and below the rest of it. */
+  get groundZ(){return PANES.basemap+.25;}
   createPane(name){return this._panes[name]??={style:{zIndex:'',pointerEvents:''}};}
   getPane(name){return this._panes[name]||(PANES[name]?{style:{zIndex:String(PANES[name])}}:undefined);}
   getContainer(){return this._container;}

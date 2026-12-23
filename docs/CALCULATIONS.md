@@ -53,7 +53,7 @@ The planner integrates a calibrated Tobler curve over the profile. Default km/h 
 
 ## Usual snow (Hike Season)
 
-Hike Season answers one question: around this date, where does snow usually lie? Your server works that out from satellite measurements. Your browser then paints it onto the aerial photo. The code is in `lib/snow.mjs`, `lib/snow-worker.mjs` and `public/snow.js`.
+Hike Season answers one question: around this date, where does snow usually lie? Your server works that out from satellite measurements. Your browser then paints it onto the map you have chosen: on the aerial photos, or on Topo, Terrain and Street. The code is in `lib/snow.mjs`, `lib/snow-worker.mjs` and `public/snow.js`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="diagrams/snow-dark.svg">
@@ -63,7 +63,7 @@ Hike Season answers one question: around this date, where does snow usually lie?
 ### How snow is determined
 
 1. **Dates.** The hike date moves to the nearest 1st or 16th, so nearby dates share one cached map. The window runs 15 days either side, in the three most recent years for which it has fully passed. A route without a start date uses today.
-2. **Passes.** Sentinel-2 passes over the same ground every few days. The server lists the passes in Microsoft Planetary Computer's archive, cuts each year's window into five parts, and in each part takes the least cloudy pass over every corner of the area, leaving out scenes with more than 60% cloud. Each pass is fetched on its own. One stitched image of a year's clearest scenes would put different weeks side by side, and new snow would then end in a straight line.
+2. **Passes.** Sentinel-2 passes over the same ground every few days. The server lists the passes in Microsoft Planetary Computer's archive, cuts each year's window into five parts, and in each part takes every orbit's least cloudy pass, leaving out passes with more than 85% cloud. The choice is made for a whole region of about 250 km, so that neighbouring areas look at the same days. Each pass is fetched on its own. One stitched image of a year's clearest scenes would put different weeks side by side, and new snow would then end in a straight line.
 3. **What cannot be judged.** Pixels that the satellite product classes as cloud, cloud shadow, thin cirrus, saturated or missing are left out. So is deep mountain shade with a snow-like signal, where snow and rock are both dark. Left out means unknown, never bare. Dark water counts as no snow.
 4. **Snow index.** Snow is bright in green light and dark in short-wave infrared: `NDSI = (B03 − B11) / (B03 + B11)`. On open ground, cover rises smoothly from none at 0.08 to full at 0.50.
 5. **Trees.** A canopy hides part of the snow and weakens the signal. The plant index `NDVI = (B08 − B04) / (B08 + B04)` moves the thresholds as it rises from 0.2 to 0.5, down to −0.02 and 0.32 in dense forest. The idea follows Klein et al. (1998); the numbers are this app's own.
@@ -74,7 +74,7 @@ The infrared band sees 20 m patches, so the finest snow map is zoom 13. A tile w
 
 ### How it is painted
 
-The browser draws each tile from three images: the snow map, the aerial photo and the elevation tile.
+On aerial photos (Satellite and Hybrid), the browser draws each tile from three images: the snow map, the aerial photo and the elevation tile.
 
 1. **Smooth.** The snow map is smoothed between its pixels, so 20 m squares do not show.
 2. **Trees.** Spots in the photo that are dark, greenish and darker than their surroundings are treated as trees and stay mostly uncovered. The ground between them gets a little more snow, because the satellite averaged the treetops in.
@@ -83,9 +83,15 @@ The browser draws each tile from three images: the snow map, the aerial photo an
 5. **Light.** The snow is tinted for a midday sun from the south, blue-white on shaded faces. With the sun slider on, that tint is left out and the slider lights the snow and casts the shadows.
 6. **Unknown ground.** Areas never seen clearly get faint stripes instead of snow or bare ground.
 
+Topo, Terrain and Street have no photo to show trees, so the same snow map is drawn more simply:
+
+1. **One calm layer.** Ground counts as snowy from about a third of full cover, with a slightly ragged edge, and steep cliffs get less. Trees are not picked out.
+2. **Ice colours.** The snow is white in the light and pale blue in the shade, so it shows on pale paper. Dark mode uses a dimmer blue-grey.
+3. **Under the map's lines.** On the vector Topo and Terrain maps it lies over the ground colours and under water, contours, trails and names. Street, and the USGS maps used without the basemap service, are pictures with their lines printed in, so there the snow is see-through.
+
 ### Limits
 
-It shows typical cover, not depth, current conditions or a forecast. It has not been compared with ground reports. It underestimates snow under dense forest. Early and late in the season, thin or patchy snow can mean that it lay there on only part of the days. Check current conditions with the land manager before you go.
+It shows typical cover, not depth, current conditions or a forecast. It has not been compared with ground reports. Passes are chosen region by region, so a faint edge can still show where two regions meet. It underestimates snow under dense forest. Early and late in the season, thin or patchy snow can mean that it lay there on only part of the days. Check current conditions with the land manager before you go.
 
 ## Display precision
 

@@ -2,12 +2,18 @@
 // (lib/snow.mjs: 20 m satellite snow bands, the middle of three years). How it lies comes from the photo and the ground:
 // trees and cliffs show through, and thin snow leaves the sunny, exposed ground first. Each map tile is one draw of a
 // small WebGL program on the device, from three images the map mostly has already, so tiles take a millisecond or two and
-// the server draws nothing. Offered to MapLibre as rcsnow://<window>/<flat>/z/x/y, in 2D and 3D alike.
+// the server draws nothing. On a drawn map (Topo, Terrain, Street) there is no photo: the snow is a pale, shaded layer for
+// the map's lines and names to lie on. Offered to MapLibre as rcsnow://<window>/<style>/z/x/y, in 2D and 3D alike.
 import {terrainTileUrl} from './dem.js';
 export const SNOW_ZOOM=[9,17],SNOW_CREDIT='Snow: Sentinel-2, Copernicus (ESA) via Microsoft Planetary Computer';
 const INDEX=[9,13],DEM_MAX=14,GUTTER=2,INDEX_SIZE=256+2*GUTTER,KEPT=64;
 const ESRI=(z,x,y)=>`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
-export const snowTiles=(key,flat=false)=>`rcsnow://${key}/${flat?1:0}/{z}/{x}/{y}`;
+/** What the snow lies on: aerial photos, the vector maps (it goes under their lines) or paper map tiles (lines printed in,
+ *  so they must show through it). */
+export const SNOW_ON=['photo','map','map-dark','paper','paper-dark'];
+export const snowOn=(kind,dark)=>kind==='photo'?kind:dark?kind+'-dark':kind;
+/** `flat`: without light of its own, for the sun slider. */
+export const snowTiles=(key,flat=false,on='photo')=>`rcsnow://${key}/${Math.max(0,SNOW_ON.indexOf(on))*2+(flat?1:0)}/{z}/{x}/{y}`;
 /** The coarser tile that covers z/x/y at zoom `at` or lower: its address, and where z/x/y lies in it (offset, size 0–1). */
 export function within(z,x,y,at){const d=Math.max(0,z-at),k=2**d;return {z:z-d,x:x>>d,y:y>>d,ox:(x%k)/k,oy:(y%k)/k,size:1/k};}
 /** The snow map tile for a map tile: one zoom coarser (its band is 20 m), between the zooms the server has. */
@@ -30,6 +36,7 @@ in vec2 uv;
 uniform sampler2D photo,index,dem;
 uniform vec3 inIndex,inDem;   // where this tile lies in them: offset, size
 uniform float mpp,demMpp,flatLight,known;
+uniform vec3 onMap;           // drawn map: 1 if it is one, 1 if it is dark, how solid the snow is
 uniform vec2 origin;          // tile corner in metres, wrapped, for noise that runs on across tiles
 out vec4 color;
 float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
@@ -58,9 +65,20 @@ void main(){
   vec2 m=origin+uv*256.*mpp;
   // Ground never seen clearly: faint stripes, not bare and not white.
   float stripe=smoothstep(.35,.5,abs(fract((gl_FragCoord.x+gl_FragCoord.y)/16.)-.5)*2.);
-  vec4 unknown=vec4(vec3(.93),1.)*.22*stripe*(1.-seen);
+  vec4 unknown=vec4(mix(vec3(.93),mix(vec3(.38,.46,.56),vec3(.7,.77,.85),onMap.y),onMap.x),1.)*.22*stripe*(1.-seen);
   float c=s.r/max(s.g,.02),deep=smoothstep(.82,.94,s.b/max(s.g,.02)*2.-1.);
   if(c*seen<.004){color=unknown;return;}
+  vec2 q=(inDem.xy+uv*inDem.z)*256.;
+  vec2 g=vec2(height(q+vec2(1,0))-height(q-vec2(1,0)),height(q+vec2(0,1))-height(q-vec2(0,1)))/(2.*demMpp);
+  float n=1./sqrt(dot(g,g)+1.),slope=degrees(acos(clamp(n,0.,1.)));
+  float rough=.6*noise(m/34.)+.4*noise(m/11.);
+  vec3 toSun=vec3(.2,.76,.62);float face=clamp(dot(vec3(-g,1.)*n,toSun),0.,1.)/toSun.z;
+  if(onMap.x>.5){
+    // On a drawn map: one calm layer with a clear edge, blue in the shade so that white shows on pale paper.
+    float lies=smoothstep(.22,.5,c+(rough-.5)*.16*fall(8.,30.,mpp))*(1.-.45*smoothstep(48.,66.,slope))*seen,lit=mix(smoothstep(.35,1.15,face),.8,flatLight);
+    vec3 ice=mix(mix(vec3(.66,.77,.92),vec3(.97,.985,1.),lit),mix(vec3(.36,.45,.56),vec3(.72,.8,.88),lit),onMap.y);
+    lies*=onMap.z;color=vec4(ice*lies,lies)+unknown*(1.-lies);return;
+  }
   float wide=clamp(log2(12./mpp),0.,5.),reach=exp2(wide)/512.;
   vec3 p=texture(photo,uv).rgb,around3=(textureLod(photo,uv+vec2(-reach),wide).rgb+textureLod(photo,uv+vec2(reach),wide).rgb+textureLod(photo,uv+vec2(reach,-reach),wide).rgb+textureLod(photo,uv+vec2(-reach,reach),wide).rgb)*.25;
   float around=lum(around3),l=lum(p);
@@ -68,16 +86,12 @@ void main(){
   tree=smoothstep(.3,.62,tree);// a tree or not: grass and shrubs lie under the snow, more so when it is deep
   // The satellite saw treetops too: between them the ground holds more than the average says.
   c=clamp(c/(1.-.55*fall(.16,.36,around)),0.,1.);
-  vec2 q=(inDem.xy+uv*inDem.z)*256.;
-  vec2 g=vec2(height(q+vec2(1,0))-height(q-vec2(1,0)),height(q+vec2(0,1))-height(q-vec2(0,1)))/(2.*demMpp);
-  float n=1./sqrt(dot(g,g)+1.),slope=degrees(acos(clamp(n,0.,1.)));
   float south=clamp(-g.y*n*1.4,-1.,1.);
   // What melts out first: sunny slopes, and a natural scatter. Seen from far away, thin snow is simply paler.
-  float rough=.6*noise(m/34.)+.4*noise(m/11.),first=clamp(.42+.2*south+(rough-.5)*.9,.02,.98);
+  float first=clamp(.42+.2*south+(rough-.5)*.9,.02,.98);
   float soft=mix(.09,.55,smoothstep(5.,32.,mpp)),t=c*(1.+2.*soft)-soft;
   float snow=smoothstep(first-soft,first+soft,t)*(1.-.94*tree)*(1.-.8*smoothstep(45.,64.,slope))*seen;
   // Its colour: with the sun slider on, plain snow for that light to fall on; otherwise a mild midday sun from the south.
-  vec3 toSun=vec3(.2,.76,.62);float face=clamp(dot(vec3(-g,1.)*n,toSun),0.,1.)/toSun.z;
   float bright=clamp(.52+.42*face,0.,1.02);
   vec3 tint=mix(vec3(.74,.82,.95),vec3(1.,.985,.955),smoothstep(.55,1.,bright))*(.3+.68*bright);
   tint=mix(tint,vec3(.93,.945,.97),flatLight)+clamp(l-around,-.12,.12)*.35;
@@ -92,7 +106,7 @@ function paintSurface(){
   const program=gl.createProgram();
   for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);gl.attachShader(program,s);gl.deleteShader(s);}
   gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program)||'Snow shader');
-  const at=Object.fromEntries(['photo','index','dem','inIndex','inDem','mpp','demMpp','flatLight','known','origin'].map(n=>[n,gl.getUniformLocation(program,n)]));
+  const at=Object.fromEntries(['photo','index','dem','inIndex','inDem','mpp','demMpp','flatLight','known','onMap','origin'].map(n=>[n,gl.getUniformLocation(program,n)]));
   gl.useProgram(program);gl.bindVertexArray(gl.createVertexArray());gl.viewport(0,0,256,256);gl.disable(gl.BLEND);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
   const textures=['photo','index','dem'].map((name,i)=>{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,t);gl.uniform1i(at[name],i);
@@ -100,7 +114,8 @@ function paintSurface(){
   return painter={canvas,gl,at,textures,held:[null,null]};
 }
 /** One tile, painted: an ImageBitmap (or, before iOS 16.4, one made from a page canvas). */
-function paint({photo,index,dem,z,y,x,flat,inIndex,inDem}){
+const SOLID={map:.94,'map-dark':.62,paper:.62,'paper-dark':.5};
+function paint({photo,index,dem,z,y,x,flat,on,inIndex,inDem}){
   const p=paintSurface(),{gl,at,held}=p,mpp=40075016.7/Math.cosh(Math.PI*(1-2*(y+.5)/2**z))/(256*2**z);
   const put=(i,image)=>{gl.activeTexture(gl.TEXTURE0+i);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,image);};
   if(photo){put(0,photo);gl.generateMipmap(gl.TEXTURE_2D);}
@@ -109,6 +124,7 @@ function paint({photo,index,dem,z,y,x,flat,inIndex,inDem}){
   if(dem&&held[1]!==dem){put(2,dem);held[1]=dem;}
   gl.uniform3f(at.inIndex,inIndex.ox,inIndex.oy,inIndex.size);gl.uniform3f(at.inDem,inDem.ox,inDem.oy,inDem.size);
   gl.uniform1f(at.mpp,mpp);gl.uniform1f(at.demMpp,mpp*2**(z-inDem.z));gl.uniform1f(at.flatLight,flat?1:0);gl.uniform1f(at.known,index?1:0);
+  gl.uniform3f(at.onMap,SOLID[on]?1:0,on.endsWith('-dark')?1:0,SOLID[on]||1);
   // Metres from a corner that nearby tiles share (kept small: 32-bit positions).
   const wide=2**Math.max(0,z-9);gl.uniform2f(at.origin,(x%wide)*256*mpp,(y%wide)*256*mpp);
   gl.drawArrays(gl.TRIANGLES,0,3);
@@ -132,7 +148,7 @@ function next(){while(asking<room()){const i=queue.findLastIndex(q=>!making.has(
   asking++;making.add(block);go().then(done,fail).finally(()=>{asking--;making.delete(block);next();});}}
 const inTurn=(tile,go)=>new Promise((done,fail)=>{queue.push({go,done,fail,block:blockOf(tile)});next();});
 const snowMap=(key,i)=>shared(`snow/${key}/${i.z}/${i.x}/${i.y}`,async()=>{
-  const bitmap=await inTurn(i,()=>fetchImage(`/api/snow-tile/${key}/${i.z}/${i.x}/${i.y}.png?v=2`));if(!bitmap){looked.set(`${key}/${i.z}/${i.x}/${i.y}`,new Uint8Array(256).fill(2));return null;}
+  const bitmap=await inTurn(i,()=>fetchImage(`/api/snow-tile/${key}/${i.z}/${i.x}/${i.y}.png?v=3`));if(!bitmap){looked.set(`${key}/${i.z}/${i.x}/${i.y}`,new Uint8Array(256).fill(2));return null;}
   const c=typeof OffscreenCanvas==='function'?new OffscreenCanvas(INDEX_SIZE,INDEX_SIZE):Object.assign(document.createElement('canvas'),{width:INDEX_SIZE,height:INDEX_SIZE}),ctx=c.getContext('2d',{willReadFrequently:true});
   ctx.drawImage(bitmap,0,0);bitmap.close?.();const image=ctx.getImageData(0,0,INDEX_SIZE,INDEX_SIZE),at=`${key}/${i.z}/${i.x}/${i.y}`;
   looked.delete(at);looked.set(at,summary(weigh(image.data)));if(looked.size>400)looked.delete(looked.keys().next().value);return {image};});
@@ -167,15 +183,15 @@ export function installSnow(maplibre){
   // MapLibre loads 16 images at a time by default; snow being made would hold those places up for the photos.
   maplibre.setMaxParallelImageRequests?.(64);
   maplibre.addProtocol('rcsnow',async({url},control)=>{
-    const [,key,flat,z,x,y]=url.match(/^rcsnow:\/\/([^/]+)\/([01])\/(\d+)\/(\d+)\/(\d+)$/).map((v,i)=>i>1?Number(v):v),signal=control?.signal;
+    const [,key,style,z,x,y]=url.match(/^rcsnow:\/\/([^/]+)\/(\d)\/(\d+)\/(\d+)\/(\d+)$/).map((v,i)=>i>1?Number(v):v),signal=control?.signal,flat=style&1,on=SNOW_ON[style>>1];
     const inIndex=indexFor(z,x,y),inDem=within(z,x,y,DEM_MAX),mine=()=>status.key===key;
     if(mine()){status.loading++;tell();}
     try{
       const left=new Promise((_,no)=>signal?.addEventListener('abort',()=>no(new DOMException('Not needed any more.','AbortError')),{once:true}));
-      const [index,photo,dem]=await Promise.race([left,Promise.all([snowMap(key,inIndex),photoOf(z,x,y,signal),heights(inDem)])]);
+      const [index,photo,dem]=await Promise.race([left,Promise.all([snowMap(key,inIndex),on==='photo'?photoOf(z,x,y,signal):null,heights(inDem)])]);
       signal?.throwIfAborted?.();
-      if(!photo||!dem)throw Error('The ground under the snow did not load.');
-      const data=await paint({photo,index,dem,z,x,y,flat,inIndex,inDem});photo.close?.();
+      if(on==='photo'&&!photo||!dem)throw Error('The ground under the snow did not load.');
+      const data=await paint({photo,index,dem,z,x,y,flat,on,inIndex,inDem});photo?.close?.();
       return {data};
     }catch(e){
       // Never shown as "no snow": the photo stays plain, the badge says so, and it is tried again (season.js).

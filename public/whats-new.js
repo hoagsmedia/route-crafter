@@ -2,7 +2,8 @@
 // was new that day (from the project's history; internal work such as reviews, tests and deploy tooling is left out).
 export const HISTORY=[
   {date:'2026-12-23',title:'Real snow, and a sun you can move',items:[
-    'Map layers › Hike Season now shows sharp aerial photos with the snow that usually lies there around your hike date, from the last three years. Trees, cliffs and lakes show through.',
+    'Map layers › Hike Season now shows the snow that usually lies there around your hike date, from the last three years, painted on sharp aerial photos. Trees, cliffs and lakes show through.',
+    'Hike Season works on Topo, Terrain and Street too: the snow is drawn on the map itself, under its contours, trails and names.',
     'In 3D, the sun button opens a slider: drag through the day and the light, sky and mountain shadows follow, for your hike’s own date and place.',
     'See when the sun reaches a camp or a climb drops into shade. Shadows come from the elevation of every ridge around you.']},
   {date:'2026-12-20',title:'Hike Season imagery and a calmer 3D route',items:[

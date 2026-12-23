@@ -68,14 +68,14 @@ function naipLayer(){return L.tileLayer('/api/imagery-tile/{z}/{x}/{y}.webp',{da
 function mapboxLayer(token){return L.tileLayer(`https://api.mapbox.com/styles/v1/mapbox/satellite-v9/tiles/512/{z}/{x}/{y}{r}?access_token=${encodeURIComponent(token)}`,{darkable:false,tileSize:512,zoomOffset:-1,maxZoom:20,attribution:'© <a href="https://www.mapbox.com/about/maps/">Mapbox</a> © <a href="https://www.maxar.com/">Maxar</a> <a href="https://www.mapbox.com/map-feedback/">Improve this map</a>'});}
 // Topo and Terrain: vector basemaps from the server (OpenStreetMap tiles, lidar relief and contours) once the server
 // says they are available; until then, and on servers without them, the USGS raster maps.
-let vectorBasemaps=false;const vectorKey='route-crafter-vector-basemap';
+let seasonImagery=null,vectorBasemaps=false;const vectorKey='route-crafter-vector-basemap';
 const vectorLayer=kind=>L.styleLayers(async()=>{const {vectorBasemap,trailOutline}=await import('/basemap.js'),outline=await trailOutline(),v=vectorBasemap(kind,{gl:L.gl,dem:'relief-dem',outline,dark:document.body.classList.contains('dark')});
-  return {sources:{'relief-dem':{type:'raster-dem',tiles:[location.origin+'/api/terrain-tile/{z}/{x}/{y}.png?v=2'],tileSize:256,maxzoom:15,encoding:'terrarium'},...v.sources},layers:v.layers};});
+  return {ground:v.ground,sources:{'relief-dem':{type:'raster-dem',tiles:[location.origin+'/api/terrain-tile/{z}/{x}/{y}.png?v=2'],tileSize:256,maxzoom:15,encoding:'terrarium'},...v.sources},layers:v.layers};});
 // The trail layer over the satellite photos (every trail once; the vector maps draw it themselves, see basemap.js).
 // Above the photos (tile pane, 200), under analysis layers (300) and routes.
 const trailOverlayLayer=()=>L.styleLayers(async()=>{const {trailOverlay}=await import('/basemap.js');return trailOverlay({dark:true});},{z:250});
 function useVectorBasemaps(on){if(vectorBasemaps===on)return;vectorBasemaps=on;
-  for(const kind of ['topo','terrain']){layers[kind].clearLayers();for(const l of on?[vectorLayer(kind)]:rasterMaps[kind])layers[kind].addLayer(l);}}
+  for(const kind of ['topo','terrain']){layers[kind].clearLayers();for(const l of on?[vectorLayer(kind)]:rasterMaps[kind])layers[kind].addLayer(l);}seasonImagery?.refresh();}
 const layers={
   // Terrain: USGS shaded relief with the topo map faintly over it (the 3D view draws the vector Terrain basemap).
   terrain:L.layerGroup([L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSShadedReliefOnly/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:16,maxZoom:19,attribution:'Relief: USGS The National Map'}),L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:16,maxZoom:19,opacity:.45})]),
@@ -98,7 +98,7 @@ window.addEventListener('themechange',mapTheme);
 // Contours are drawn in feet or metres: a units change rebuilds the vector maps.
 window.addEventListener('unitschange',()=>{if(vectorBasemaps)for(const kind of ['topo','terrain']){layers[kind].clearLayers();layers[kind].addLayer(vectorLayer(kind));}});map._ml.once('load',mapTheme);mapTheme();
 let doc={name:'Untitled adventure',points:[],checkpoints:[]},mode='draw',routes=[],activities=[],watch=null,recording=null,viewedActivity=null,routingBusy=false,currentTab='plan',tools,temperature,history=[],future=[],editSeq=0;
-let freeHike=false,seasonImagery=null,sunDial=null;
+let freeHike=false,sunDial=null;
 function recordingRoute(followedId){
   if(followedId){
     const follows=r=>nativeRouteId(r)===followedId&&r.points?.length>1;
@@ -2037,8 +2037,8 @@ tools.setBaseLayer(mapPrefs.custom.some(m=>m.id===layer)?'topo':layer);tools.set
 temperature=installTemperature(map,weatherSchedule);
 // Base, Recent or Hike Season imagery (layer panel), dated by the open route's hike start.
 const hikeDate=()=>doc.points.length?doc.startTime:null;
-seasonImagery=installSeason(map,{hikeDate,tools:()=>tools,trails:trailOverlayLayer,imagery:()=>['satellite','hybrid','mapbox'].includes(layer),
-  ground:()=>[L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{darkable:false,maxZoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics'}),naipLayer()]});
+seasonImagery=installSeason(map,{hikeDate,tools:()=>tools,
+  ground:()=>['satellite','hybrid','mapbox'].includes(layer)?'photo':vectorBasemaps&&(layer==='topo'||layer==='terrain')?'map':'paper'});
 sunDial=installSun({getScene:tools.getScene3D,hikeDate,imagery:tools.photos3D,skyNow:tools.skyNow,toast,onLight:tools.setSunlit});
 installPacks({map,toast,api,tools});
 const shell=installShell({map,tools,toast,api,fit,prepareShare,routeBetween:async(start,end)=>{
