@@ -170,23 +170,24 @@ const diagrams={
   }),
   snow:diagram({
     title:'How the usual snow is worked out and painted',
-    desc:'Three past years of satellite images around the hike date are each turned into a map of snow, bare ground and places the satellite could not judge. For Paradise on Mount Rainier in May, 57% of the area was snow in 2024, 60% in 2025 and 23% in 2026. Your server takes the middle of the clear years at every pixel, so one odd year does not decide it. Your browser then combines that snow map with the aerial photo and the elevation, and paints the snow onto the photo, leaving trees and cliffs showing.',
+    desc:'For each of three past years, several satellite passes around the hike date are measured, cloud and shadow are left out, and the snow is averaged over the days. For Paradise on Mount Rainier in May, snow covered 54% of the area in 2024, 55% in 2025 and 36% in 2026. Your server takes the middle of the clear years at every pixel, so one odd year does not decide it. Your browser then combines that snow map with the aerial photo and the elevation, and paints the snow onto the photo, leaving trees and cliffs showing.',
     caption:'How the usual snow is worked out',height:636,T:14,
     foot:'Paradise, Mount Rainier, in May. Contains modified Copernicus Sentinel data 2024–26. Photo: USDA NAIP.',
     body(d){
-      const xs=[24,210,396],size=170,top=64,low=336,years=[['2024','57% snow'],['2025','60% snow'],['2026','23% snow, some cloud']];
+      const xs=[24,210,396],size=170,top=64,low=336,years=[['2024','54% snow'],['2025','55% snow'],['2026','36% snow']];
       // 1: what the satellite saw, then what was measured in it
       years.forEach(([y,said],i)=>{const x=xs[i];d.picture('seen-'+y,x,top,size);d.picture('measured-'+y,x,top,size,{from:1.4+i*.7});d.frame(x,top,size);d.lit(x,top,size,size,1.3+i*.7,2.2+i*.7,'a');
         d.text(x+size/2,top+size+18,y,'l');d.text(x+size/2,top+size+33,said);});
-      d.text(600,82,'1. Measure each year','l','start');
-      d.text(600,100,'Snow is bright in green light and','s','start');d.text(600,115,'dark in short-wave infrared.','s','start');
+      d.text(600,82,'1. Measure several passes a year','l','start');
+      d.text(600,100,'Bright in green light, dark in short-wave','s','start');d.text(600,115,'infrared: snow. Averaged over the days.','s','start');
       d.swatch(600,132,'#f6fafd');d.text(626,144,'Snow','s','start');
       d.swatch(600,156,'#425452');d.text(626,168,'Bare ground','s','start');
-      d.swatch(600,180,'#7e6858','#c99669');d.text(626,192,'Cloud or shadow: cannot tell','s','start');
+      d.swatch(600,180,'#a4b3b4');d.text(626,192,'Snow on part of the days','s','start');
+      d.text(600,215,'Cloud and shadow are left out.','s','start');
       // 2: the middle year
       const rail=xs.map(x=>`M${x+size/2} 276V292H109V330`);
       d.edge(rail[2]);d.line(`M${xs[1]+size/2} 276V292`);d.line('M109 276V292');
-      d.text(600,232,'2. Take the middle year','l','start');d.text(600,250,'At every spot, so one freak storm','s','start');d.text(600,265,'or dry year does not decide it.','s','start');
+      d.text(600,246,'2. Take the middle year','l','start');d.text(600,264,'At every spot, so one freak storm','s','start');d.text(600,279,'or dry year does not decide it.','s','start');
       d.picture('usual',24,low,size,{from:5.6});d.frame(24,low,size,'server');d.lit(24,low,size,size,5.4,6.4,'a');
       d.text(109,low+size+18,'Usual snow','l');d.text(109,low+size+33,'kept on your server');
       // 3: painted in the browser from three pictures

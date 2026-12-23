@@ -132,7 +132,7 @@ function next(){while(asking<room()){const i=queue.findLastIndex(q=>!making.has(
   asking++;making.add(block);go().then(done,fail).finally(()=>{asking--;making.delete(block);next();});}}
 const inTurn=(tile,go)=>new Promise((done,fail)=>{queue.push({go,done,fail,block:blockOf(tile)});next();});
 const snowMap=(key,i)=>shared(`snow/${key}/${i.z}/${i.x}/${i.y}`,async()=>{
-  const bitmap=await inTurn(i,()=>fetchImage(`/api/snow-tile/${key}/${i.z}/${i.x}/${i.y}.png`));if(!bitmap){looked.set(`${key}/${i.z}/${i.x}/${i.y}`,new Uint8Array(256).fill(2));return null;}
+  const bitmap=await inTurn(i,()=>fetchImage(`/api/snow-tile/${key}/${i.z}/${i.x}/${i.y}.png?v=2`));if(!bitmap){looked.set(`${key}/${i.z}/${i.x}/${i.y}`,new Uint8Array(256).fill(2));return null;}
   const c=typeof OffscreenCanvas==='function'?new OffscreenCanvas(INDEX_SIZE,INDEX_SIZE):Object.assign(document.createElement('canvas'),{width:INDEX_SIZE,height:INDEX_SIZE}),ctx=c.getContext('2d',{willReadFrequently:true});
   ctx.drawImage(bitmap,0,0);bitmap.close?.();const image=ctx.getImageData(0,0,INDEX_SIZE,INDEX_SIZE),at=`${key}/${i.z}/${i.x}/${i.y}`;
   looked.delete(at);looked.set(at,summary(weigh(image.data)));if(looked.size>400)looked.delete(looked.keys().next().value);return {image};});

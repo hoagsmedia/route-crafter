@@ -57,17 +57,18 @@ Hike Season answers one question: around this date, where does snow usually lie?
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="diagrams/snow-dark.svg">
-  <img src="diagrams/snow-light.svg" alt="Three past years of satellite images are each measured as snow, bare ground or cannot tell. Your server takes the middle of the clear years at every pixel. Your browser combines that snow map with the aerial photo and the elevation and paints the snow onto the photo, leaving trees and cliffs showing." width="880">
+  <img src="diagrams/snow-light.svg" alt="For each of three past years, several satellite passes are measured, cloud and shadow are left out, and the snow is averaged over the days. Your server takes the middle of the clear years at every pixel. Your browser combines that snow map with the aerial photo and the elevation and paints the snow onto the photo, leaving trees and cliffs showing." width="880">
 </picture>
 
 ### How snow is determined
 
 1. **Dates.** The hike date moves to the nearest 1st or 16th, so nearby dates share one cached map. The window runs 15 days either side, in the three most recent years for which it has fully passed. A route without a start date uses today.
-2. **Scenes.** For each year the server asks Microsoft Planetary Computer for one mosaic of Sentinel-2 L2A scenes, clearest first, leaving out scenes with more than 60% cloud.
+2. **Passes.** Sentinel-2 passes over the same ground every few days. The server lists the passes in Microsoft Planetary Computer's archive, cuts each year's window into five parts, and in each part takes the least cloudy pass over every corner of the area, leaving out scenes with more than 60% cloud. Each pass is fetched on its own. One stitched image of a year's clearest scenes would put different weeks side by side, and new snow would then end in a straight line.
 3. **What cannot be judged.** Pixels that the satellite product classes as cloud, cloud shadow, thin cirrus, saturated or missing are left out. So is deep mountain shade with a snow-like signal, where snow and rock are both dark. Left out means unknown, never bare. Dark water counts as no snow.
 4. **Snow index.** Snow is bright in green light and dark in short-wave infrared: `NDSI = (B03 − B11) / (B03 + B11)`. On open ground, cover rises smoothly from none at 0.08 to full at 0.50.
 5. **Trees.** A canopy hides part of the snow and weakens the signal. The plant index `NDVI = (B08 − B04) / (B08 + B04)` moves the thresholds as it rises from 0.2 to 0.5, down to −0.02 and 0.32 in dense forest. The idea follows Klein et al. (1998); the numbers are this app's own.
-6. **Usual.** Each pixel takes the middle of its clear years. With three, one freak storm or one dry year does not decide it. With two it is their average, and with one it is that year.
+6. **One year.** Each pixel is averaged over the window's days, not over its passes. Snow is taken to change evenly between two clear looks, and to stay as it was before the first and after the last. Ground that more passes saw then comes out like its neighbour.
+7. **Usual.** Each pixel takes the middle of its clear years. With three, one freak storm or one dry year does not decide it. With two it is their average, and with one it is that year. Snow on fewer than a fifth of the days then counts as none, and on more than four fifths as full, with a smooth rise between.
 
 The infrared band sees 20 m patches, so the finest snow map is zoom 13. A tile where no year was ever clear is reported as unknown. A failed download is an error that the map retries, never "no snow".
 
@@ -84,7 +85,7 @@ The browser draws each tile from three images: the snow map, the aerial photo an
 
 ### Limits
 
-It shows typical cover, not depth, current conditions or a forecast. It has not been compared with ground reports. It underestimates snow under dense forest. Where two satellite scenes from different days meet, the snow can change along a straight line, mostly in autumn and spring. Check current conditions with the land manager before you go.
+It shows typical cover, not depth, current conditions or a forecast. It has not been compared with ground reports. It underestimates snow under dense forest. Early and late in the season, thin or patchy snow can mean that it lay there on only part of the days. Check current conditions with the land manager before you go.
 
 ## Display precision
 
