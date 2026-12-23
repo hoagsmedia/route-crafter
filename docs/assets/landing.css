@@ -164,6 +164,17 @@ main>section{position:relative;isolation:isolate;overflow:clip;min-height:100svh
 .map-style button[aria-pressed=true]{color:#fff}
 .terrain-caption{position:absolute;bottom:10px;padding:4px 12px;border-radius:99px;background:#17213fd1;color:#fff;left:50%;transform:translateX(-50%);white-space:nowrap;font-weight:600}
 
+/* Sun and snow: the app's own frames through a day */
+.day-view{position:relative;overflow:hidden;border-radius:var(--r-lg);width:100%;aspect-ratio:16/9;max-height:max(72svh,300px);background:#2a2f63}
+.day-view .map-style{top:14px;left:14px;transform:none}
+.day-view canvas,.day-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:40% 12%}
+.day-view canvas{opacity:0}
+.day-view.rendered canvas{opacity:1}
+.day-view.rendered img{display:none}
+.day-view .sun-dial{position:absolute;left:50%;bottom:16px;width:min(330px,calc(100% - 24px));margin:0;transform:translateX(-50%);color:#fff;--focus:#fff}
+.day-view .sun-dial input::-webkit-slider-runnable-track{background:linear-gradient(90deg,#5563a8,#e58a8c 13%,#ffd48a 23%,#a9d3ef 36%,#a9d3ef 64%,#ffd48a 77%,#e58a8c 87%,#5563a8)}
+.day-view .sun-dial input::-moz-range-track{background:linear-gradient(90deg,#5563a8,#e58a8c 13%,#ffd48a 23%,#a9d3ef 36%,#a9d3ef 64%,#ffd48a 77%,#e58a8c 87%,#5563a8)}
+
 /* Read the land */
 .basemap-preview{width:100%;height:auto;margin:16px 0 12px;border-radius:var(--r-md);background:#e5ead9;overflow:hidden}
 .basemap-preview [data-basemap]{opacity:0;transition:opacity .28s ease-in-out}
@@ -310,6 +321,8 @@ main>section{position:relative;isolation:isolate;overflow:clip;min-height:100svh
   .chip-row{gap:6px 16px;margin-top:14px}
   .map-tools{top:10px;left:10px}
   .rainier-view,.weather-art{height:clamp(270px,44svh,420px)}
+  .day-view{height:clamp(300px,58svh,560px);max-height:none;aspect-ratio:auto}
+  .day-view .map-style{left:50%;transform:translateX(-50%)}
   .two-panels{grid-template-columns:minmax(0,1fr);gap:12px}
   .panel{padding:14px 16px}
   .basemap-preview{margin:10px 0 8px}.basemap-caption{min-height:0}

@@ -49,6 +49,11 @@
   </div>
   <div><div class="screen planner"><div class="screenbar"><span><i data-icon="route"></i><b>Route editor</b></span><span class="place">Cottonwood Lakes</span></div><div class="map-panel snap-panel"><svg viewBox="0 0 800 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Route editor showing trail snapping, rerouting, and off-trail drawing"><use href="#paperMap"/><g id="snapOverlay"></g></svg><div class="map-tools" aria-hidden="true"><span id="snapMode" aria-pressed="true"><i data-icon="route"></i>Trail snap</span><span id="pointMode" aria-pressed="false"><i data-icon="draw"></i>Point draw</span></div></div><div class="stagebar"><span class="stage-name"><i data-icon="tap"></i><span id="stageText">Tap three trail points</span></span><i class="stage-progress" id="stageProgress"></i></div></div><div class="chip-row" data-chips="undo:Undo/Redo,loop:Loop,back:Out &amp; back,merge:Combine routes"></div></div></div></section>
 <section id="terrain" class="section terrain-section" data-tour="3D terrain" data-symbol="mountain"><div class="wrap split"><div class="copy"><h2>Every ridge.<br>To the meter.</h2><p class="sub">Tilt and orbit terrain built from <span class="nowrap">1-meter</span> lidar elevation.</p></div><figure class="mountain-view rainier-view" aria-label="Mount Rainier and the Skyline Trail"><canvas class="surface" id="rainier3d" aria-hidden="true"></canvas><canvas class="labels" aria-hidden="true"></canvas><img class="relief-poster" src="./assets/rainier-day.webp" alt="" loading="lazy" decoding="async"><div class="map-style" role="group" aria-label="Terrain map style"><button type="button" value="topo" aria-pressed="true">Topo</button><button type="button" value="satellite" aria-pressed="false">Satellite</button></div><figcaption class="terrain-caption">Skyline Trail, Mount Rainier</figcaption></figure></div></section>
+<section id="daylight" class="section light daylight" data-tour="Sun and snow" data-symbol="sun"><div class="wrap"><div class="heading"><div><h2>See the light before you go.</h2></div><p class="sub">Drag through your hike&rsquo;s day in 3D. The mountains cast their real shadows, over the snow that usually lies there on your date.</p></div>
+<!-- Frames from the app's own 3D map: Mount Rainier from the south, with the usual snow of each date and the sun where it stands. -->
+<figure class="day-view"><canvas width="1440" height="810" role="img" aria-label="Mount Rainier in the app&rsquo;s 3D map, lit by the sun at the chosen time"></canvas><img src="./assets/light/dec-3.webp" alt="" loading="lazy" decoding="async">
+<div class="map-style" role="group" aria-label="Hike date"><button type="button" value="dec" aria-pressed="true">Dec 20</button><button type="button" value="jul" aria-pressed="false">Jul 4</button></div>
+<div class="sun-dial"><label for="daySun">Move the sun</label><output id="dayClock" for="daySun"></output><input type="range" id="daySun" min="0" max="12" step="0.02" value="0"></div></figure></div></section>
 <section id="land" class="section light feature" data-tour="Read the land" data-symbol="layers"><div class="wrap"><div class="heading"><div><h2>Read the land.</h2></div><p class="sub">See one trail on five basemaps, and in your hike&rsquo;s season. Trace every climb and descent.</p></div><div class="two-panels">
 <div class="panel basemap-panel">
   <h3 class="panel-title" id="basemapTitle"><i data-icon="layers"></i>Map layers</h3>
@@ -65,7 +70,7 @@
     <g data-basemap="Satellite"><use href="#paradisePhoto"/></g>
     <g data-basemap="Hybrid"><use href="#paradisePhoto"/><image data-src="./assets/paradise-hybrid.svg" width="880" height="480"/></g>
     <g data-basemap="Street"><image data-src="./assets/paradise-street.svg" width="880" height="480"/></g>
-    <!-- Hike Season: the app's Sentinel-2 view for a mid-June hike (Jun 1 – Jul 1, 2023–25), on the same 1400-square tile. -->
+    <!-- Hike Season as the app draws it: the usual snow of mid-June (Jun 1 – Jul 1, 2024–26) painted on the aerial photo, on the same 1400-square tile. -->
     <g data-basemap="Season"><image data-src="./assets/paradise-season.webp" x="-270" y="-860" width="1400" height="1400"/></g>
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
       <use href="#paradiseTrail" stroke="#fffef4" stroke-width="11"/>
@@ -79,7 +84,7 @@
     <button type="button" aria-pressed="false" data-caption="USDA NAIP aerial photos, ~0.6 m">Satellite</button>
     <button type="button" aria-pressed="false" data-caption="Aerial photos with place and boundary labels">Hybrid</button>
     <button type="button" aria-pressed="false" data-caption="OpenStreetMap streets">Street</button>
-    <button type="button" aria-pressed="false" data-caption="Hike Season: satellite views from the weeks around your hike date. Mid-June, the trail is still under snow.">Season</button>
+    <button type="button" aria-pressed="false" data-caption="Hike Season: the snow that usually lies there around your hike date. Mid-June, the trail is still under it.">Season</button>
   </div>
   <p class="basemap-caption">OpenStreetMap topo with contours</p>
 </div>
@@ -159,7 +164,7 @@
       <a href="self-host/docs/privacy.html">Privacy</a>
       <a href="https://github.com/hoagsmedia/route-crafter/blob/main/LICENSE">MIT License</a>
     </nav>
-    <p class="data-credits">Build the iPhone and Watch apps <a href="self-host/docs/ios.html">from source with Xcode</a>.<br>Trails © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Terrain from Mapzen Terrarium and USGS. Imagery from USDA NAIP via Microsoft Planetary Computer and Esri. Seasonal imagery contains modified Copernicus Sentinel-2 data (2023–25).</p>
+    <p class="data-credits">Build the iPhone and Watch apps <a href="self-host/docs/ios.html">from source with Xcode</a>.<br>Trails © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL). Terrain from Mapzen Terrarium and USGS. Imagery from USDA NAIP via Microsoft Planetary Computer and Esri. Snow cover is worked out from modified Copernicus Sentinel-2 data (2023–26).</p>
   </div>
 </footer></section></main>
 <script type="module">
@@ -479,6 +484,32 @@ mapStyle.onclick=async event=>{
  scene.manual=true;scene.paused=still;
  if(scene.active){render(scene);run(scene);}
 };
+// Sun and snow: the app's own frames through a day. The slider blends the two nearest.
+{
+ const view=$('.day-view'),canvas=view.querySelector('canvas'),g=canvas.getContext('2d'),slider=$('#daySun'),clockOut=$('#dayClock'),dates=view.querySelector('.map-style');
+ const days={dec:{name:'Dec 20',at:[444,469,493,521,562,635,724,814,886,928,956,979,1004]},jul:{name:'Jul 4',at:[294,326,360,422,543,667,791,914,1038,1159,1222,1256,1288]}};
+ let day='dec',value=0,frame=0,touched=false;
+ const load=d=>d.ready||=Promise.all(d.at.map((_,i)=>{const im=new Image();im.src='./assets/light/'+Object.keys(days).find(k=>days[k]===d)+'-'+i+'.webp';return im.decode().then(()=>im);})).then(list=>d.frames=list,()=>{d.ready=null;});
+ function drawDay(){
+   const d=days[day],i=Math.min(11,Math.floor(value)),t=value-i,m=Math.round(mix(d.at[i],d.at[i+1],t)),h=Math.floor(m/60);
+   const text=d.name+', '+(h%12||12)+':'+String(m%60).padStart(2,'0')+(h<12?' AM':' PM');
+   if(clockOut.value!==text){clockOut.value=text;slider.setAttribute('aria-valuetext',text);}
+   if(!d.frames)return;
+   g.globalAlpha=1;g.drawImage(d.frames[i],0,0);if(t){g.globalAlpha=t;g.drawImage(d.frames[i+1],0,0);}
+   view.classList.add('rendered');
+ }
+ const setDay=v=>{value=v;slider.value=v;drawDay();};
+ slider.oninput=()=>{touched=true;cancelAnimationFrame(frame);value=+slider.value;drawDay();};
+ dates.onclick=async e=>{const b=e.target.closest('button');if(!b||b.value===day)return;touched=true;cancelAnimationFrame(frame);
+   dates.classList.toggle('satellite',b.value==='jul');for(const x of dates.querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);
+   day=b.value;drawDay();await load(days[day]);drawDay();};
+ // It opens with that day's sunrise, once, and stays in the morning.
+ const near=new IntersectionObserver(([e])=>{if(!e.isIntersecting)return;near.disconnect();load(days.dec);},{rootMargin:'120% 0px'});near.observe(view);
+ const rise=new IntersectionObserver(async([e])=>{if(!e.isIntersecting)return;rise.disconnect();await load(days.dec);if(touched)return drawDay();
+   if(still)return setDay(3);
+   const from=performance.now(),step=now=>{const k=clamp((now-from)/3600);setDay(3.2*(k<.5?2*k*k:1-(2-2*k)**2/2));if(k<1)frame=requestAnimationFrame(step);};frame=requestAnimationFrame(step);},{threshold:.5});rise.observe(view);
+ setDay(0);
+}
 // Fix the track: trim the drive and the walk after; fill a forgotten-Resume gap along the trail (both as in the app).
 {
  const mi=6.2/regularTrail.slice(1).reduce((n,p,i)=>n+Math.hypot(p[0]-regularTrail[i][0],p[1]-regularTrail[i][1]),0);
